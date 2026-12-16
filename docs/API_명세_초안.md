@@ -3,7 +3,7 @@
 - 기준 버전: `/api/v1`
 - 상태: 구현 전 계약 초안. 요청·응답은 JSON이며 파일 업로드는 `multipart/form-data`.
 - 금액: KRW 정수 원. 날짜: `YYYY-MM-DD`. 시각: ISO-8601 UTC.
-- 인증: 보호 API는 `Authorization: Bearer <access-token>` 필요. Refresh token은 Secure/HttpOnly/SameSite 쿠키로 전달하는 방식을 기본안으로 한다.
+- 인증: 보호 API는 `Authorization: Bearer <access-token>` 필요. Access token은 15분, refresh token은 30일 만료를 기본으로 하며 refresh token은 Secure/HttpOnly/SameSite 쿠키로만 전달한다. refresh/logout 요청은 허용된 `Origin`과 `X-Refresh-Request: 1` 헤더로 CSRF 검증한다.
 - 상세 wire type, FE DTO 매핑, 영수증 연결, 알림 dedupe, Idempotency-Key 범위/보존의 기준은 [FE/BE API 계약 및 영수증·알림·멱등성 명세](<./FE_BE_API_계약_영수증_알림_멱등성_명세.md>)를 따른다.
 
 ## 1. 공통 규약
@@ -52,6 +52,8 @@ Idempotency-Key는 중복 실행 시 새 리소스/작업을 만들 수 있는 �
 
 ## 2. 인증 및 계정
 
+프론트엔드 구현자는 실제 쿠키·CSRF·갱신 흐름과 상태 처리 방법은 [프론트엔드 인증 연동 가이드](<./FE_인증_연동_가이드.md>)를 참고한다.
+
 | Method | Path | 인증 | 목적 |
 |---|---|---|---|
 | POST | `/auth/register` | 불필요 | 계정 등록 |
@@ -81,7 +83,7 @@ Idempotency-Key는 중복 실행 시 새 리소스/작업을 만들 수 있는 �
 }
 ```
 
-Refresh token 원문은 JSON 본문/로그에 넣지 않는다. 서버에는 해시와 세션 만료·폐기 정보를 저장한다. 로그인 아이디 중복 여부 확인 응답은 가입 정책에 맞게 제한한다.
+Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에는 해시와 세션 만료·폐기 정보를 저장한다. 로그인 아이디 중복은 `409`로 반환한다. 로그인 ID/비밀번호가 틀리거나 계정이 없으면 동일한 `401`을 반환하고, 로그인 시도 제한을 넘으면 `429`와 `Retry-After`를 반환한다.
 
 ## 3. 여행 및 계획
 
