@@ -1,0 +1,1360 @@
+openapi: 3.1.0
+info:
+  title: EnjoyTrip API
+  version: 1.0.0
+  description: |
+    Design-first contract for the agreed `/api/v1` API. These operations are
+    contractual targets; this repository currently has no REST controllers.
+    All database BIGINT identifiers are decimal strings on the wire. Amounts
+    are integer KRW, dates are YYYY-MM-DD, and timestamps are UTC ISO-8601.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Authentication
+  - name: Trips
+  - name: Attractions
+  - name: Expenses
+  - name: Receipts
+  - name: Notifications
+  - name: Idempotency
+paths:
+  /auth/register:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Register an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginId, password, nickname]
+              properties:
+                loginId: { type: string, maxLength: 100 }
+                password: { type: string, format: password }
+                nickname: { type: string, maxLength: 50 }
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Authenticate and issue access and refresh tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginId, password]
+              properties:
+                loginId: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Access token issued; refresh token is set in a Secure HttpOnly cookie
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: Refresh cookie; never expose its value in JSON or logs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /auth/refresh:
+    post:
+      tags: [Authentication]
+      security:
+        - refreshCookie: []
+      summary: Rotate a refresh session and issue a new access token
+      responses:
+        '200':
+          description: Access token issued and refresh cookie rotated after CSRF validation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessToken' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      security:
+        - bearerAuth: []
+          refreshCookie: []
+      summary: Revoke the current refresh session
+      responses:
+        '204': { description: Session revoked and refresh cookie expired }
+        '401': { $ref: '#/components/responses/Problem' }
+  /users/me:
+    get:
+      tags: [Authentication]
+      summary: Get the authenticated user profile
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Authentication]
+      summary: Update the authenticated user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nickname: { type: string, maxLength: 50 }
+      responses:
+        '200':
+          description: Updated user profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /users/me/password:
+    patch:
+      tags: [Authentication]
+      summary: Change the authenticated user's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password }
+      responses:
+        '204': { description: Password changed }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /trips:
+    get:
+      tags: [Trips]
+      summary: List the authenticated user's trips
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - name: status
+          in: query
+          schema: { type: string, enum: [PLANNING, ONGOING, COMPLETED] }
+      responses:
+        '200':
+          description: Paged trips
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Trips]
+      summary: Create a trip
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TripCreate' }
+      responses:
+        '201':
+          description: Trip created
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trip' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [Trips]
+      summary: Get a trip owned by the authenticated user
+      responses:
+        '200':
+          description: Trip details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trip' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Trips]
+      summary: Update explicit trip fields
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TripUpdate' }
+      responses:
+        '200':
+          description: Updated trip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trip' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/complete:
+    post:
+      tags: [Trips]
+      summary: Mark a trip completed
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+      responses:
+        '200':
+          description: Completed trip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trip' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/reopen:
+    post:
+      tags: [Trips]
+      summary: Reopen a completed trip
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+      responses:
+        '200':
+          description: Reopened trip
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trip' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/budget:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [Trips]
+      summary: Get the trip budget and allocation summary
+      responses:
+        '200':
+          description: Current and initial budget summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetSummary' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [Trips]
+      summary: Replace the trip budget and common-cost allocation
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetUpdate' }
+      responses:
+        '200':
+          description: Saved budget summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetSummary' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/places:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [Trips]
+      summary: List saved trip places
+      responses:
+        '200':
+          description: Saved trip places
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TripPlace' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Trips]
+      summary: Save an attraction to a trip
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attractionId]
+              properties:
+                attractionId: { $ref: '#/components/schemas/Id' }
+                plannedCost:
+                  anyOf:
+                    - { type: integer, minimum: 0 }
+                    - { type: 'null' }
+                visitedOn: { $ref: '#/components/schemas/NullableDate' }
+      responses:
+        '201':
+          description: Saved place
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripPlace' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/places/{tripPlaceId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - name: tripPlaceId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    patch:
+      tags: [Trips]
+      summary: Update a saved trip place
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                visitedOn: { $ref: '#/components/schemas/NullableDate' }
+                sortOrder: { type: integer }
+      responses:
+        '200':
+          description: Updated trip place
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripPlace' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Trips]
+      summary: Remove a saved trip place
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      responses:
+        '204': { description: Place removed or soft-deleted when referenced }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/places/{tripPlaceId}/budget:
+    put:
+      tags: [Trips]
+      summary: Replace a saved place's planned cost
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - name: tripPlaceId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plannedCost]
+              properties:
+                plannedCost:
+                  anyOf:
+                    - { type: integer, minimum: 0 }
+                    - { type: 'null' }
+      responses:
+        '200':
+          description: Saved place budget
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripPlace' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /attractions:
+    get:
+      tags: [Attractions]
+      description: Authentication policy is deployment-configurable; the operation may be public or require a bearer token.
+      security:
+        - bearerAuth: []
+        - {}
+      summary: Search active attractions
+      parameters:
+        - name: regionId
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: typeId
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 200 }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+      responses:
+        '200':
+          description: Paged attractions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttractionPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+  /attractions/{attractionId}:
+    get:
+      tags: [Attractions]
+      description: Authentication policy is deployment-configurable; the operation may be public or require a bearer token.
+      security:
+        - bearerAuth: []
+        - {}
+      summary: Get an attraction
+      parameters:
+        - name: attractionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Attraction
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attraction' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /regions:
+    get:
+      tags: [Attractions]
+      security: []
+      summary: List regions for selection
+      responses:
+        '200':
+          description: Region tree
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Region' }
+  /attraction-types:
+    get:
+      tags: [Attractions]
+      security: []
+      summary: List attraction types
+      responses:
+        '200':
+          description: Attraction type list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AttractionType' }
+  /admin/batches/attractions/latest:
+    get:
+      tags: [Trips]
+      summary: Get the latest attraction synchronization result
+      description: Requires an operator role and must not be exposed publicly.
+      responses:
+        '200':
+          description: Latest synchronization
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchExecution' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /admin/batches/attractions:
+    post:
+      tags: [Trips]
+      summary: Request an attraction synchronization
+      description: Requires an operator role. The batch job is deduplicated by its job parameters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                regionId: { $ref: '#/components/schemas/NullableId' }
+      responses:
+        '202':
+          description: Synchronization accepted
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchExecution' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/expenses:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [Expenses]
+      summary: List active expenses for a trip
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - { name: from, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/ExpenseCategory' } }
+      responses:
+        '200':
+          description: Paged active expenses
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpensePage' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Expenses]
+      summary: Create an expense
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseCreate' }
+      responses:
+        '201':
+          description: Expense created
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Expense' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/expenses/{expenseId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - name: expenseId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      tags: [Expenses]
+      summary: Get an expense
+      responses:
+        '200':
+          description: Expense
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Expense' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Expenses]
+      summary: Update explicit expense fields
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseUpdate' }
+      responses:
+        '200':
+          description: Updated expense
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Expense' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Expenses]
+      summary: Soft-delete an expense
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      responses:
+        '204': { description: Expense excluded from default lists and totals }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/reports/summary:
+    get:
+      tags: [Trips]
+      summary: Get an on-demand report summary
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - name: asOf
+          in: query
+          schema: { $ref: '#/components/schemas/Date' }
+      responses:
+        '200':
+          description: Current report summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportSummary' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/reports/daily:
+    get:
+      tags: [Trips]
+      summary: Get the saved daily report for a date
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - name: date
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Date' }
+      responses:
+        '200':
+          description: Daily report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/reports:
+    get:
+      tags: [Trips]
+      summary: List saved report history
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [daily, final] }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+      responses:
+        '200':
+          description: Paged reports
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportPage' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/receipts:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    post:
+      tags: [Receipts]
+      summary: Upload a private receipt image and start OCR
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        description: JPEG, PNG, or WebP; maximum file size is 10 MiB.
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+            encoding:
+              file:
+                contentType: image/jpeg, image/png, image/webp
+      responses:
+        '202':
+          description: OCR queued
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptSummary' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/receipts/{receiptId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - name: receiptId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      tags: [Receipts]
+      summary: Get receipt status and normalized OCR results
+      responses:
+        '200':
+          description: Receipt status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Receipts]
+      summary: Cancel an unconfirmed receipt and delete its image
+      responses:
+        '204': { description: Receipt cancelled }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/receipts/{receiptId}/retry:
+    post:
+      tags: [Receipts]
+      summary: Retry OCR for a failed receipt
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - { $ref: '#/components/parameters/ReceiptId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '202':
+          description: OCR retry queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptSummary' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/receipts/{receiptId}/confirm:
+    post:
+      tags: [Receipts]
+      summary: Confirm reviewed receipt values and create one expense
+      parameters:
+        - { $ref: '#/components/parameters/TripId' }
+        - { $ref: '#/components/parameters/ReceiptId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceiptConfirm' }
+      responses:
+        '201':
+          description: Receipt confirmed and expense created atomically
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt, expense]
+                properties:
+                  receipt: { $ref: '#/components/schemas/Receipt' }
+                  expense: { $ref: '#/components/schemas/Expense' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/receipts/{receiptId}/image:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - { $ref: '#/components/parameters/ReceiptId' }
+    get:
+      tags: [Receipts]
+      summary: Stream a private receipt image after owner authorization
+      responses:
+        '200':
+          description: Private, non-cacheable image
+          headers:
+            Cache-Control: { schema: { type: string, const: 'private, no-store' } }
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Receipts]
+      summary: Delete the receipt image while retaining confirmed expense data
+      responses:
+        '204': { description: Image deleted; repeated requests remain successful }
+        '404': { $ref: '#/components/responses/Problem' }
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List notifications with an opaque cursor
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: unreadOnly
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Notifications ordered by createdAt DESC, id DESC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationFeed' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /notifications/{notificationId}:
+    get:
+      tags: [Notifications]
+      summary: Get an owned notification
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /notifications/{notificationId}/read:
+    patch:
+      tags: [Notifications]
+      summary: Mark a notification read; repeated calls are idempotent
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Updated notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /users/me/notification-preferences:
+    get:
+      tags: [Notifications]
+      summary: Get notification preferences
+      responses:
+        '200':
+          description: Current preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+    put:
+      tags: [Notifications]
+      summary: Replace notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationPreferences' }
+      responses:
+        '200':
+          description: Saved preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '400': { $ref: '#/components/responses/Problem' }
+  /idempotency-operations/{key}:
+    get:
+      tags: [Idempotency]
+      summary: Look up an operation owned by the authenticated user
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: operationScope
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Canonical operation scope; validated against the caller's authorized resource.
+      responses:
+        '200':
+          description: Operation state or retained result reference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdempotencyOperation' }
+        '202':
+          description: Operation is still running
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdempotencyOperation' }
+        '404': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+      description: Provisional cookie name; confirm deployment cookie and CSRF compatibility before implementing authentication.
+  parameters:
+    TripId:
+      name: tripId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    ReceiptId:
+      name: receiptId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Required only for trip creation, trip-place addition, expense creation,
+        receipt upload, OCR retry, and receipt confirmation. Reuse the same
+        lowercase UUID v4 only for retries of the same user intent and identical
+        request; never resend changed data with the same key.
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Current resource version for optimistic concurrency.
+      schema: { type: string, pattern: '^"[0-9]+"$' }
+  responses:
+    Problem:
+      description: RFC 9457 Problem Details with a stable application code and trace ID
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Id:
+      type: string
+      pattern: '^[0-9]+$'
+      examples: ['12345']
+    Date:
+      type: string
+      format: date
+    NullableDate:
+      anyOf:
+        - { type: string, format: date }
+        - { type: 'null' }
+    Timestamp:
+      type: string
+      format: date-time
+      description: UTC ISO-8601 timestamp.
+    Problem:
+      type: object
+      required: [type, title, status, detail, instance, code, traceId]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string }
+        traceId: { type: string }
+    User:
+      type: object
+      required: [id, loginId, nickname]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        loginId: { type: string }
+        nickname: { type: string }
+    AccessToken:
+      type: object
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, const: Bearer }
+        expiresIn: { type: integer, minimum: 1 }
+    LoginResponse:
+      allOf:
+        - { $ref: '#/components/schemas/AccessToken' }
+        - type: object
+          required: [user]
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+    TripCreate:
+      type: object
+      required: [name, startDate, endDate]
+      properties:
+        name: { type: string, maxLength: 100 }
+        regionId: { $ref: '#/components/schemas/NullableId' }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+        budget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+    TripUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, maxLength: 100 }
+        regionId: { $ref: '#/components/schemas/NullableId' }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+        budget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+    Trip:
+      type: object
+      required: [id, name, startDate, endDate, status, version]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        regionId: { $ref: '#/components/schemas/NullableId' }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+        budget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        status: { type: string, enum: [PLANNING, ONGOING, COMPLETED] }
+        version: { type: integer, minimum: 0 }
+    BudgetSummary:
+      type: object
+      required: [budget, initialBudget, spent, remaining, spentRate, allocated, unallocated, initialAllocation, currentAllocation, version]
+      properties:
+        budget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        initialBudget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        spent: { type: integer, minimum: 0 }
+        remaining:
+          anyOf:
+            - { type: integer }
+            - { type: 'null' }
+        spentRate:
+          anyOf:
+            - { type: number, minimum: 0 }
+            - { type: 'null' }
+        allocated: { type: integer, minimum: 0 }
+        unallocated:
+          anyOf:
+            - { type: integer }
+            - { type: 'null' }
+        initialAllocation: { type: integer, minimum: 0 }
+        currentAllocation: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 0 }
+    BudgetUpdate:
+      type: object
+      required: [budget, allocations]
+      properties:
+        budget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        allocations:
+          type: object
+          additionalProperties:
+            anyOf:
+              - { type: integer, minimum: 0 }
+              - { type: 'null' }
+    TripPlace:
+      type: object
+      required: [id, attractionId, name, address, imageUrl, plannedCost, visitedOn, sortOrder, removedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        attractionId: { $ref: '#/components/schemas/NullableId' }
+        name: { type: string }
+        address:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        imageUrl:
+          anyOf:
+            - { type: string, format: uri }
+            - { type: 'null' }
+        plannedCost:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        visitedOn: { $ref: '#/components/schemas/NullableDate' }
+        sortOrder: { type: integer }
+        removedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+    Attraction:
+      type: object
+      required: [id, externalContentId, name, regionId, address, imageUrl]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        externalContentId: { type: string }
+        name: { type: string }
+        regionId: { $ref: '#/components/schemas/Id' }
+        address:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        imageUrl:
+          anyOf:
+            - { type: string, format: uri }
+            - { type: 'null' }
+    AttractionPage:
+      allOf:
+        - { $ref: '#/components/schemas/Page' }
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Attraction' }
+    Region:
+      type: object
+      required: [id, code, name, parentId]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        code: { type: string }
+        name: { type: string }
+        parentId: { $ref: '#/components/schemas/NullableId' }
+    AttractionType:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        code: { type: string }
+        name: { type: string }
+    BatchExecution:
+      type: object
+      required: [executionId, status, startedAt, endedAt, readCount, writeCount, skipCount]
+      properties:
+        executionId: { type: string }
+        status: { type: string, enum: [STARTING, STARTED, COMPLETED, FAILED, STOPPED] }
+        startedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        endedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        readCount: { type: integer, minimum: 0 }
+        writeCount: { type: integer, minimum: 0 }
+        skipCount: { type: integer, minimum: 0 }
+    ExpenseCategory:
+      type: string
+      enum: [admission, food, cafe, shopping, transport, lodging, etc]
+    ExpenseCreate:
+      type: object
+      required: [tripPlaceId, category, amount, spentOn, memo]
+      properties:
+        tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+        category: { $ref: '#/components/schemas/ExpenseCategory' }
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        spentOn:
+          allOf:
+            - { $ref: '#/components/schemas/Date' }
+          description: Future dates are not accepted; dates outside the trip period are allowed.
+        memo: { type: string, maxLength: 500 }
+    ExpenseUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+        category: { $ref: '#/components/schemas/ExpenseCategory' }
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        spentOn:
+          allOf:
+            - { $ref: '#/components/schemas/Date' }
+          description: Future dates are not accepted; dates outside the trip period are allowed.
+        memo: { type: string, maxLength: 500 }
+    Expense:
+      type: object
+      required: [id, tripId, tripPlaceId, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        tripId: { $ref: '#/components/schemas/Id' }
+        tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+        receiptId: { $ref: '#/components/schemas/NullableId' }
+        category: { $ref: '#/components/schemas/ExpenseCategory' }
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        spentOn: { $ref: '#/components/schemas/Date' }
+        memo: { type: string }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        version: { type: integer, minimum: 0 }
+    ReceiptSummary:
+      type: object
+      required: [id, tripId, status, uploadedAt, pollAfterSeconds]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        tripId: { $ref: '#/components/schemas/Id' }
+        status: { $ref: '#/components/schemas/ReceiptStatus' }
+        uploadedAt: { $ref: '#/components/schemas/Timestamp' }
+        pollAfterSeconds: { type: integer, minimum: 1 }
+    ReceiptStatus:
+      type: string
+      enum: [UPLOADED, PROCESSING, REVIEW_REQUIRED, CONFIRMED, FAILED, CANCELLED, EXPIRED]
+    Receipt:
+      type: object
+      required: [id, tripId, expenseId, status, uploadedAt, processedAt, confirmedAt, imageExpiresAt, imageDeletedAt, merchantName, transactionDate, currency, totalAmount, ocrErrorCode, possibleDuplicate]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        tripId: { $ref: '#/components/schemas/Id' }
+        expenseId: { $ref: '#/components/schemas/NullableId' }
+        status: { $ref: '#/components/schemas/ReceiptStatus' }
+        uploadedAt: { $ref: '#/components/schemas/Timestamp' }
+        processedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        confirmedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        imageExpiresAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        imageDeletedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        merchantName:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        transactionDate: { $ref: '#/components/schemas/NullableDate' }
+        currency:
+          anyOf:
+            - { type: string, pattern: '^[A-Z]{3}$' }
+            - { type: 'null' }
+        totalAmount:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        ocrErrorCode:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+          description: Stable non-sensitive provider/application error code.
+        confidence:
+          anyOf:
+            - type: object
+              additionalProperties: { type: number, minimum: 0, maximum: 1 }
+            - { type: 'null' }
+        possibleDuplicate: { type: boolean }
+    ReceiptConfirm:
+      type: object
+      required: [amount, spentOn, category, tripPlaceId, memo, merchantName]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        spentOn: { $ref: '#/components/schemas/Date' }
+        category: { $ref: '#/components/schemas/ExpenseCategory' }
+        tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+        memo: { type: string, maxLength: 500 }
+        merchantName:
+          anyOf:
+            - { type: string, maxLength: 200 }
+            - { type: 'null' }
+    NotificationType:
+      type: string
+      enum: [DAILY_REPORT, BUDGET_80_PERCENT, BUDGET_EXCEEDED, DAILY_TARGET_EXCEEDED]
+    Notification:
+      type: object
+      required: [id, type, tripId, reportId, dedupeKey, title, body, payloadVersion, payload, createdAt, readAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        type: { $ref: '#/components/schemas/NotificationType' }
+        tripId: { $ref: '#/components/schemas/NullableId' }
+        reportId: { $ref: '#/components/schemas/NullableId' }
+        dedupeKey:
+          type: string
+          description: |
+            Daily report: trip:{tripId}:daily-report:{date}; budget warning:
+            trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100};
+            daily target: trip:{tripId}:daily-target:{date}.
+        title: { type: string }
+        body: { type: string }
+        payloadVersion: { type: integer, minimum: 1 }
+        payload: { type: object, additionalProperties: true }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        readAt: { $ref: '#/components/schemas/NullableTimestamp' }
+    NotificationFeed:
+      type: object
+      required: [items, nextCursor, unreadCount]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Notification' }
+        nextCursor:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        unreadCount: { type: integer, minimum: 0 }
+    NotificationPreferences:
+      type: object
+      required: [dailyReportInAppEnabled, budget80Enabled, budgetExceededEnabled, dailyTargetExceededEnabled, timeZone]
+      properties:
+        dailyReportInAppEnabled: { type: boolean, default: true }
+        budget80Enabled: { type: boolean, default: true }
+        budgetExceededEnabled: { type: boolean, default: true }
+        dailyTargetExceededEnabled: { type: boolean, default: true }
+        timeZone: { type: string, const: Asia/Seoul, readOnly: true }
+    IdempotencyOperation:
+      type: object
+      required: [state, resourceType, resourceId, resourceLocation, completedAt, replayAvailableUntil]
+      description: |
+        Successful response envelopes are replayable for 90 days. After that,
+        a tombstone prevents re-execution while the result resource exists;
+        compact tombstones for removed resources or terminal failures are kept
+        for up to 365 days.
+      properties:
+        state: { type: string, enum: [IN_PROGRESS, SUCCEEDED, FAILED, RESULT_EXPIRED] }
+        resourceType:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        resourceId: { $ref: '#/components/schemas/NullableId' }
+        resourceLocation:
+          anyOf:
+            - { type: string, format: uri-reference }
+            - { type: 'null' }
+        completedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        replayAvailableUntil: { $ref: '#/components/schemas/NullableTimestamp' }
+    NullableId:
+      anyOf:
+        - { type: string, pattern: '^[0-9]+$' }
+        - { type: 'null' }
+    NullableTimestamp:
+      anyOf:
+        - { type: string, format: date-time }
+        - { type: 'null' }
+    Page:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items: { type: array, items: {} }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    TripPage:
+      allOf:
+        - { $ref: '#/components/schemas/Page' }
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Trip' }
+    ExpensePage:
+      allOf:
+        - { $ref: '#/components/schemas/Page' }
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Expense' }
+    ReportSummary:
+      type: object
+      required: [asOf, currency, initialBudget, currentBudget, spentTotal, remaining, spentRate, today, byCategory, byPlace, byDay, dailyRecommendedAmount]
+      properties:
+        asOf: { $ref: '#/components/schemas/Date' }
+        currency: { type: string, const: KRW }
+        initialBudget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        currentBudget:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        spentTotal: { type: integer, minimum: 0 }
+        remaining:
+          anyOf:
+            - { type: integer }
+            - { type: 'null' }
+        spentRate:
+          anyOf:
+            - { type: number, minimum: 0 }
+            - { type: 'null' }
+        today: { type: object, additionalProperties: true }
+        byCategory: { type: array, items: { type: object, additionalProperties: true } }
+        byPlace: { type: array, items: { type: object, additionalProperties: true } }
+        byDay: { type: array, items: { type: object, additionalProperties: true } }
+        dailyRecommendedAmount:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+    Report:
+      type: object
+      required: [id, kind, reportDate, sourceVersion, numericSnapshot, generatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [daily, final] }
+        reportDate: { $ref: '#/components/schemas/Date' }
+        sourceVersion: { type: integer, minimum: 0 }
+        numericSnapshot: { type: object, additionalProperties: true }
+        generatedAt: { $ref: '#/components/schemas/Timestamp' }
+    ReportPage:
+      allOf:
+        - { $ref: '#/components/schemas/Page' }
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Report' }
