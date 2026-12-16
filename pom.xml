@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Spring Boot 부모 POM
+        - Spring Boot 플러그인 및 기본 빌드 설정을 상속
+        - Spring Boot가 관리하는 라이브러리 버전은 별도 version을 생략할 수 있음
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.2</version>
+        <relativePath/>
+    </parent>
+
+    <!-- 프로젝트 기본 정보 -->
+    <groupId>com.ssafy.planner</groupId>
+    <artifactId>TripBudgetPlanner</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>TripBudgetPlanner</name>
+    <description>Trip Budget Planner Application</description>
+
+    <properties>
+        <!-- 프로젝트 컴파일 및 실행에 사용할 Java 버전 -->
+        <java.version>21</java.version>
+
+        <!-- Spring Boot BOM에서 관리하지 않는 외부 라이브러리 버전 -->
+        <!-- Spring Boot 4.1.x와 호환되는 springdoc 3.1.x -->
+        <springdoc.version>3.1.1</springdoc.version>
+
+        <!-- JWT 생성 및 검증 라이브러리 -->
+        <jjwt.version>0.13.0</jjwt.version>
+
+        <!-- Spring AI 2.0.x는 Spring Boot 4.0.x 및 4.1.x 계열 지원 -->
+        <spring-ai.version>2.0.2</spring-ai.version>
+
+        <!-- JSTL API 및 구현체 버전 -->
+        <jakarta-jstl-api.version>3.0.2</jakarta-jstl-api.version>
+        <jakarta-jstl-impl.version>3.0.1</jakarta-jstl-impl.version>
+    </properties>
+
+    <dependencies>
+        <!-- ========================================================= -->
+        <!-- Web / MVC / JSP                                            -->
+        <!-- ========================================================= -->
+
+        <!-- Spring MVC 기반 웹 애플리케이션 및 내장 Tomcat -->
+        <!-- Boot 4에서는 webmvc 전용 starter 사용을 권장 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- JSP를 내장 Tomcat에서 실행하기 위한 Jasper 컴파일러 -->
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-jasper</artifactId>
+        </dependency>
+
+        <!-- Jakarta JSTL 표준 API: c:forEach, c:if 등의 태그 정의 -->
+        <dependency>
+            <groupId>jakarta.servlet.jsp.jstl</groupId>
+            <artifactId>jakarta.servlet.jsp.jstl-api</artifactId>
+            <version>${jakarta-jstl-api.version}</version>
+        </dependency>
+
+        <!-- JSTL API의 실제 구현체 -->
+        <dependency>
+            <groupId>org.glassfish.web</groupId>
+            <artifactId>jakarta.servlet.jsp.jstl</artifactId>
+            <version>${jakarta-jstl-impl.version}</version>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Database / JPA                                             -->
+        <!-- ========================================================= -->
+
+        <!-- MySQL JDBC 드라이버
+             runtime: 컴파일 시 직접 참조하지 않고 애플리케이션 실행 시 DB 연결에 사용 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Spring Data JPA 및 Hibernate 기반 ORM/JPQL 지원 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- DB 버전 일치를 위한 Flyway 의존성 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+        <!-- ========================================================= -->
+        <!-- AOP                                                        -->
+        <!-- ========================================================= -->
+
+        <!-- Spring AOP 및 AspectJ 기반 관점 지향 프로그래밍 지원
+             로깅, 실행 시간 측정, 공통 예외 처리 등의 횡단 관심사 구현에 사용 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aspectj</artifactId>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Security / JWT                                             -->
+        <!-- ========================================================= -->
+
+        <!-- Spring Security 인증 및 인가 기능 -->
+        <!--
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+		-->
+        <!-- JSP에서 Spring Security의 인증/인가 관련 태그 사용 -->
+        <!--
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-taglibs</artifactId>
+        </dependency>
+		-->
+        <!-- JJWT 공개 API: 코드에서 Claims, Jwts 등의 타입을 참조 -->
+        <!--
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+		-->
+        <!-- JJWT 내부 구현체: 실행 시 로딩 -->
+        <!--
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+		-->
+        <!-- JJWT의 Jackson 기반 JSON 직렬화/역직렬화 구현 -->
+        <!--
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+		-->
+
+        <!-- ========================================================= -->
+        <!-- API Documentation                                          -->
+        <!-- ========================================================= -->
+
+        <!-- Controller 및 DTO를 기반으로 OpenAPI 명세와 Swagger UI 제공 -->
+        <!-- Boot 4.1.x 호환 버전 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Spring AI: Model Providers                                 -->
+        <!-- ========================================================= -->
+
+        <!-- Google Gemini 모델 연동 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-google-genai</artifactId>
+        </dependency>
+
+        <!-- OpenAI 호환 API 모델 연동 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Spring AI: Vector Store / RAG                               -->
+        <!-- ========================================================= -->
+
+        <!-- JDBC 기반 대화 기록 저장소: JdbcChatMemoryRepository 제공 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
+        </dependency>
+
+        <!-- PDF 파일에서 텍스트 및 문서 요소를 추출하는 DocumentReader -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-pdf-document-reader</artifactId>
+        </dependency>
+
+        <!-- Markdown 파일을 Spring AI Document로 읽어들이는 DocumentReader -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-markdown-document-reader</artifactId>
+        </dependency>
+
+        <!-- RAG 검색 결과를 ChatClient에 연결하는 Vector Store Advisor -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-vector-store-advisor</artifactId>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Monitoring / Observability                                 -->
+        <!-- ========================================================= -->
+
+        <!-- 애플리케이션 상태 및 메트릭 확인용 Actuator 엔드포인트 제공 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- Micrometer 기반 OpenTelemetry 추적 데이터 연동 지원
+             Langfuse 전송에는 별도의 OTLP endpoint 및 인증 설정도 필요 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Development / Compile-time Tools                           -->
+        <!-- ========================================================= -->
+
+        <!-- 코드 변경 감지 및 개발 중 자동 재시작
+             optional: 이 프로젝트를 의존하는 다른 프로젝트에 전파하지 않음 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-devtools</artifactId>
+            <scope>runtime</scope>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Getter, Setter, Builder 등의 반복 코드를 컴파일 시 생성 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- ========================================================= -->
+        <!-- Test                                                        -->
+        <!-- ========================================================= -->
+
+        <!-- Spring MVC 및 일반 테스트 지원(MockMvc, JUnit, Mockito, AssertJ 등) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Spring Security 테스트 지원(@WithMockUser 등) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <!-- Spring AI 라이브러리 버전을 한곳에서 관리 -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <!-- Spring Boot 실행 및 실행 가능한 JAR 패키징 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- Lombok은 컴파일 시에만 필요하므로 최종 실행 JAR에서 제외 -->
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
