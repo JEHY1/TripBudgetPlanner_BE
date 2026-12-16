@@ -1,0 +1,2 @@
+# Local environment required to run the backend in a worktree.
+.env
