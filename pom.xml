@@ -117,46 +117,31 @@
         <!-- Security / JWT                                             -->
         <!-- ========================================================= -->
 
-        <!-- Spring Security 인증 및 인가 기능 -->
-        <!--
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
-		-->
-        <!-- JSP에서 Spring Security의 인증/인가 관련 태그 사용 -->
-        <!--
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-taglibs</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
-		-->
-        <!-- JJWT 공개 API: 코드에서 Claims, Jwts 등의 타입을 참조 -->
-        <!--
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
             <version>${jjwt.version}</version>
         </dependency>
-		-->
-        <!-- JJWT 내부 구현체: 실행 시 로딩 -->
-        <!--
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-impl</artifactId>
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
-		-->
-        <!-- JJWT의 Jackson 기반 JSON 직렬화/역직렬화 구현 -->
-        <!--
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-jackson</artifactId>
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
-		-->
 
         <!-- ========================================================= -->
         <!-- API Documentation                                          -->

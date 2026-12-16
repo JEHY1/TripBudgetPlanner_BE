@@ -34,7 +34,7 @@ paths:
               required: [loginId, password, nickname]
               properties:
                 loginId: { type: string, maxLength: 100 }
-                password: { type: string, format: password }
+                password: { type: string, format: password, minLength: 8, maxLength: 72 }
                 nickname: { type: string, maxLength: 50 }
       responses:
         '201':
@@ -57,8 +57,8 @@ paths:
               type: object
               required: [loginId, password]
               properties:
-                loginId: { type: string }
-                password: { type: string, format: password }
+                loginId: { type: string, maxLength: 100 }
+                password: { type: string, format: password, maxLength: 256 }
       responses:
         '200':
           description: Access token issued; refresh token is set in a Secure HttpOnly cookie
@@ -71,9 +71,16 @@ paths:
               schema: { $ref: '#/components/schemas/LoginResponse' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
   /auth/refresh:
     post:
       tags: [Authentication]
+      parameters:
+        - name: X-Refresh-Request
+          in: header
+          required: true
+          description: CSRF defense marker; must be sent with an allowed Origin.
+          schema: { type: string, const: '1' }
       security:
         - refreshCookie: []
       summary: Rotate a refresh session and issue a new access token
@@ -84,9 +91,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccessToken' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /auth/logout:
     post:
       tags: [Authentication]
+      parameters:
+        - name: X-Refresh-Request
+          in: header
+          required: true
+          description: CSRF defense marker; must be sent with an allowed Origin.
+          schema: { type: string, const: '1' }
       security:
         - bearerAuth: []
           refreshCookie: []
@@ -94,6 +108,7 @@ paths:
       responses:
         '204': { description: Session revoked and refresh cookie expired }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /users/me:
     get:
       tags: [Authentication]
@@ -114,6 +129,7 @@ paths:
           application/json:
             schema:
               type: object
+              required: [nickname]
               properties:
                 nickname: { type: string, maxLength: 50 }
       responses:
@@ -860,7 +876,7 @@ components:
       type: apiKey
       in: cookie
       name: refreshToken
-      description: Provisional cookie name; confirm deployment cookie and CSRF compatibility before implementing authentication.
+      description: Secure, HttpOnly, SameSite=Strict cookie. Refresh and logout also require the X-Refresh-Request header and an explicitly allowed Origin.
   parameters:
     TripId:
       name: tripId
