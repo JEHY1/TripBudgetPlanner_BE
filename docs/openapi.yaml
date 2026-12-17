@@ -1023,6 +1023,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptSummary' }
+        '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}/confirm:
