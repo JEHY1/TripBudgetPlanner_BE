@@ -122,6 +122,12 @@ public class ApiException extends RuntimeException {
                 retryAfterSeconds);
     }
 
+    /** 일반 API 요청 제한 초과(429 RATE_LIMITED + Retry-After). */
+    public static ApiException rateLimited(long retryAfterSeconds, String detail) {
+        return new ApiException(
+                HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many requests", detail, retryAfterSeconds);
+    }
+
     public HttpStatus status() {
         return status;
     }
@@ -157,6 +163,16 @@ public class ApiException extends RuntimeException {
                 "VERSION_CONFLICT",
                 "Precondition failed",
                 "리소스가 변경되었습니다. 최신 정보를 다시 불러와 주세요.",
+                0);
+    }
+
+    /** 404 IDEMPOTENCY_OPERATION_NOT_FOUND: 인증 사용자 소유의 멱등성 기록이 없다(다른 사용자 키 포함). */
+    public static ApiException idempotencyOperationNotFound() {
+        return new ApiException(
+                HttpStatus.NOT_FOUND,
+                "IDEMPOTENCY_OPERATION_NOT_FOUND",
+                "Not found",
+                "요청 기록을 찾을 수 없습니다.",
                 0);
     }
 

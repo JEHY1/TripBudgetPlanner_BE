@@ -166,6 +166,12 @@
 | D14 | 원본에서 사라진 관광지 | 물리 삭제 없이 비활성화. 주기적(기본 7일) 전체 재스캔에서 보이지 않은 활성 관광지를 비활성화하고(한 번에 활성 행의 20% 초과면 보류), `showflag=0`은 증분에서 바로 비활성화. 비활성 관광지는 검색에서 빠지고 상세·담기는 `404`. 저장된 여행 장소는 스냅샷 유지 | openapi `/attractions`, `/attractions/{id}`, 데이터 모델 4.1 |
 | D15 | 이미지·출처 표시 | 이미지는 URL만 저장. 관광정보·관광 이미지를 보여 주는 화면에 고정 문구 `관광정보 출처: 한국관광공사(TourAPI)` 표시. 이미지는 변형(잘라내기·덧씌우기·필터) 없이 비율 유지. 고정 문구라 응답 필드는 추가하지 않음 | openapi info·`Attraction.imageUrl`·`TripPlace.imageUrl`, 데이터 모델 4.1 |
 
+### 11.4 멱등 키 조회 확정 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D16 | 멱등 키 조회 rate limit | 구현한다. 계약 문서에 한도 값이 없어 보수적으로 정함: 인증 사용자당 고정 창 1분 60회(FE의 2초 간격 재조회 분당 30회를 수용). 기준 단위는 사용자(키는 사용자 범위 안에서만 의미가 있어 키별 한도는 두지 않음). 키 검사에 도달한 모든 조회(키 형식 400·404 포함)를 세고 429는 세지 않음. 초과 시 `429 RATE_LIMITED` + `Retry-After`(창 종료까지 초, 최소 1). 저장소는 로그인 제한과 같은 DB 버킷 테이블이라 다중 인스턴스에서도 한도가 공유되고 migration은 없음 | openapi `/idempotency-operations/{key}`, 계약 문서 7.6 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -216,9 +222,14 @@
 - 버그 수정: `DELETE /trips/{tripId}/places/{tripPlaceId}`가 `If-Match` 없이 성공하던 문제. 이제 누락 `428`, 형식 오류 `400 INVALID_IF_MATCH`, 불일치 `412`(B2)
 - 문서: 리포트 `byPlace` 공통 비용 행 이름(`교통`/`숙박`/`기타`)을 openapi에 명시(H1). 데이터 모델 문서의 Spring Batch 서술을 `@Scheduled` + 여행 행 잠금으로 수정
 
+**반영 완료**(멱등 키 조회 PR, migration 없음)
+
+- `GET /idempotency-operations/{key}?operationScope=...`(계약 문서 7.6): 인증 사용자 소유 기록만 조회. 다른 사용자 키·남의 사용자/여행 scope·없는 키·보존 기간 뒤 삭제된 키는 모두 `404 IDEMPOTENCY_OPERATION_NOT_FOUND`. `IN_PROGRESS`는 `202` + `Retry-After: 2`, `SUCCEEDED`/`FAILED`/`RESULT_EXPIRED`는 `200`. 만료는 조회 시각과 `response_expires_at`으로 판단(정리 배치 전에도 `RESULT_EXPIRED`). 키 형식 오류 `400 IDEMPOTENCY_KEY_INVALID`, scope 누락·허용 목록 밖 `400 VALIDATION_ERROR`(`errors[].field = operationScope`)
+- 키 조회 rate limit(계약 문서 7.6, 결정 D16): 인증 사용자당 고정 창 1분 60회. 키 검사에 도달한 모든 조회(키 형식 400·404 포함)를 세고 429는 세지 않는다. 초과 시 `429 RATE_LIMITED` + `Retry-After`(창 종료까지 초, 최소 1). 카운터는 로그인 제한과 같은 DB 버킷(`auth_login_rate_limits`, scope `idempotency-lookup:user`)이라 다중 인스턴스에서도 한도가 공유된다. migration 없음
+
 **남은 후속**
 
-- `GET /idempotency-operations/{key}`: 아직 컨트롤러 없음(openapi가 계약 목표). 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
+- 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
 - 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록

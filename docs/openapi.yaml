@@ -5,8 +5,8 @@ info:
   description: |
     Design-first contract for the agreed `/api/v1` API. Authentication, user,
     region, trip (including soft delete), trip-place, attraction read, budget,
-    expense, report, receipt, and notification operations are implemented;
-    the idempotency lookup is a contractual target. Admin batch APIs are out of
+    expense, report, receipt, notification, and idempotency lookup operations
+    are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -1150,17 +1150,60 @@ paths:
     get:
       tags: [Idempotency]
       summary: Look up an operation owned by the authenticated user
+      description: |
+        Lets a client whose POST outcome is unknown (timeout, network error,
+        5xx, browser restart) check the result without re-sending the POST.
+        Only records owned by the authenticated user are visible. Another
+        user's key, a scope whose user/trip is not the caller's, an unknown
+        key, and a record removed after its retention period all return the
+        same 404 `IDEMPOTENCY_OPERATION_NOT_FOUND`; the key is not a
+        credential.
+
+        States: `IN_PROGRESS` returns 202 with `Retry-After: 2` and all other
+        fields null. `SUCCEEDED` returns the result resource reference and
+        `replayAvailableUntil` (completedAt + 90 days); until then the same
+        key and body POST replays the original response. `RESULT_EXPIRED`
+        means the operation succeeded but the replay window has ended; the
+        resource reference is still returned, `replayAvailableUntil` is null,
+        and the client must GET `resourceLocation` and never re-send the POST
+        (it would get 409 `IDEMPOTENCY_RESULT_EXPIRED`). `FAILED` means the
+        original request ended in a stored 4xx; resource fields are null and
+        `replayAvailableUntil` is set while the same POST still replays that
+        error.
+
+        Errors: 400 `IDEMPOTENCY_KEY_INVALID` (key is not a lowercase UUID v4),
+        `VALIDATION_ERROR` (missing or non-canonical `operationScope`, with
+        `errors[].field = operationScope`); 404
+        `IDEMPOTENCY_OPERATION_NOT_FOUND`; 429 `RATE_LIMITED`.
+
+        Rate limit: per authenticated user, fixed window of 60 lookups per
+        1 minute (server settings `ssafy.idempotency.lookup-max-requests`,
+        `ssafy.idempotency.lookup-window`). Every lookup that reaches the
+        key check counts, including 400 `IDEMPOTENCY_KEY_INVALID` and 404;
+        rejected 429 requests do not count. When exceeded the response is 429
+        `RATE_LIMITED` with `Retry-After` (seconds until the window ends,
+        minimum 1). The counter is stored in the database, so it is shared
+        across instances.
       parameters:
         - name: key
           in: path
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: string
+            format: uuid
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
         - name: operationScope
           in: query
           required: true
           schema:
             type: string
-            description: Canonical operation scope; validated against the caller's authorized resource.
+            pattern: '^(trip\.create:user:[1-9][0-9]{0,18}|(trip\.place\.add|expense\.create|receipt\.upload):trip:[1-9][0-9]{0,18}|receipt\.(ocr\.retry|confirm):trip:[1-9][0-9]{0,18}:receipt:[1-9][0-9]{0,18})$'
+          description: |
+            Canonical operation scope of the original POST, e.g.
+            `expense.create:trip:12`, `trip.create:user:{userId}`,
+            `receipt.confirm:trip:12:receipt:5`. The user or trip in the scope
+            is re-validated against the caller (soft-deleted trips the caller
+            owned are still allowed).
       responses:
         '200':
           description: Operation state or retained result reference
@@ -1174,8 +1217,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/IdempotencyOperation' }
-        '404': { $ref: '#/components/responses/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429':
+          description: Lookup rate limit exceeded (`RATE_LIMITED`)
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 components:
   securitySchemes:
     bearerAuth:
@@ -1747,7 +1798,10 @@ components:
         Successful response envelopes are replayable for 90 days. After that,
         a tombstone prevents re-execution while the result resource exists;
         compact tombstones for removed resources or terminal failures are kept
-        for up to 365 days.
+        for up to 365 days. Every property is always present; absent values
+        are null. `resourceType` is one of `trip`, `trip_place`, `expense`,
+        `receipt`. `replayAvailableUntil` is non-null only while the original
+        response can still be replayed.
       properties:
         state: { type: string, enum: [IN_PROGRESS, SUCCEEDED, FAILED, RESULT_EXPIRED] }
         resourceType:
