@@ -1,0 +1,115 @@
+package com.ssafy.planner.service;
+
+import com.ssafy.planner.external.ReceiptImageStorage;
+import com.ssafy.planner.external.ReceiptOcrClient;
+import com.ssafy.planner.model.ReceiptRecord;
+import com.ssafy.planner.repository.ReceiptRepository;
+
+import jakarta.annotation.PreDestroy;
+import java.time.Clock;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 영수증 OCR 비동기 처리. 업로드·재시도 트랜잭션이 커밋된 뒤 실행한다.
+ * 상태 전이는 조건부 UPDATE라서 그 사이 취소·만료된 영수증은 덮어쓰지 않는다.
+ */
+@Component
+public class ReceiptOcrProcessor {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReceiptOcrProcessor.class);
+
+    private final ReceiptRepository repository;
+    private final ReceiptImageStorage storage;
+    private final ReceiptOcrClient ocrClient;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+    private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "receipt-ocr");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    ReceiptOcrProcessor(
+            ReceiptRepository repository,
+            ReceiptImageStorage storage,
+            ReceiptOcrClient ocrClient,
+            ObjectMapper objectMapper,
+            Clock clock) {
+        this.repository = repository;
+        this.storage = storage;
+        this.ocrClient = ocrClient;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+    }
+
+    /** 현재 트랜잭션이 커밋되면 OCR을 시작한다. 트랜잭션 밖이면 바로 시작한다. */
+    public void startAfterCommit(long receiptId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    executor.execute(() -> process(receiptId));
+                }
+            });
+        } else {
+            executor.execute(() -> process(receiptId));
+        }
+    }
+
+    void process(long receiptId) {
+        try {
+            repository.transition(receiptId, "UPLOADED", "PROCESSING");
+            Optional<ReceiptRecord> receipt = repository.findById(receiptId)
+                    .filter(row -> "PROCESSING".equals(row.status()));
+            if (receipt.isEmpty()) {
+                return;
+            }
+            Optional<byte[]> image = receipt.get().imageDeletedAt() == null
+                    ? storage.read(receipt.get().storageKey())
+                    : Optional.empty();
+            if (image.isEmpty()) {
+                repository.failOcr(receiptId, ocrClient.providerName(), "IMAGE_NOT_AVAILABLE", clock.instant());
+                return;
+            }
+            ReceiptOcrClient.OcrResult result = ocrClient.recognize(image.get(), receipt.get().mimeType());
+            Map<String, Double> confidence = result.confidence() == null ? Map.of() : result.confidence();
+            repository.completeOcr(
+                    receiptId,
+                    ocrClient.providerName(),
+                    result.merchantName(),
+                    result.transactionDate(),
+                    result.currency(),
+                    result.totalAmount(),
+                    toJson(Map.of("provider", ocrClient.providerName())),
+                    confidence.isEmpty() ? null : toJson(confidence),
+                    clock.instant());
+        } catch (ReceiptOcrClient.ReceiptOcrException exception) {
+            repository.failOcr(receiptId, ocrClient.providerName(), exception.code(), clock.instant());
+        } catch (RuntimeException exception) {
+            LOGGER.error("Receipt OCR failed for receipt {}: {}", receiptId, exception.getClass().getName());
+            repository.failOcr(receiptId, ocrClient.providerName(), "OCR_INTERNAL_ERROR", clock.instant());
+        }
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JacksonException exception) {
+            throw new IllegalStateException("OCR payload could not be serialized.", exception);
+        }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executor.shutdown();
+    }
+}
