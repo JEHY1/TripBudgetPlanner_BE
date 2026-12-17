@@ -176,6 +176,16 @@ public class ApiException extends RuntimeException {
                 0);
     }
 
+    /** 503 WEB_PUSH_UNAVAILABLE: 서버에 VAPID 키가 없거나 웹 푸시 발송이 꺼져 있다. */
+    public static ApiException webPushUnavailable() {
+        return new ApiException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "WEB_PUSH_UNAVAILABLE",
+                "Service unavailable",
+                "웹 푸시를 지금 사용할 수 없습니다.",
+                0);
+    }
+
     public static ApiException notFound() {
         return new ApiException(
                 HttpStatus.NOT_FOUND,

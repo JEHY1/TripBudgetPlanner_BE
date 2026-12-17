@@ -5,7 +5,8 @@ public record NotificationPreferenceRecord(
         boolean budget80Enabled,
         boolean budgetExceededEnabled,
         boolean dailyTargetExceededEnabled,
+        boolean webPushEnabled,
         String timeZone) {
     public static final NotificationPreferenceRecord DEFAULT =
-            new NotificationPreferenceRecord(true, true, true, true, "Asia/Seoul");
+            new NotificationPreferenceRecord(true, true, true, true, false, "Asia/Seoul");
 }

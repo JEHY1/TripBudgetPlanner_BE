@@ -74,13 +74,14 @@ public class NotificationService {
         boolean budget80 = requiredBoolean("budget80Enabled", request.budget80Enabled(), errors);
         boolean exceeded = requiredBoolean("budgetExceededEnabled", request.budgetExceededEnabled(), errors);
         boolean target = requiredBoolean("dailyTargetExceededEnabled", request.dailyTargetExceededEnabled(), errors);
+        boolean webPush = requiredBoolean("webPushEnabled", request.webPushEnabled(), errors);
         JsonNode timeZone = request.timeZone();
         if (timeZone != null && !(timeZone.isString() && TIME_ZONE.equals(timeZone.asString()))) {
             errors.add(RequestValues.fieldError("timeZone", "READ_ONLY", "timeZone은 Asia/Seoul만 지원합니다."));
         }
         RequestValues.throwIfInvalid(errors);
         NotificationPreferenceRecord saved =
-                new NotificationPreferenceRecord(daily, budget80, exceeded, target, TIME_ZONE);
+                new NotificationPreferenceRecord(daily, budget80, exceeded, target, webPush, TIME_ZONE);
         repository.savePreferences(userId, saved, clock.instant());
         return toResponse(saved);
     }
@@ -124,6 +125,7 @@ public class NotificationService {
                 preferences.budget80Enabled(),
                 preferences.budgetExceededEnabled(),
                 preferences.dailyTargetExceededEnabled(),
+                preferences.webPushEnabled(),
                 TIME_ZONE);
     }
 }

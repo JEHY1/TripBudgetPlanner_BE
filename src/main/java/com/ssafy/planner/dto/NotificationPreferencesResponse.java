@@ -6,5 +6,6 @@ public record NotificationPreferencesResponse(
         boolean budget80Enabled,
         boolean budgetExceededEnabled,
         boolean dailyTargetExceededEnabled,
+        boolean webPushEnabled,
         String timeZone) {
 }

@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -27,15 +28,22 @@ import tools.jackson.databind.ObjectMapper;
  *       {@code trip:{tripId}:daily-target:{date}}</li>
  * </ul>
  * 예산이 미정이거나 0이면 예산 알림을, 권장액이 없으면 권장액 알림을 만들지 않는다(FR-RPT-06).
+ * 새로 만든 알림은 트랜잭션 커밋 뒤 웹 푸시로도 보낸다(사용자가 켠 경우, {@link WebPushDispatcher}).
  */
 @Component
 public class ReportNotificationGenerator {
     private final NotificationRepository repository;
+    private final WebPushDispatcher webPushDispatcher;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
-    ReportNotificationGenerator(NotificationRepository repository, ObjectMapper objectMapper, Clock clock) {
+    ReportNotificationGenerator(
+            NotificationRepository repository,
+            WebPushDispatcher webPushDispatcher,
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.repository = repository;
+        this.webPushDispatcher = webPushDispatcher;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -112,9 +120,13 @@ public class ReportNotificationGenerator {
         } catch (JacksonException exception) {
             throw new IllegalStateException("Notification payload could not be serialized.", exception);
         }
-        return repository.insertIfAbsent(trip.userId(), trip.id(), reportId, type, dedupeKey, title, body, json, now)
-                ? 1
-                : 0;
+        OptionalLong notificationId =
+                repository.insertIfAbsent(trip.userId(), trip.id(), reportId, type, dedupeKey, title, body, json, now);
+        if (notificationId.isEmpty()) {
+            return 0;
+        }
+        webPushDispatcher.dispatchAfterCommit(notificationId.getAsLong(), trip.userId());
+        return 1;
     }
 
     private static Map<String, Object> budgetPayload(long spent, long budget, int thresholdPercent) {

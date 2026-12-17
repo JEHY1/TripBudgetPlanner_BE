@@ -283,6 +283,7 @@ Content-Type: application/json
   "budget80Enabled": true,
   "budgetExceededEnabled": true,
   "dailyTargetExceededEnabled": true,
+  "webPushEnabled": false,
   "timeZone": "Asia/Seoul"
 }
 ```
@@ -290,7 +291,9 @@ Content-Type: application/json
 - 기본 알림 시간대는 `Asia/Seoul`; 알림 계산 날짜와 dedupe key의 날짜는 동일한 사용자 시간대 기준이다. MVP에서 사용자가 timeZone을 바꾸는 기능을 열지 않으면 읽기 전용으로 둔다.
 - MVP 경고 기준은 80%로 고정하고 enable/disable만 제공한다. 사용자 정의 임계값은 후속 범위이며 추가할 때 type/dedupe key 계약을 함께 버전업한다.
 - 끈 알림 유형은 이후 신규 notification을 만들지 않는다. 이미 만들어진 알림/리포트는 삭제하지 않는다.
-- MVP는 인앱 알림만 제공한다. 웹 푸시 설정 필드와 구독 등록·해제 API는 `push_subscriptions` 저장소가 준비될 때 추가하며, 구독 endpoint/키는 보호 저장하고 API 응답/로그에서 제외한다.
+- 인앱 알림은 필수 채널이고 웹 푸시는 보조 채널이다. `webPushEnabled`(기본 false)를 켠 사용자의 새 알림만 등록된 구독으로 보낸다. 끈 알림 유형은 인앱도 푸시도 만들지 않는다.
+- 웹 푸시는 표준 Web Push(VAPID, RFC 8030/8291/8292)를 서버가 직접 보낸다. `GET /push/vapid-public-key`로 공개키를 받아 `pushManager.subscribe`에 쓰고, `PUT /users/me/push-subscriptions`로 `PushSubscription.toJSON()`을 등록한다(같은 endpoint는 200 갱신, 새 endpoint는 201). 해제는 `DELETE /users/me/push-subscriptions/{subscriptionId}`(타인·없는 구독 404). 구독 endpoint/키는 암호화 저장하고 API 응답/로그에서 제외한다.
+- 푸시 메시지 본문(`WebPushMessage`)은 `payloadVersion`, `notificationId`, `type`, `tripId`, `reportId`, 서버가 만든 `title`/`body`만 담는다. TTL은 12시간.
 
 ### 6.4 알림 API
 
@@ -300,7 +303,10 @@ Content-Type: application/json
 | GET | `/notifications/{notificationId}` | 사용자 소유 알림 상세 |
 | PATCH | `/notifications/{notificationId}/read` | `readAt`을 최초 1회 설정; 반복 호출은 같은 결과 |
 | GET | `/users/me/notification-preferences` | 로그인 사용자 설정 |
-| PUT | `/users/me/notification-preferences` | 설정 전체 교체, 검증된 필드만 저장 |
+| PUT | `/users/me/notification-preferences` | 설정 전체 교체, 검증된 필드만 저장(`webPushEnabled` 포함 다섯 boolean 필수) |
+| GET | `/push/vapid-public-key` | VAPID 공개키. 서버에 키가 없으면 `503 WEB_PUSH_UNAVAILABLE`(푸시 토글 숨김) |
+| PUT | `/users/me/push-subscriptions` | `PushSubscription.toJSON()` 등록. 새 endpoint 201, 같은 endpoint 200(같은 `id`) |
+| DELETE | `/users/me/push-subscriptions/{subscriptionId}` | 본인 구독 해제 204. 없거나 타인·이미 해제된 구독 404 |
 
 Notification feed는 새 항목 삽입 중 page offset이 밀리는 것을 피하기 위해 opaque cursor 기반을 권장한다. `limit` 기본 20/최대 100. `read` 변경은 Idempotency-Key 없이도 멱등하다.
 
@@ -308,10 +314,12 @@ Notification feed는 새 항목 삽입 중 page offset이 밀리는 것을 피�
 
 `notification_deliveries`는 WEB_PUSH의 subscription별 전달 이력이며 상태는 `PENDING`, `SENT`, `RETRY_WAIT`, `FAILED_PERMANENT`, `SUBSCRIPTION_GONE`을 사용한다. 한 사용자가 여러 기기를 등록할 수 있으므로 unique 범위는 `(notification_id, push_subscription_id)`다.
 
-- 재시도 대상: 일시 네트워크 오류, provider 5xx, rate limit. 최초 전송을 포함해 최대 5회(최대 4회 재시도), 기본 backoff 1분 → 5분 → 15분 → 1시간; provider `Retry-After`가 더 길면 이를 따른다.
-- 구독이 만료/폐기된 404/410은 재시도하지 않고 해당 구독을 비활성화한다. 명백한 4xx도 영구 실패로 처리한다.
+- 재시도 대상: 일시 네트워크 오류, provider 5xx, rate limit(429). 최초 전송을 포함해 최대 5회(최대 4회 재시도), 기본 backoff 1분 → 5분 → 15분 → 1시간; provider `Retry-After`가 더 길면 이를 따른다. TTL(12시간)이 지나면 더 보내지 않고 `FAILED_PERMANENT`(`EXPIRED`)로 끝낸다.
+- 구독이 만료/폐기된 404/410은 재시도하지 않고 delivery를 `SUBSCRIPTION_GONE`으로 기록한 뒤 해당 구독을 삭제한다. 그 밖의 4xx(400, 401/403 VAPID 오류, 413 등)는 영구 실패로 처리한다.
+- `last_error_code`: `HTTP_{status}`, `NETWORK_ERROR`, `TIMEOUT`, `EXPIRED`, `PAYLOAD_TOO_LARGE`, `ENCRYPTION_FAILED`, `INTERNAL_ERROR`.
+- 발송은 알림 insert 트랜잭션 커밋 뒤에 시작한다(롤백되면 보내지 않음). 커밋 직후 프로세스가 죽어 delivery를 만들지 못한 알림은 푸시가 빠질 수 있다(인앱 알림은 남음).
 - 웹 푸시를 보내지 못해도 in-app notification과 report를 삭제/rollback하지 않는다. delivery 마지막 오류는 민감정보 없이 code로 기록한다.
-- 하나의 notification/subscription 조합에는 unique 제약을 둬 Batch 재시작이 같은 기기로 푸시를 여러 번 enqueue하지 않게 한다. provider가 idempotency를 제공하지 않는 경우 전달 at-least-once 가능성을 운영 문서에 명시한다.
+- 하나의 notification/subscription 조합에는 unique 제약을 둬 Batch 재시작이 같은 기기로 푸시를 여러 번 enqueue하지 않게 한다. Web Push provider는 idempotency를 제공하지 않으므로 전달은 at-least-once다(발송 직후 기록 전에 죽으면 lease 2분 뒤 다시 보낼 수 있음). 서비스 워커는 `tag: notificationId`로 중복 표시를 합친다.
 
 ## 7. Idempotency-Key 적용·범위·보존 정책
 
@@ -443,6 +451,7 @@ Authorization: Bearer ...
 | `RECEIPT_IMAGE_EXPIRED` | 410 | 이미지 재요청 대신 OCR/expense 요약 표시 |
 | `POSSIBLE_DUPLICATE` | 200/field warning | 경고 표시, 사용자 선택 없이 삭제/차단 금지 |
 | `RATE_LIMITED` | 429 | `Retry-After`에 따라 재시도 |
+| `WEB_PUSH_UNAVAILABLE` | 503 | 서버에 VAPID 키가 없음. 웹 푸시 토글을 숨기고 인앱 알림만 사용 |
 
 `IDEMPOTENCY_RESULT_EXPIRED`는 최초 POST가 처리되지 않았다는 뜻이 아니다. 서버에 과거 결과가 있고 재실행을 막았다는 뜻이다.
 
