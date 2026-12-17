@@ -76,6 +76,28 @@ public class AttractionSyncRepository {
                 row.address(), row.imageUrl(), row.active(), timestamp, timestamp, timestamp);
     }
 
+    public long countActive(String contentTypeId) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM attractions WHERE external_content_type = ? AND is_active = TRUE",
+                Long.class, contentTypeId);
+        return count == null ? 0 : count;
+    }
+
+    public long countActiveNotSyncedSince(String contentTypeId, Instant cutoff) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM attractions WHERE external_content_type = ? AND is_active = TRUE AND synced_at < ?",
+                Long.class, contentTypeId, Timestamp.from(cutoff));
+        return count == null ? 0 : count;
+    }
+
+    /** cutoff 이후 동기화되지 않은 활성 관광지를 비활성화한다(물리 삭제 없음, `synced_at`은 그대로 둔다). */
+    public int deactivateNotSyncedSince(String contentTypeId, Instant cutoff, Instant now) {
+        return jdbcTemplate.update(
+                "UPDATE attractions SET is_active = FALSE, updated_at = ?"
+                        + " WHERE external_content_type = ? AND is_active = TRUE AND synced_at < ?",
+                Timestamp.from(now), contentTypeId, Timestamp.from(cutoff));
+    }
+
     /** 범위 상태 행이 없으면 만든다(커서 null = 최초 적재 전). */
     public void ensureState(String source, String scopeKey, Instant now) {
         jdbcTemplate.update(

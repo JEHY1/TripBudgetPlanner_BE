@@ -38,6 +38,8 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest
 class AttractionSyncServiceIntegrationTest {
     private static final TourApiMockServer SERVER = startServer();
+    /** 비활성화가 관광타입 단위라 로컬 DB의 실제 관광지에 닿지 않도록 테스트 전용 관광타입 코드를 쓴다. */
+    private static final String TEST_TYPE = "it" + UUID.randomUUID().toString().substring(0, 6);
 
     @Autowired
     private AttractionSyncService syncService;
@@ -51,21 +53,27 @@ class AttractionSyncServiceIntegrationTest {
     @Autowired
     private Clock clock;
 
+    @Autowired
+    private AttractionService attractionService;
+
     private String source;
     private String prefix;
     private String originalSource;
     private int originalMaxCalls;
+    private double originalMaxRatio;
+    private final List<Long> userIds = new java.util.ArrayList<>();
 
     @DynamicPropertySource
     static void tourApiProperties(DynamicPropertyRegistry registry) {
         registry.add("ssafy.tourapi.base-url", SERVER::baseUrl);
         registry.add("ssafy.tourapi.service-key", () -> "test-service-key");
         registry.add("ssafy.tourapi.sync-enabled", () -> "false");
-        registry.add("ssafy.tourapi.content-type-ids", () -> "12");
+        registry.add("ssafy.tourapi.content-type-ids", () -> TEST_TYPE);
         registry.add("ssafy.tourapi.page-size", () -> "2");
         registry.add("ssafy.tourapi.max-attempts", () -> "3");
         registry.add("ssafy.tourapi.initial-backoff", () -> "PT0.001S");
         registry.add("ssafy.tourapi.max-calls-per-run", () -> "50");
+        registry.add("ssafy.tourapi.full-rescan-interval-days", () -> "7");
     }
 
     @BeforeEach
@@ -73,19 +81,28 @@ class AttractionSyncServiceIntegrationTest {
         SERVER.reset();
         originalSource = properties.getSource();
         originalMaxCalls = properties.getMaxCallsPerRun();
+        originalMaxRatio = properties.getDeactivationMaxRatio();
         String id = UUID.randomUUID().toString().substring(0, 8);
         source = "TEST-" + id;
         prefix = "ITSYNC-" + id + "-";
         properties.setSource(source);
+        jdbcTemplate.update("INSERT IGNORE INTO place_types (code, name, sort_order) VALUES (?, '테스트 유형', 999)", TEST_TYPE);
     }
 
     @AfterEach
     void cleanUp() {
         properties.setSource(originalSource);
         properties.setMaxCallsPerRun(originalMaxCalls);
+        properties.setDeactivationMaxRatio(originalMaxRatio);
+        for (long userId : userIds) {
+            jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (SELECT id FROM trips WHERE user_id = ?)", userId);
+            jdbcTemplate.update("DELETE FROM trips WHERE user_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
+        }
         properties.setServiceKey("test-service-key");
         jdbcTemplate.update("DELETE FROM attractions WHERE external_content_id LIKE ?", prefix + "%");
         jdbcTemplate.update("DELETE FROM attraction_sync_state WHERE source = ?", source);
+        jdbcTemplate.update("DELETE FROM place_types WHERE code = ?", TEST_TYPE);
     }
 
     @AfterAll
@@ -102,11 +119,11 @@ class AttractionSyncServiceIntegrationTest {
             }
             return "1".equals(request.params().get("pageNo"))
                     ? Response.json(TourApiMockServer.okBody(1, 2, 4,
-                            "[" + TourApiMockServer.item(prefix + "A", "덕수궁", "11", "1") + ","
-                                    + TourApiMockServer.item(prefix + "B", "해운대", "26", "1") + "]"))
+                            "[" + item(prefix + "A", "덕수궁", "11", "1") + ","
+                                    + item(prefix + "B", "해운대", "26", "1") + "]"))
                     : Response.json(TourApiMockServer.okBody(2, 2, 4,
-                            "[" + TourApiMockServer.item(prefix + "C", "성산일출봉", "50", "1") + ","
-                                    + TourApiMockServer.item(prefix + "X", "지역 미상", "99", "1") + "]"));
+                            "[" + item(prefix + "C", "성산일출봉", "50", "1") + ","
+                                    + item(prefix + "X", "지역 미상", "99", "1") + "]"));
         }));
 
         AttractionSyncResult first = syncService.syncAll();
@@ -125,17 +142,17 @@ class AttractionSyncServiceIntegrationTest {
 
         Map<String, Object> a = attraction(prefix + "A");
         assertEquals("덕수궁", a.get("name"));
-        assertEquals("12", a.get("external_content_type"));
+        assertEquals(TEST_TYPE, a.get("external_content_type"));
         assertEquals("서울특별시 중구 세종대로 99 (정동)", a.get("address"));
         assertEquals("http://tong.visitkorea.or.kr/cms/resource/53/" + prefix + "A_image2_1.jpg", a.get("image_url"));
         assertNull(a.get("description"));
         assertEquals(Boolean.TRUE, a.get("is_active"));
         assertEquals(regionIdByCode("1"), ((Number) a.get("region_id")).longValue());
-        assertEquals(placeTypeIdByCode("12"), ((Number) a.get("place_type_id")).longValue());
+        assertEquals(placeTypeIdByCode(TEST_TYPE), ((Number) a.get("place_type_id")).longValue());
         assertEquals(regionIdByCode("6"), ((Number) attraction(prefix + "B").get("region_id")).longValue());
         assertEquals(regionIdByCode("39"), ((Number) attraction(prefix + "C").get("region_id")).longValue());
         assertEquals(0, count(prefix + "X"));
-        assertEquals("INCR:" + today + ":1", cursor());
+        assertEquals("INCR:" + today + ":1:" + today, cursor());
         assertNotNull(jdbcTemplate.queryForObject(
                 "SELECT last_success_at FROM attraction_sync_state WHERE source = ?", Object.class, source));
         assertEquals(8, ((Number) jdbcTemplate.queryForObject(
@@ -145,7 +162,7 @@ class AttractionSyncServiceIntegrationTest {
         // 두 번째 실행: 증분(오늘)에서 A가 비표출·이름 변경으로 온다. 중복 행 없이 갱신·비활성화된다.
         SERVER.reset();
         SERVER.handler(route(request -> Response.json(TourApiMockServer.okBody(1, 2, 1,
-                TourApiMockServer.item(prefix + "A", "덕수궁(휴관)", "11", "0")))));
+                item(prefix + "A", "덕수궁(휴관)", "11", "0")))));
 
         AttractionSyncResult second = syncService.syncAll();
 
@@ -184,7 +201,7 @@ class AttractionSyncServiceIntegrationTest {
             if (pageCalls[0] == 2) {
                 return new Response(200, TourApiMockServer.gatewayError("05", "SERVICETIMEOUT_ERROR"));
             }
-            return Response.json(TourApiMockServer.okBody(1, 2, 1, TourApiMockServer.item(prefix + "R", "재시도", "11", "1")));
+            return Response.json(TourApiMockServer.okBody(1, 2, 1, item(prefix + "R", "재시도", "11", "1")));
         }));
 
         AttractionSyncResult result = syncService.syncAll();
@@ -231,9 +248,9 @@ class AttractionSyncServiceIntegrationTest {
             String page = request.params().get("pageNo");
             return Response.json(TourApiMockServer.okBody(Integer.parseInt(page), 2, 3,
                     "1".equals(page)
-                            ? "[" + TourApiMockServer.item(prefix + "P1", "첫째", "11", "1") + ","
-                                    + TourApiMockServer.item(prefix + "P2", "둘째", "11", "1") + "]"
-                            : TourApiMockServer.item(prefix + "P3", "셋째", "11", "1")));
+                            ? "[" + item(prefix + "P1", "첫째", "11", "1") + ","
+                                    + item(prefix + "P2", "둘째", "11", "1") + "]"
+                            : item(prefix + "P3", "셋째", "11", "1")));
         }));
 
         AttractionSyncResult first = syncService.syncAll();
@@ -261,7 +278,7 @@ class AttractionSyncServiceIntegrationTest {
             // 페이지를 받는 동안 다른 인스턴스가 같은 범위의 커서를 옮긴 상황
             jdbcTemplate.update("UPDATE attraction_sync_state SET last_modified_cursor = 'FULL:20000101:9' WHERE source = ?",
                     source);
-            return Response.json(TourApiMockServer.okBody(1, 2, 1, TourApiMockServer.item(prefix + "Z", "경합", "11", "1")));
+            return Response.json(TourApiMockServer.okBody(1, 2, 1, item(prefix + "Z", "경합", "11", "1")));
         }));
 
         AttractionSyncResult result = syncService.syncAll();
@@ -269,6 +286,130 @@ class AttractionSyncServiceIntegrationTest {
         assertEquals(ScopeStatus.CONFLICT, result.scopes().get(0).status());
         assertEquals(0, count(prefix + "Z"));
         assertEquals("FULL:20000101:9", cursor());
+    }
+
+    @Test
+    void periodicFullRescanDeactivatesContentMissingFromTheSourceAndKeepsTripSnapshots() {
+        String today = LocalDate.now(clock).format(DateTimeFormatter.BASIC_ISO_DATE);
+        properties.setDeactivationMaxRatio(1.0);
+        String[] fullScanIds = {"A", "B", "C"};
+        SERVER.handler(route(request -> {
+            if (request.params().containsKey("modifiedtime")) {
+                return Response.json(TourApiMockServer.okBody(1, 2, 0, null));
+            }
+            StringBuilder items = new StringBuilder("[");
+            for (String id : fullScanIds) {
+                if (id != null) {
+                    items.append(items.length() > 1 ? "," : "")
+                            .append(item(prefix + id, prefix + "관광지 " + id, "11", "1"));
+                }
+            }
+            int total = (int) java.util.Arrays.stream(fullScanIds).filter(java.util.Objects::nonNull).count();
+            return Response.json(TourApiMockServer.okBody(1, 2, total, items.append("]").toString()));
+        }));
+        properties.setPageSize(10);
+        try {
+            assertEquals(AttractionSyncResult.Status.COMPLETED, syncService.syncAll().status());
+            assertEquals(3, activeCount());
+
+            // C를 여행에 저장해 둔다(저장 당시 스냅샷).
+            long attractionC = ((Number) attraction(prefix + "C").get("id")).longValue();
+            long tripPlaceId = insertTripPlace(attractionC, prefix + "관광지 C", "저장 당시 주소");
+
+            // 마지막 전체 스캔이 7일 전이면 증분을 마친 뒤 다음 실행부터 전체 재스캔을 시작한다.
+            String rescanDue = LocalDate.now(clock).minusDays(7).format(DateTimeFormatter.BASIC_ISO_DATE);
+            jdbcTemplate.update("UPDATE attraction_sync_state SET last_modified_cursor = ? WHERE source = ?",
+                    "INCR:" + today + ":1:" + rescanDue, source);
+            AttractionSyncResult scheduled = syncService.syncAll();
+            assertEquals(AttractionSyncResult.Status.COMPLETED, scheduled.status());
+            assertEquals("FULL:" + today + ":1", cursor());
+
+            // 재스캔: 원본에서 C가 사라졌다.
+            jdbcTemplate.update("UPDATE attractions SET synced_at = ? WHERE external_content_id LIKE ?",
+                    java.sql.Timestamp.from(LocalDate.now(clock).minusDays(1).atStartOfDay(clock.getZone()).toInstant()),
+                    prefix + "%");
+            fullScanIds[2] = null;
+            AttractionSyncResult rescan = syncService.syncAll();
+
+            assertEquals(AttractionSyncResult.Status.COMPLETED, rescan.status());
+            assertEquals(1, rescan.deactivatedCount());
+            assertEquals("INCR:" + today + ":1:" + today, cursor());
+            assertEquals(3, count(prefix + "%"));
+            assertEquals(Boolean.FALSE, attraction(prefix + "C").get("is_active"));
+            assertEquals(Boolean.TRUE, attraction(prefix + "A").get("is_active"));
+            assertEquals(2, activeCount());
+
+            // 비활성 관광지는 검색에서 빠지고 상세는 404, 저장된 여행 장소는 스냅샷을 그대로 둔다.
+            assertEquals(2, attractionService.search(null, null, prefix, 0, 20).totalElements());
+            org.junit.jupiter.api.Assertions.assertThrows(com.ssafy.planner.exception.ApiException.class,
+                    () -> attractionService.get(attractionC));
+            Map<String, Object> place = jdbcTemplate.queryForMap("SELECT * FROM trip_places WHERE id = ?", tripPlaceId);
+            assertEquals(attractionC, ((Number) place.get("attraction_id")).longValue());
+            assertEquals(prefix + "관광지 C", place.get("name"));
+            assertEquals("저장 당시 주소", place.get("address"));
+            assertNull(place.get("removed_at"));
+
+            // C가 다시 원본에 나오면 다음 upsert에서 활성으로 돌아온다.
+            fullScanIds[2] = "C";
+            jdbcTemplate.update("UPDATE attraction_sync_state SET last_modified_cursor = ? WHERE source = ?",
+                    "FULL:" + today + ":1", source);
+            syncService.syncAll();
+            assertEquals(Boolean.TRUE, attraction(prefix + "C").get("is_active"));
+        } finally {
+            properties.setPageSize(2);
+        }
+    }
+
+    @Test
+    void deactivationIsHeldWhenTooManyAttractionsAreMissing() {
+        properties.setDeactivationMaxRatio(0.2);
+        boolean[] truncated = {false};
+        SERVER.handler(route(request -> {
+            if (request.params().containsKey("modifiedtime")) {
+                return Response.json(TourApiMockServer.okBody(1, 2, 0, null));
+            }
+            return truncated[0]
+                    ? Response.json(TourApiMockServer.okBody(1, 2, 1, item(prefix + "A", "A", "11", "1")))
+                    : Response.json(TourApiMockServer.okBody(1, 2, 2,
+                            "[" + item(prefix + "A", "A", "11", "1") + ","
+                                    + item(prefix + "B", "B", "11", "1") + "]"));
+        }));
+        syncService.syncAll();
+        jdbcTemplate.update("UPDATE attractions SET synced_at = ? WHERE external_content_id LIKE ?",
+                java.sql.Timestamp.from(LocalDate.now(clock).minusDays(1).atStartOfDay(clock.getZone()).toInstant()),
+                prefix + "%");
+        jdbcTemplate.update("UPDATE attraction_sync_state SET last_modified_cursor = ? WHERE source = ?",
+                "FULL:" + LocalDate.now(clock).format(DateTimeFormatter.BASIC_ISO_DATE) + ":1", source);
+        truncated[0] = true;
+
+        AttractionSyncResult result = syncService.syncAll();
+
+        assertEquals(0, result.deactivatedCount());
+        assertEquals(Boolean.TRUE, attraction(prefix + "B").get("is_active"));
+    }
+
+    private long activeCount() {
+        return jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM attractions WHERE external_content_id LIKE ? AND is_active = TRUE",
+                Long.class, prefix + "%");
+    }
+
+    private long insertTripPlace(long attractionId, String name, String address) {
+        java.sql.Timestamp now = java.sql.Timestamp.from(clock.instant());
+        String loginId = prefix + "user";
+        jdbcTemplate.update("INSERT INTO users (login_id, password_hash, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                loginId, "not-a-real-hash", "it", now, now);
+        long userId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE login_id = ?", Long.class, loginId);
+        userIds.add(userId);
+        LocalDate start = LocalDate.now(clock).plusDays(10);
+        jdbcTemplate.update("INSERT INTO trips (user_id, name, start_date, end_date, budget, initial_budget, created_at,"
+                        + " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                userId, prefix + "trip", java.sql.Date.valueOf(start), java.sql.Date.valueOf(start.plusDays(1)),
+                10_000L, 10_000L, now, now);
+        long tripId = jdbcTemplate.queryForObject("SELECT id FROM trips WHERE user_id = ?", Long.class, userId);
+        jdbcTemplate.update("INSERT INTO trip_places (trip_id, attraction_id, name, address, created_at, updated_at)"
+                + " VALUES (?, ?, ?, ?, ?, ?)", tripId, attractionId, name, address, now, now);
+        return jdbcTemplate.queryForObject("SELECT id FROM trip_places WHERE trip_id = ?", Long.class, tripId);
     }
 
     /** 지역(ldongCode2)은 공통 응답으로 처리하고 나머지는 주어진 handler로 보낸다. */
@@ -298,6 +439,10 @@ class AttractionSyncServiceIntegrationTest {
 
     private long placeTypeIdByCode(String code) {
         return jdbcTemplate.queryForObject("SELECT id FROM place_types WHERE code = ?", Long.class, code);
+    }
+
+    private static String item(String contentId, String title, String lDongRegnCd, String showflag) {
+        return TourApiMockServer.item(contentId, TEST_TYPE, title, lDongRegnCd, showflag);
     }
 
     private static TourApiMockServer startServer() {

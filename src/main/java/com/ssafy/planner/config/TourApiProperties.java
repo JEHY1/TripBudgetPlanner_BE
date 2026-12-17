@@ -20,6 +20,24 @@ public class TourApiProperties {
     private Duration readTimeout = Duration.ofSeconds(20);
     private List<String> contentTypeIds = List.of("12", "14", "15", "25", "28", "32", "38", "39");
     private boolean storeImageUrl = true;
+    private int fullRescanIntervalDays = 7;
+    private double deactivationMaxRatio = 0.2;
+
+    public int getFullRescanIntervalDays() {
+        return fullRescanIntervalDays;
+    }
+
+    public void setFullRescanIntervalDays(int fullRescanIntervalDays) {
+        this.fullRescanIntervalDays = fullRescanIntervalDays;
+    }
+
+    public double getDeactivationMaxRatio() {
+        return deactivationMaxRatio;
+    }
+
+    public void setDeactivationMaxRatio(double deactivationMaxRatio) {
+        this.deactivationMaxRatio = deactivationMaxRatio;
+    }
 
     public boolean hasServiceKey() {
         return serviceKey != null && !serviceKey.isBlank();

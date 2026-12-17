@@ -6,8 +6,16 @@ info:
     Design-first contract for the agreed `/api/v1` API. Authentication, user,
     region, trip (including soft delete), trip-place, attraction read, budget,
     expense, report, receipt, and notification operations are implemented;
-    the idempotency lookup and admin batch operations are contractual targets. Alignment decisions are recorded in
+    the idempotency lookup is a contractual target. Admin batch APIs are out of
+    MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
+    Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
+
+    TourAPI attribution (decision D15): attraction data and images come from
+    the Korea Tourism Organization TourAPI. Wherever the client shows
+    `Attraction` data or a catalog image (`Attraction.imageUrl`,
+    `TripPlace.imageUrl`), it must display the fixed text
+    `관광정보 출처: 한국관광공사(TourAPI)`. No response field carries this text.
 
     Common rules:
     - All database BIGINT identifiers are decimal strings on the wire. Amounts
@@ -50,7 +58,6 @@ tags:
   - name: Receipts
   - name: Notifications
   - name: Idempotency
-  - name: Admin
 paths:
   /auth/register:
     post:
@@ -611,7 +618,9 @@ paths:
       tags: [Attractions]
       description: |
         Requires a bearer token (401 `UNAUTHORIZED` without one). Only active attractions are returned, sorted by
-        `name ASC, id ASC`. `keyword` is trimmed and matched against the name
+        `name ASC, id ASC`. Attractions that TourAPI hides (`showflag=0`) or
+        that disappear from the source (weekly full rescan, decision D14) are
+        deactivated, never physically deleted, and are not listed. `keyword` is trimmed and matched against the name
         (partial, case-insensitive); an empty keyword is ignored.
       security:
         - bearerAuth: []
@@ -641,7 +650,10 @@ paths:
       tags: [Attractions]
       description: |
         Requires a bearer token (401 `UNAUTHORIZED` without one). Inactive
-        attractions return 404; saved trip places keep their own snapshot.
+        attractions (hidden or removed at the source, decision D14) return 404
+        `RESOURCE_NOT_FOUND`; saved trip places keep their own snapshot
+        (`TripPlace.name/address/imageUrl`, `attractionId` unchanged) and stay
+        listed in the trip.
       security:
         - bearerAuth: []
       summary: Get an attraction
@@ -687,43 +699,6 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/AttractionType' }
-  /admin/batches/attractions/latest:
-    get:
-      tags: [Admin]
-      summary: Get the latest attraction synchronization result
-      description: Requires an operator role and must not be exposed publicly.
-      responses:
-        '200':
-          description: Latest synchronization
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/BatchExecution' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /admin/batches/attractions:
-    post:
-      tags: [Admin]
-      summary: Request an attraction synchronization
-      description: Requires an operator role. The batch job is deduplicated by its job parameters.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                regionId: { $ref: '#/components/schemas/NullableId' }
-      responses:
-        '202':
-          description: Synchronization accepted
-          headers:
-            Location: { schema: { type: string, format: uri-reference } }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/BatchExecution' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -1506,6 +1481,10 @@ components:
             - { type: string }
             - { type: 'null' }
         imageUrl:
+          description: |
+            Snapshot of the catalog `imageUrl` taken when the place was saved;
+            it does not change when the attraction is updated or deactivated.
+            Display rules and attribution are the same as `Attraction.imageUrl`.
           anyOf:
             - { type: string, format: uri }
             - { type: 'null' }
@@ -1535,6 +1514,11 @@ components:
             - { type: string }
             - { type: 'null' }
         imageUrl:
+          description: |
+            TourAPI representative image URL as provided (the server stores the
+            URL only and never re-hosts the file). Show it unmodified (no
+            cropping that cuts content, overlays, or filters; scaling is fine)
+            together with the attribution text `관광정보 출처: 한국관광공사(TourAPI)`.
           anyOf:
             - { type: string, format: uri }
             - { type: 'null' }
@@ -1561,17 +1545,6 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         code: { type: string }
         name: { type: string }
-    BatchExecution:
-      type: object
-      required: [executionId, status, startedAt, endedAt, readCount, writeCount, skipCount]
-      properties:
-        executionId: { type: string }
-        status: { type: string, enum: [STARTING, STARTED, COMPLETED, FAILED, STOPPED] }
-        startedAt: { $ref: '#/components/schemas/NullableTimestamp' }
-        endedAt: { $ref: '#/components/schemas/NullableTimestamp' }
-        readCount: { type: integer, minimum: 0 }
-        writeCount: { type: integer, minimum: 0 }
-        skipCount: { type: integer, minimum: 0 }
     ExpenseCategory:
       type: string
       enum: [admission, food, cafe, shopping, transport, lodging, etc]
