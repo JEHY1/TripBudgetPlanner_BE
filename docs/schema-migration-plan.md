@@ -7,6 +7,13 @@ refresh-session storage, receipt/expense links and soft-delete/version fields,
 idempotency records, in-app notifications and preferences, attraction sync
 cursors, and supporting uniqueness/index constraints.
 
+## V4 contents
+
+`V4__seed_tourapi_regions.sql` idempotently seeds the 17 top-level TourAPI
+area-code regions. The `code` value is the stable natural key; application and
+test code must use database IDs returned by `GET /regions`, not fixed numeric
+IDs. V1 remains unchanged.
+
 ## V1 delta
 
 The checked-in V1 actively creates `reports` and `ai_summaries` (they are not

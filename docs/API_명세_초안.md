@@ -91,8 +91,8 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 |---|---|---|
 | GET | `/trips?page=&size=&status=` | 내 여행 목록 |
 | POST | `/trips` | 여행 생성 |
-| GET | `/trips/{tripId}` | 여행 상세 및 요약 |
-| PATCH | `/trips/{tripId}` | 이름·지역·기간·현재 예산 수정 |
+| GET | `/trips/{tripId}` | 여행 상세 |
+| PATCH | `/trips/{tripId}` | 이름·지역·기간 수정 (`If-Match` 필수; 예산은 예산 API에서 수정) |
 | POST | `/trips/{tripId}/complete` | 여행 완료 |
 | POST | `/trips/{tripId}/reopen` | 완료 여행 재개 |
 | GET | `/trips/{tripId}/budget` | 예산·배분·집계 조회 |
@@ -102,6 +102,10 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | POST | `/trips/{tripId}/places` | 관광지를 여행에 저장 |
 | PATCH | `/trips/{tripId}/places/{tripPlaceId}` | 방문일·정렬 등 수정 |
 | DELETE | `/trips/{tripId}/places/{tripPlaceId}` | 저장 장소 제거(이력 참조가 있으면 소프트 삭제) |
+
+여행 삭제 API는 제공하지 않는다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
+
+여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다. PATCH와 장소 수정에는 현재 trip version을 담은 `If-Match`가 필요하다.
 
 여행 생성 예시:
 
