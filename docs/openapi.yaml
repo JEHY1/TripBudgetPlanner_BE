@@ -1137,6 +1137,13 @@ paths:
         All boolean fields are required. `timeZone` is read-only in the MVP;
         it may be omitted, and any value other than `Asia/Seoul` returns 400
         `VALIDATION_ERROR`.
+
+        Turning web push off (decision D22): the client first calls
+        `PushSubscription.unsubscribe()`, then
+        `DELETE /users/me/push-subscriptions/{subscriptionId}` (404 means
+        already removed; continue), and finally sends this PUT with
+        `webPushEnabled: false`. Logout does the first two steps only and
+        leaves `webPushEnabled` unchanged.
       requestBody:
         required: true
         content:
@@ -1217,8 +1224,16 @@ paths:
       tags: [Notifications]
       summary: Unregister an owned push subscription
       description: |
-        Call on logout or when the user turns notifications off in the
-        browser (after `PushSubscription.unsubscribe()`). A subscription that
+        Call after `PushSubscription.unsubscribe()` in two cases (decision
+        D22):
+        - Turning the web push toggle off: 1) `unsubscribe()`, 2) this DELETE
+          (on 404, treat as already removed and continue), 3)
+          `PUT /users/me/notification-preferences` with
+          `webPushEnabled: false`.
+        - Logout: 1) `unsubscribe()`, 2) this DELETE, before
+          `POST /auth/logout`. `webPushEnabled` is an account setting and is
+          not changed, so the user's other devices keep receiving pushes.
+        A subscription that
         does not exist, was already removed (by this call or because the push
         service answered 404/410), or belongs to another user returns 404
         `RESOURCE_NOT_FOUND`; the client can treat 404 as already removed.
@@ -1888,6 +1903,9 @@ components:
             registered subscription of this user. In-app notifications are
             always created regardless of this flag; the per-type flags above
             decide which notifications exist at all.
+            When false, nothing is pushed even if subscriptions remain. To
+            turn it off, unsubscribe and delete this browser's subscription
+            first, then save false (see `DELETE /users/me/push-subscriptions/{subscriptionId}`).
         timeZone: { type: string, const: Asia/Seoul, readOnly: true }
     VapidPublicKey:
       type: object
