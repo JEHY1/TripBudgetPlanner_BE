@@ -426,7 +426,7 @@ Authorization: Bearer ...
 | `PRECONDITION_REQUIRED` | 428 | 구현 오류로 기록, `If-Match`를 붙여 재요청 |
 | `VERSION_CONFLICT` | 412 | 최신 리소스 GET 후 변경 비교 |
 | `TRIP_COMPLETED` | 409 | 완료 여행 편집 차단 사유 표시, 재개 안내 |
-| `TRIP_DATES_LOCKED` | 409 | 여행 시작 후 일정 변경 불가 안내 |
+| `TRIP_DATES_CONFLICT_WITH_VISITS` | 409 | 새 기간 밖 방문일을 가진 장소 안내, 방문일 정리 후 재시도 |
 | `TRIP_NOT_STARTED` | 409 | 시작 전 여행은 완료할 수 없음 안내 |
 | `EXPENSE_DATE_IN_FUTURE` | 400 | 날짜 필드 오류 표시 |
 | `INVALID_TRIP_PLACE` | 400 | 장소 목록 새로고침 후 다시 선택 |

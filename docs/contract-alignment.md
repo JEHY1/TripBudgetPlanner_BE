@@ -17,7 +17,7 @@
 ## 요약
 
 - 불일치·모호 항목: **54건** (인증 5, 공통 규약 11, 여행 7, 장소 5, 예산 5, 소비 5, 관광정보 5, 리포트 4, 영수증 4, 알림 1, 기타 2)
-- "결정 필요"(요구사항에 근거가 없는 정책): **7건**
+- "결정 필요"(요구사항에 근거가 없는 정책): **7건**. 2026-12-17에 5건 확정(D1, D2, D3, D4, D6), 2건 결정 대기(D5, D7)
 - 주요 항목
   1. 버전 충돌 응답이 문서마다 409/412로 달랐음. 구현대로 `412 VERSION_CONFLICT`, If-Match 누락은 `428 PRECONDITION_REQUIRED`로 통일하고, 버전 기반 쓰기는 모두 If-Match 필수로 정함.
   2. 예산 조회·저장 스키마(`initialAllocation`/`currentAllocation`, 자유 형식 `allocations`)가 너무 모호해 FE 예산 화면을 그릴 수 없었음. 장소별·공통비용별 행 구조로 구체화함.
@@ -61,9 +61,9 @@
 | C2 | GET trip 응답 범위 | "여행 상세" | "여행 상세 및 요약" | — | 요약은 `GET /budget`, `GET /reports/summary`로 분리. trip 상세는 `Trip`만 | FE문서 |
 | C3 | Trip 응답 `initialBudget` | openapi `Trip`에 없음 | FE 모델 `Trip.initialBudget`을 예산/리포트/완료 화면에 표시 | FR-BUD-02 | `Trip`에 `initialBudget`(nullable)을 필수 필드로 추가. 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 한 번만 고정 | BE, BE구현 |
 | C4 | 지역 표현 | `regionId`(문자열 ID) | FE 모델 `region: string`(이름) | FR-TRIP-01 | wire는 `regionId`. 이름은 `GET /regions`로 FE가 변환 | FE코드 |
-| C5 | 상태 계산·삭제 정책 | `completedAt`이 있으면 COMPLETED, 아니면 Asia/Seoul 오늘 기준 시작 전 PLANNING, 시작일부터 ONGOING. 여행 삭제 API 없음 | 없음 | 6장, FR-TRIP-02 | BE 기준(삭제는 "결정 필요" D1) | FE문서 |
+| C5 | 상태 계산·삭제 정책 | `completedAt`이 있으면 COMPLETED, 아니면 Asia/Seoul 오늘 기준 시작 전 PLANNING, 시작일부터 ONGOING. 여행 삭제 API 없음 | 없음 | 6장, FR-TRIP-02 | BE 기준. 삭제는 `DELETE /trips/{tripId}` 소프트 삭제(결정 D1) | BE, FE문서, BE구현 |
 | C6 | 여행 이름 검증 | openapi `maxLength: 100`만. 구현: trim 후 1~100자, 위반 시 `400 INVALID_TRIP_NAME` | 없음 | FR-TRIP-01 | openapi에 `minLength: 1`과 trim 규칙을 적음 | BE |
-| C7 | 일정 잠금·완료 조건 | 구현에만 있음: 시작일 이후 일정 변경 `409 TRIP_DATES_LOCKED`, 방문일 충돌 `409 TRIP_DATES_CONFLICT_WITH_VISITS`, 시작 전 완료 `409 TRIP_NOT_STARTED`, complete/reopen 반복 호출은 200 | 없음 | 요구사항 8.6 미결정 | 현재 구현을 openapi에 문서화. 정책 확인은 "결정 필요" D4, D5 | BE, FE문서 |
+| C7 | 일정 잠금·완료 조건 | 구현에만 있음: 시작일 이후 일정 변경 `409 TRIP_DATES_LOCKED`, 방문일 충돌 `409 TRIP_DATES_CONFLICT_WITH_VISITS`, 시작 전 완료 `409 TRIP_NOT_STARTED`, complete/reopen 반복 호출은 200 | 없음 | 요구사항 8.6 미결정 | 일정은 시작 후에도 자유 변경(결정 D4, `TRIP_DATES_LOCKED` 문서에서 제거). 방문일 충돌 409와 complete/reopen 동작은 문서화. 시작 전 완료 금지는 결정 대기(D5) | BE, FE문서, BE구현 |
 
 ## 4. 여행 장소
 
@@ -91,7 +91,7 @@
 |---|---|---|---|---|---|---|
 | F1 | 검색 `keyword` | API 초안에 있음, openapi에 없음 | 초안에 있음 | FR-EXP-03 | openapi에 `keyword` 추가(메모와 장소 스냅샷 이름, 부분 일치, 대소문자 무시) | BE |
 | F2 | `memo` 필수 여부 | openapi `ExpenseCreate`, `ReceiptConfirm`에서 필수 | 예시에 항상 있음 | FR-EXP-01("선택 메모") | 요청에서는 선택(생략/null이면 빈 문자열 저장), 응답은 항상 문자열. `tripPlaceId`는 생략하지 않고 null을 명시 | BE, FE문서 |
-| F3 | 미래 날짜 오류 코드 | "미래일 불허"만 있고 코드 없음 | 같음 | (근거 없음, D6 참고) | Asia/Seoul 오늘보다 뒤면 `400 EXPENSE_DATE_IN_FUTURE`. 다른 여행/제거된 장소는 `400 INVALID_TRIP_PLACE` | BE, FE문서 |
+| F3 | 미래 날짜 오류 코드 | "미래일 불허"만 있고 코드 없음 | 같음 | 결정 D6(금지 유지) | Asia/Seoul 오늘보다 뒤면 `400 EXPENSE_DATE_IN_FUTURE`. 다른 여행/제거된 장소는 `400 INVALID_TRIP_PLACE` | BE, FE문서 |
 | F4 | FE 소비 모델 | `Expense { tripPlaceId, receiptId, spentOn, createdAt: ISO, updatedAt, version }` | FE `Expense { attractionId, date, createdAt: number }` | FR-EXP-01 | FE는 DTO↔화면 모델 adapter를 둠. `tripPlaceId`(≠ attractionId), `spentOn`, ISO 시각, `version` 보관 | FE코드 |
 | F5 | 응답 ETag | 소비 응답에 ETag 없음 | — | NFR-REL-01 | 소비 GET/POST/PATCH 응답에 `ETag: "<version>"` | BE |
 
@@ -103,7 +103,7 @@
 | G2 | 정렬·키워드 | 초안: 이름 또는 수정 시각 중 "제품 결정" | 같음 | FR-ATT-02 | `name ASC, id ASC`. keyword는 trim 후 이름 부분 일치, 빈 값은 무시 | BE, FE문서 |
 | G3 | 장소 유형 값 | `GET /attraction-types`의 `{ id, code, name }` | FE `PlaceType` 한글 라벨 3개 고정 | FR-ATT-02 | FE는 `/attraction-types` 응답으로 필터를 그리고 `typeId`로 검색 | FE코드 |
 | G4 | 지역 목록 형태 | openapi 응답 설명은 "Region tree"인데 스키마는 평면 배열. 구현: `code` 숫자순, `id` 순 | FE 지역 목록 고정값 | FR-ATT-02 | 평면 배열 + `parentId`로 계층 표현. 고정 숫자 ID를 쓰지 않음 | BE, FE코드 |
-| G5 | 관광지 API 인증 | "공개/정책 결정" | 같음 | 3.2(배포 정책에 따름) | "결정 필요" D2 | — |
+| G5 | 관광지 API 인증 | "공개/정책 결정" | 같음 | 3.2(배포 정책에 따름) | 인증 필수, 토큰 없으면 `401 UNAUTHORIZED`(결정 D2). `/regions`, `/attraction-types`는 공개 유지 | BE, FE코드 |
 
 ## 8. 리포트
 
@@ -133,16 +133,34 @@
 
 ## 11. 결정 필요
 
-요구사항에서 근거를 찾을 수 없어 제품 소유자가 정해야 하는 항목이다. 현재 문서는 "현재 문서 상태" 열대로 되어 있다.
+요구사항에서 근거를 찾을 수 없어 제품 소유자가 정해야 하는 항목이다. 결정 번호(D1~D7)는 4장 장소 표의 항목 번호와 별개다.
+
+### 11.1 확정 (2026-12-17)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D1 | 여행 삭제 API | (b) `DELETE /trips/{tripId}` 소프트 삭제. `If-Match`(trip version) 필수, `204`. 삭제된 여행과 하위 리소스는 소유자에게도 `404`, 여행 목록·23:00 리포트·알림 생성 대상에서 제외. 장소·소비·영수증·리포트·이미 생성된 알림은 보존. 재삭제는 `404`. 요구사항 1.2 "여행 CRUD"의 D에 해당 | openapi, API 초안, 데이터 모델(`trips.deleted_at` 추가 예정) |
+| D2 | 관광지 조회 인증 | (b) 인증 필수. `GET /attractions`, `GET /attractions/{id}`에 토큰이 없으면 `401` | openapi(공개 허용 제거, 401 명시), API 초안 |
+| D3 | 여행 대표 이미지 | (b) `Trip`에 `heroImageUrl`을 추가하지 않음. FE는 첫 저장 장소(`sortOrder ASC, id ASC` 첫 항목)의 `imageUrl`을 쓰고, 없으면 기본 이미지 | openapi 변경 없음(필드 없음 유지) |
+| D4 | 시작 후 일정 변경 | (c) 자유 변경. `409 TRIP_DATES_LOCKED`는 문서에서 제거. 아래 "일정 변경 시 동작" 참고 | openapi Trip PATCH, API 초안, 계약 문서 오류표, 데이터 모델 |
+| D6 | 소비 미래 날짜 | (a) 금지 유지. Asia/Seoul 오늘 이후 `spentOn`은 `400 EXPENSE_DATE_IN_FUTURE` | 기존 문서 그대로 |
+
+**일정 변경 시 동작(D4)**
+
+1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
+2. 최초 계획 스냅샷(`initialBudget`, 장소·공통 비용의 초기 예상액, `includedInInitialPlan`, `initialPlanFrozenAt`)은 **한 번만 고정**한다. 일정을 바꿔도 다시 고정하거나 해제하지 않는다(FR-BUD-02, FR-BUD-03: 시작 후 변경은 현재 계획에만 반영). 아직 고정되지 않은 여행의 새 시작일이 오늘 이전이면 그 PATCH 요청 안에서 고정한다.
+3. 이미 기록된 소비는 수정하거나 거부하지 않는다. 새 기간 밖으로 나간 소비는 총액·유형별·장소별 합계에 그대로 포함하고 리포트 `byDay`의 `outsideTrip` 행에 집계한다(FR-TRIP-06).
+4. 일일 리포트는 실행일이 **현재** 기간 안일 때만 만든다. 새 기간 밖 날짜에 이미 저장된 리포트와 발송된 알림은 이력으로 보존한다(FR-RPT-05). 같은 날짜는 dedupe key(`trip:{tripId}:daily-report:{date}`)로 다시 만들지 않는다.
+5. `remainingDays`와 `dailyRecommendedAmount`는 조회 시점의 새 기간으로 다시 계산한다.
+6. 저장된 장소의 `visitedOn`이 새 기간 밖이면 현재 구현대로 `409 TRIP_DATES_CONFLICT_WITH_VISITS`를 유지한다. 사용자가 방문일을 먼저 비우거나 옮긴다.
+
+근거 메모: 2~4는 요구사항 FR-BUD-03, FR-TRIP-06, FR-RPT-05에서 끌어낸 결정이다. 6(방문일 충돌 시 거부할지, 방문일을 자동으로 비울지)은 요구사항에 근거가 없어 현재 구현을 유지했다. 바꾸려면 별도 결정이 필요하다.
+
+### 11.2 결정 대기
 
 | # | 항목 | 현재 문서 상태 | 선택지 | 추천 |
 |---|---|---|---|---|
-| D1 | 여행 삭제 API | 제공하지 않음(완료로 대체). 요구사항 1.2는 "여행 CRUD"라고 하지만 FR-TRIP-02에는 삭제가 없음 | (a) MVP에서 제공하지 않고 요구사항 1.2 문구를 "생성·조회·수정·완료"로 고침 (b) `DELETE /trips/{id}` 소프트 삭제(If-Match, 204, 목록·리포트·알림 대상에서 제외, 연결 데이터는 보존) (c) 소비가 없는 여행만 물리 삭제 | (b). 잘못 만든 여행을 지울 수 없으면 홈/전환 시트가 지저분해지고, 개인정보 삭제 요구(NFR-PRIV-01)에도 맞음 |
-| D2 | 관광지 조회 인증 | openapi에서 공개/인증 둘 다 허용 | (a) 공개 (b) 인증 필수 | (b). 모든 화면이 로그인 뒤에 있고(FR-AUTH-04), TourAPI 재배포 조건(8.3)이 정해지기 전에는 노출을 줄이는 편이 안전함 |
-| D3 | 여행 대표 이미지 | openapi에 없음. DB `trips.hero_image_url`은 있음. FE `Trip.heroImage`를 씀 | (a) `Trip.heroImageUrl`(nullable, 읽기 전용) 추가 (b) 제공하지 않고 FE가 첫 저장 장소의 `imageUrl`을 씀 | (b). 설정 API·업로드가 필요 없고 스냅샷 이미지를 다시 쓸 수 있음 |
-| D4 | 시작 후 일정 변경 금지 | 구현됨(`409 TRIP_DATES_LOCKED`) | (a) 유지 (b) 종료일 연장만 허용 (c) 자유 변경 | (a). 최초 계획 스냅샷(FR-BUD-03)과 일일 리포트 기준일이 흔들리지 않음. 연장 요구가 생기면 (b) |
-| D5 | 시작 전 여행 완료 금지 | 구현됨(`409 TRIP_NOT_STARTED`) | (a) 유지 (b) 허용(사실상 취소) | (a). 취소는 D1 결정과 함께 정함 |
-| D6 | 소비 미래 날짜 금지 | 계약 문서에서 금지(`400 EXPENSE_DATE_IN_FUTURE`) | (a) 금지 유지 (b) 여행 종료일까지 허용 | (a). 사전 결제(숙박 예약 등)는 결제일로 기록하고, 예정 비용은 예산 계획으로 관리 |
+| D5 | 시작 전 여행 완료 금지 | 구현됨(`409 TRIP_NOT_STARTED`) | (a) 유지 (b) 허용(사실상 취소) | (a). 잘못 만든 여행은 이제 삭제(D1)로 정리할 수 있음 |
 | D7 | 권장액의 남은 일수 | `asOf` 당일 포함 | (a) 당일 포함 (b) 다음 날부터 | (a). 23:00 리포트의 "당일 지출 > 권장액" 알림(FR-RPT-04)이 당일을 포함한 권장액과 비교해야 의미가 맞음 |
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
@@ -150,6 +168,9 @@
 - `Trip.initialBudget` 응답 필드(C3): 현재 `TripResponse`에 없음
 - Problem `errors[]`, `expenseId`, `resourceId`, `resourceLocation` 확장 필드(B5, B6): 현재 `ProblemResponse`에 없음
 - 예산, 장소 예산, 소비, 리포트, 영수증, 알림, 관광지 검색 API: 아직 컨트롤러 없음(openapi가 계약 목표)
+- `DELETE /trips/{tripId}`(D1): 미구현. 새 Flyway migration으로 `trips.deleted_at`을 추가하고, 여행 조회·목록·하위 리소스·`TripLifecycleScheduler`/Batch 대상 조회에서 삭제된 여행을 제외해야 함(이번 PR은 DB 변경 없음)
+- 일정 자유 변경(D4): 현재 `TripService.updateTrip`이 시작 후 일정 변경을 `409 TRIP_DATES_LOCKED`로 거부함. 이 검사를 제거하고, 일정 변경 뒤 `initial_plan_frozen_at`을 유지·필요 시 고정하는 동작(11.1 일정 변경 시 동작 2)을 맞춰야 함
+- 관광지 인증(D2): 관광지 API 구현 시 Security 설정에서 `/api/v1/attractions/**`를 `permitAll`에 넣지 않음
 
 ## 13. FE 쪽에 적용할 변경 목록
 
@@ -157,7 +178,7 @@
 
 **FE 문서(`TripBudgetPlanner_FE/docs`)**
 
-1. `API_명세_초안.md`를 BE 현재본으로 교체(A1~A3, C1, C2, C5, D1~D3, E1~E4, F2, F3, G2, H1, H2, I1, I2, B3, B8~B10 반영).
+1. `API_명세_초안.md`를 BE 현재본으로 교체(A1~A3, C1, C2, C5, C7, D1~D3, E1~E4, F2, F3, G2, G5, H1, H2, I1, I2, B3, B8~B10, 결정 D1·D2·D4 반영).
 2. `FE_BE_API_계약_영수증_알림_멱등성_명세.md`를 BE 현재본으로 교체(B1~B4, B11, F2, F3, 오류 코드표 확장).
 3. `FE_인증_연동_가이드.md` 추가(A4). `openapi.yaml`과 이 문서(`contract-alignment.md`)는 BE 저장소를 기준으로 참조 링크만 둔다.
 
@@ -166,10 +187,13 @@
 1. API 클라이언트: `credentials: 'include'`, Bearer 헤더, 401 → single-flight refresh 1회 → 원 요청 1회 재시도, Problem `code`로 분기(`detail` 표시 금지), `errors[]`로 필드 오류 표시.
 2. 쓰기 요청은 `ETag`/`version`을 `If-Match`로 보냄(trip·장소·예산은 trip version, 소비는 소비 version). 412는 최신 데이터를 다시 불러오고, 428은 구현 오류로 기록.
 3. 생성/확정/재시도 POST(여행, 장소 추가, 소비, 영수증 업로드·재시도·확정)에는 사용자 동작마다 `Idempotency-Key`(소문자 UUID v4) 생성.
-4. `Trip`: `completed: boolean` → `status`(대문자), `region` → `regionId` + `/regions` 변환, `heroImage`는 D3 결정에 따름.
+4. `Trip`: `completed: boolean` → `status`(대문자), `region` → `regionId` + `/regions` 변환. `heroImage`는 없애고 첫 저장 장소의 `imageUrl`(없으면 기본 이미지)을 씀(D3).
 5. `SavedPlace`: `tripPlaceId` 보관, `visitedAt` → `visitedOn`, `plannedCost` null 허용, 표시는 스냅샷 `name/address/imageUrl`. 장소 추가는 `attractionId`만 보내고 중복 추가 200을 정상 처리.
 6. `Expense`: `attractionId` → `tripPlaceId`, `date` → `spentOn`, `createdAt` ISO 문자열, `version`/`receiptId` 보관. 공통비용 대상은 `tripPlaceId: null` + category(귀속 규칙 E3).
 7. 예산 화면: `GET/PUT /budget`의 `places[]`, `commonCosts[]` 사용. 장소 계획은 `PUT /places/{id}/budget`. `spentRate`는 비율로 해석.
 8. 리포트·완료 화면: `ReportSummary` 사용. `initialBudget`/`initialBudgetDiff`가 null이면 "미정" 표시(H4), `byDay`의 `outsideTrip` 행을 "기간 외"로 표시.
 9. 탐색: 고정 `PlaceType`/지역 대신 `/attraction-types`, `/regions` 사용, `description`이 null이면 소개 영역 숨김.
 10. 완료 여행: `409 TRIP_COMPLETED`면 편집 차단 사유와 재개 안내를 표시.
+11. 여행 삭제(D1): `DELETE /trips/{tripId}` + `If-Match`, 204 후 목록·현재 선택 여행에서 제거. 삭제된 여행 ID로 받은 404는 목록 새로고침으로 처리.
+12. 여행 일정 수정(D4): 시작 후에도 수정 가능하게 UI를 열고, `409 TRIP_DATES_CONFLICT_WITH_VISITS`면 기간 밖 방문일을 가진 장소를 안내. 수정 후 기간 밖 소비는 "기간 외"로 표시.
+13. 탐색(D2): 관광지 API도 로그인 후에만 호출하고 401 처리 흐름을 그대로 적용.

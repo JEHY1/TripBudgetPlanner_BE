@@ -212,7 +212,7 @@ paths:
       tags: [Trips]
       summary: List the authenticated user's trips
       description: |
-        Sorted by `startDate ASC, id ASC`. `status` is evaluated against the
+        Soft-deleted trips are excluded. Sorted by `startDate ASC, id ASC`. `status` is evaluated against the
         Asia/Seoul current date. Errors: 400 `INVALID_PAGE`, `INVALID_TRIP_STATUS`.
       parameters:
         - { $ref: '#/components/parameters/Page' }
@@ -280,8 +280,24 @@ paths:
         `PUT /trips/{tripId}/budget` (sending `budget` returns 400
         `BUDGET_UPDATE_NOT_SUPPORTED`). Errors: 400 `EMPTY_TRIP_UPDATE`,
         `INVALID_TRIP_NAME`, `INVALID_TRIP_DATES`, `INVALID_REGION`,
-        `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`, `TRIP_DATES_LOCKED` (dates
-        cannot change on or after the start date), `TRIP_DATES_CONFLICT_WITH_VISITS`.
+        `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`, `TRIP_DATES_CONFLICT_WITH_VISITS`
+        (a saved place has `visitedOn` outside the new period; clear or move it first).
+
+        Dates may be changed at any time, including after the trip has started.
+        Effects of a date change:
+        - `status` is recomputed from the new dates (an ONGOING trip moved to a
+          future start date becomes PLANNING again).
+        - The initial plan snapshot (`initialBudget`, initial planned costs,
+          `initialPlanFrozenAt`) is frozen at most once and is never refrozen
+          or cleared by a date change. A not-yet-frozen trip whose new start
+          date is on or before today is frozen during this request.
+        - Existing expenses are never modified or rejected. Expenses whose
+          `spentOn` falls outside the new period remain in all totals and
+          appear in the `outsideTrip` bucket of reports.
+        - Saved daily reports and sent notifications for dates now outside the
+          period are kept as history. Daily reports are generated only for
+          dates inside the current period; a date already reported is not
+          reported again (dedupe key per date).
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
@@ -302,6 +318,28 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Trips]
+      summary: Soft-delete a trip
+      description: |
+        Sets the trip's deletion timestamp. Completed trips can also be
+        deleted. Afterwards the trip and all its sub-resources (places,
+        budget, expenses, receipts, reports) return 404 to the owner and are
+        excluded from trip lists, report/notification batch targets, and
+        notification creation. Linked rows (places, expenses, receipts,
+        reports, notifications already created) are retained, not physically
+        deleted; existing notifications stay in the feed. Deleting an already
+        deleted trip returns 404. `If-Match` carries the trip version.
+        Not yet implemented.
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+      responses:
+        '204': { description: Trip soft-deleted }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/complete:
     post:
       tags: [Trips]
@@ -552,14 +590,11 @@ paths:
     get:
       tags: [Attractions]
       description: |
-        Authentication policy is pending a product decision (see
-        contract-alignment.md "결정 필요"); the operation may be public or
-        require a bearer token. Only active attractions are returned, sorted by
+        Requires a bearer token (401 `UNAUTHORIZED` without one). Only active attractions are returned, sorted by
         `name ASC, id ASC`. `keyword` is trimmed and matched against the name
         (partial, case-insensitive); an empty keyword is ignored.
       security:
         - bearerAuth: []
-        - {}
       summary: Search active attractions
       parameters:
         - name: regionId
@@ -580,15 +615,15 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AttractionPage' }
         '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /attractions/{attractionId}:
     get:
       tags: [Attractions]
       description: |
-        Authentication policy follows `GET /attractions`. Inactive attractions
-        return 404; saved trip places keep their own snapshot.
+        Requires a bearer token (401 `UNAUTHORIZED` without one). Inactive
+        attractions return 404; saved trip places keep their own snapshot.
       security:
         - bearerAuth: []
-        - {}
       summary: Get an attraction
       parameters:
         - name: attractionId

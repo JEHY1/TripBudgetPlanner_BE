@@ -96,6 +96,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | POST | `/trips` | 여행 생성 |
 | GET | `/trips/{tripId}` | 여행 상세 |
 | PATCH | `/trips/{tripId}` | 이름·지역·기간 수정 (`If-Match` 필수; 예산은 예산 API에서 수정) |
+| DELETE | `/trips/{tripId}` | 여행 소프트 삭제 (`If-Match` 필수, `204`) |
 | POST | `/trips/{tripId}/complete` | 여행 완료 |
 | POST | `/trips/{tripId}/reopen` | 완료 여행 재개 |
 | GET | `/trips/{tripId}/budget` | 예산·배분·집계 조회 |
@@ -106,9 +107,14 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | PATCH | `/trips/{tripId}/places/{tripPlaceId}` | 방문일·정렬 수정 (`If-Match` 필수) |
 | DELETE | `/trips/{tripId}/places/{tripPlaceId}` | 저장 장소 제거. 항상 소프트 삭제(`removedAt`) (`If-Match` 필수) |
 
-여행 삭제 API는 제공하지 않는다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
+여행 삭제는 소프트 삭제다. `DELETE /trips/{tripId}`는 현재 trip version의 `If-Match`가 필요하고 `204`를 반환한다. 삭제된 여행과 그 하위 리소스(장소·예산·소비·영수증·리포트)는 소유자에게도 `404`이며, 여행 목록, 23:00 리포트·알림 대상에서 제외된다. 연결 데이터와 이미 생성된 알림은 물리 삭제하지 않고 보존한다. 이미 삭제된 여행의 재삭제는 `404`다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
 
-여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다(보내면 `400 INITIAL_BUDGET_SERVER_MANAGED`). 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 `initialBudget`이 한 번만 고정된다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다. 여행 시작일 당일 이후에는 일정 변경이 `409 TRIP_DATES_LOCKED`로 거부된다.
+여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다(보내면 `400 INITIAL_BUDGET_SERVER_MANAGED`). 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 `initialBudget`이 한 번만 고정된다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다. 여행 일정은 시작 후에도 자유롭게 바꿀 수 있다. 저장된 장소의 `visitedOn`이 새 기간 밖이면 `409 TRIP_DATES_CONFLICT_WITH_VISITS`이므로 방문일을 먼저 비우거나 옮긴다. 일정 변경 시 동작은 다음과 같다.
+
+- `status`는 새 일정으로 다시 계산한다(진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`).
+- 최초 계획 스냅샷(`initialBudget`, 장소·공통 비용의 초기 예상액, `initialPlanFrozenAt`)은 한 번만 고정되며 일정 변경으로 다시 고정하거나 해제하지 않는다. 아직 고정되지 않은 여행의 새 시작일이 오늘 이전이면 그 요청에서 고정한다.
+- 이미 기록된 소비는 수정·거부하지 않는다. 새 기간 밖으로 나간 소비는 총액에 그대로 포함되고 리포트 `byDay`의 기간 외(`outsideTrip`) 행에 집계된다.
+- 새 기간 밖 날짜의 저장 리포트와 발송된 알림은 이력으로 보존한다. 일일 리포트는 현재 기간 안의 날짜에만 생성하며, 이미 리포트된 날짜는 dedupe key로 다시 만들지 않는다.
 
 `If-Match`는 trip·장소·예산 쓰기에서 현재 trip `version`, 소비 쓰기에서 해당 소비의 `version`을 `"<숫자>"` 형식으로 담는다. 누락은 `428 PRECONDITION_REQUIRED`, 불일치는 `412 VERSION_CONFLICT`다. 완료된 여행에 대한 모든 쓰기(여행 수정, 장소, 예산, 소비, 영수증)는 재개 전까지 `409 TRIP_COMPLETED`다.
 
@@ -154,8 +160,8 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 | Method | Path | 인증 | 목적 |
 |---|---|---|---|
-| GET | `/attractions?regionId=&typeId=&keyword=&page=&size=` | 공개/정책 결정 | 관광지 목록 검색 |
-| GET | `/attractions/{attractionId}` | 공개/정책 결정 | 관광지 상세 |
+| GET | `/attractions?regionId=&typeId=&keyword=&page=&size=` | 필요 | 관광지 목록 검색 |
+| GET | `/attractions/{attractionId}` | 필요 | 관광지 상세 |
 | GET | `/regions` | 공개 | 지역 선택 목록 |
 | GET | `/attraction-types` | 공개 | 카테고리 목록 |
 | GET | `/admin/batches/attractions/latest` | 운영자 | 마지막 동기화 상태 확인 |
