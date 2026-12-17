@@ -2,11 +2,9 @@ package com.ssafy.planner.config;
 import com.ssafy.planner.exception.ProblemResponseWriter;
 import com.ssafy.planner.security.JwtAuthenticationFilter;
 
-import java.util.List;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -20,7 +18,6 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
@@ -56,32 +53,11 @@ public class AuthSecurityConfiguration {
                 "요청을 수행할 권한이 없습니다.");
     }
 
+    /** CORS는 Spring Security 필터 한 곳에서만 처리한다(MVC CORS 매핑을 따로 두지 않는다). */
     @Bean
-    CorsConfigurationSource corsConfigurationSource(AuthProperties properties) {
-        CorsConfiguration cors = new CorsConfiguration();
-        List<String> allowedOrigins = properties.getAllowedOrigins().stream()
-                .map(String::trim)
-                .filter(origin -> !origin.isEmpty())
-                .toList();
-        if (allowedOrigins.contains("*")) {
-            throw new IllegalStateException("Credentialed auth CORS requires explicit allowed origins.");
-        }
-        cors.setAllowedOrigins(allowedOrigins);
-        cors.setAllowCredentials(true);
-        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of(
-                HttpHeaders.AUTHORIZATION,
-                HttpHeaders.CONTENT_TYPE,
-                "X-Refresh-Request",
-                "If-Match",
-                "Idempotency-Key"));
-        cors.setExposedHeaders(List.of(
-                HttpHeaders.RETRY_AFTER,
-                HttpHeaders.LOCATION,
-                "ETag",
-                "Idempotency-Replayed"));
+    CorsConfigurationSource corsConfigurationSource(CorsPolicy corsPolicy) {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", cors);
+        source.registerCorsConfiguration("/**", corsPolicy.configuration());
         return source;
     }
 

@@ -1,5 +1,6 @@
 package com.ssafy.planner.security;
 import com.ssafy.planner.config.AuthProperties;
+import com.ssafy.planner.config.CorsPolicy;
 import com.ssafy.planner.exception.ApiException;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,7 +14,7 @@ class AuthRequestProtectionTest {
     void requiresAnAllowedOriginAndRefreshMarker() {
         AuthProperties properties = new AuthProperties();
         properties.setAllowedOrigins(List.of("https://app.example"));
-        AuthRequestProtection protection = new AuthRequestProtection(properties);
+        AuthRequestProtection protection = new AuthRequestProtection(new CorsPolicy(properties));
 
         MockHttpServletRequest validRequest = new MockHttpServletRequest();
         validRequest.addHeader("Origin", "https://app.example");
