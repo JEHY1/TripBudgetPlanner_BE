@@ -3,10 +3,9 @@ import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.exception.ProblemResponse;
 import com.ssafy.planner.service.TripIdempotencyCrypto;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,7 +36,9 @@ public class TripIdempotencyStore {
             rs.getBytes("response_envelope_encrypted"),
             rs.getTimestamp("response_expires_at") == null
                     ? null
-                    : rs.getTimestamp("response_expires_at").toInstant());
+                    : rs.getTimestamp("response_expires_at").toInstant(),
+            rs.getString("resource_type"),
+            rs.getString("resource_id"));
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -75,7 +76,7 @@ public class TripIdempotencyStore {
         String canonicalRequest;
         try {
             canonicalRequest = objectMapper.writeValueAsString(request);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Idempotency request could not be fingerprinted.", exception);
         }
         byte[] keyDigest = crypto.digest("key:" + key);
@@ -150,7 +151,8 @@ public class TripIdempotencyStore {
         StoredOperation stored = jdbcTemplate.query(
                         """
                         SELECT request_fingerprint, state, response_status,
-                               response_envelope_encrypted, response_expires_at
+                               response_envelope_encrypted, response_expires_at,
+                               resource_type, resource_id
                         FROM idempotency_operations
                         WHERE user_id = ? AND operation_scope = ? AND key_digest = ?
                         FOR UPDATE
@@ -181,7 +183,9 @@ public class TripIdempotencyStore {
                     userId,
                     scope,
                     keyDigest);
-            throw ApiException.conflict("IDEMPOTENCY_RESULT_EXPIRED", "요청 결과 재생 기간이 만료되었습니다.");
+            throw ApiException.idempotencyResultExpired(
+                    stored.resourceId(),
+                    resourceLocation(scope, stored.resourceType(), stored.resourceId()));
         }
         return decodeResponse(stored.responseStatus(), crypto.decrypt(stored.responseEnvelope()), true);
     }
@@ -204,7 +208,7 @@ public class TripIdempotencyStore {
                             ? MediaType.APPLICATION_JSON_VALUE
                             : response.getHeaders().getContentType().toString(),
                     body));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Idempotency response could not be serialized.", exception);
         }
         boolean success = response.getStatusCode().is2xxSuccessful();
@@ -212,7 +216,7 @@ public class TripIdempotencyStore {
         String resourceId = null;
         if (success && body != null && body.hasNonNull("id")) {
             resourceType = scope.startsWith("trip.create:") ? "trip" : "trip_place";
-            resourceId = body.get("id").asText();
+            resourceId = body.get("id").asString();
         }
         Instant completedAt = clock.instant();
         jdbcTemplate.update(
@@ -251,7 +255,7 @@ public class TripIdempotencyStore {
                 headers.set("Idempotency-Replayed", "true");
             }
             return ResponseEntity.status(status).headers(headers).body(stored.body());
-        } catch (IOException | IllegalArgumentException exception) {
+        } catch (JacksonException | IllegalArgumentException exception) {
             throw new IllegalStateException("Stored idempotency response is invalid.", exception);
         }
     }
@@ -268,7 +272,24 @@ public class TripIdempotencyStore {
             String state,
             Integer responseStatus,
             byte[] responseEnvelope,
-            Instant responseExpiresAt) {
+            Instant responseExpiresAt,
+            String resourceType,
+            String resourceId) {
+    }
+
+    /** 멱등성 범위와 결과 리소스 종류로 기존 리소스의 경로를 만든다. 알 수 없으면 null. */
+    static String resourceLocation(String scope, String resourceType, String resourceId) {
+        if (resourceType == null || resourceId == null) {
+            return null;
+        }
+        if ("trip".equals(resourceType)) {
+            return "/api/v1/trips/" + resourceId;
+        }
+        String tripPlacePrefix = "trip.place.add:trip:";
+        if ("trip_place".equals(resourceType) && scope.startsWith(tripPlacePrefix)) {
+            return "/api/v1/trips/" + scope.substring(tripPlacePrefix.length()) + "/places/" + resourceId;
+        }
+        return null;
     }
 
     private record StoredResponse(Map<String, String> headers, String contentType, JsonNode body) {

@@ -101,7 +101,8 @@ public class AuthSecurityConfiguration {
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/regions").permitAll()
+                        // 관광지 검색·상세(/api/v1/attractions/**)는 인증 필수(결정 D2)라 permitAll에 넣지 않는다.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/regions", "/api/v1/attraction-types").permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",

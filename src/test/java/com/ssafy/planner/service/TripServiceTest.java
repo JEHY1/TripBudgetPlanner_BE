@@ -1,6 +1,7 @@
 package com.ssafy.planner.service;
 import com.ssafy.planner.dto.TripPlaceAddRequest;
 import com.ssafy.planner.dto.TripPlaceResponse;
+import com.ssafy.planner.dto.TripResponse;
 import com.ssafy.planner.dto.TripUpdateRequest;
 import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.model.AttractionSnapshot;
@@ -11,6 +12,7 @@ import com.ssafy.planner.repository.TripRepository;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -18,8 +20,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.node.TextNode;
-import com.fasterxml.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.StringNode;
+import tools.jackson.databind.node.NullNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -66,14 +68,44 @@ class TripServiceTest {
     }
 
     @Test
-    void rejectsChangingDatesAfterTripHasStarted() {
-        TripRecord activeTrip = trip(TODAY, TODAY.plusDays(2), Instant.parse("2026-12-17T00:00:00Z"));
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(activeTrip));
+    void allowsChangingDatesAfterTripHasStarted() {
+        Instant frozenAt = Instant.parse("2026-12-16T15:00:00Z");
+        TripRecord activeTrip = trip(TODAY, TODAY.plusDays(2), frozenAt);
+        TripRecord movedTrip = new TripRecord(
+                TRIP_ID, USER_ID, null, "Seoul trip", TODAY.plusDays(1), TODAY.plusDays(2),
+                100_000L, 100_000L, frozenAt, null, 1L);
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(
+                Optional.of(activeTrip), Optional.of(activeTrip), Optional.of(movedTrip));
+        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(movedTrip));
+        when(repository.hasVisitOutsideDates(TRIP_ID, TODAY.plusDays(1), TODAY.plusDays(2))).thenReturn(false);
+        when(repository.updateTrip(
+                        eq(TRIP_ID), eq(USER_ID), eq(0L), eq("Seoul trip"), eq(null),
+                        eq(TODAY.plusDays(1)), eq(TODAY.plusDays(2)), any()))
+                .thenReturn(1);
         TripUpdateRequest request = new TripUpdateRequest(
                 null,
                 null,
-                TextNode.valueOf(TODAY.plusDays(1).toString()),
+                StringNode.valueOf(TODAY.plusDays(1).toString()),
                 null,
+                null);
+
+        TripResponse response = service.updateTrip(USER_ID, TRIP_ID, "\"0\"", request);
+
+        assertEquals("PLANNING", response.status());
+        assertEquals(TODAY.plusDays(1), response.startDate());
+        assertEquals(100_000L, response.initialBudget());
+    }
+
+    @Test
+    void rejectsDateChangeThatLeavesVisitsOutsideThePeriod() {
+        TripRecord activeTrip = trip(TODAY, TODAY.plusDays(2), Instant.parse("2026-12-16T15:00:00Z"));
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(activeTrip));
+        when(repository.hasVisitOutsideDates(TRIP_ID, TODAY, TODAY.plusDays(1))).thenReturn(true);
+        TripUpdateRequest request = new TripUpdateRequest(
+                null,
+                null,
+                null,
+                StringNode.valueOf(TODAY.plusDays(1).toString()),
                 null);
 
         ApiException error = assertThrows(
@@ -81,7 +113,77 @@ class TripServiceTest {
                 () -> service.updateTrip(USER_ID, TRIP_ID, "\"0\"", request));
 
         assertEquals(409, error.status().value());
-        assertEquals("TRIP_DATES_LOCKED", error.code());
+        assertEquals("TRIP_DATES_CONFLICT_WITH_VISITS", error.code());
+        verify(repository, never()).updateTrip(
+                anyLong(), anyLong(), anyLong(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void stillRejectsCompletingTripBeforeStart() {
+        TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+
+        ApiException error = assertThrows(ApiException.class, () -> service.completeTrip(USER_ID, TRIP_ID));
+
+        assertEquals(409, error.status().value());
+        assertEquals("TRIP_NOT_STARTED", error.code());
+    }
+
+    @Test
+    void tripResponseIncludesInitialBudget() {
+        TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
+        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+
+        assertEquals(100_000L, service.getTrip(USER_ID, TRIP_ID).initialBudget());
+    }
+
+    @Test
+    void deleteTripRequiresIfMatch() {
+        ApiException error = assertThrows(ApiException.class, () -> service.deleteTrip(USER_ID, TRIP_ID, null));
+
+        assertEquals(428, error.status().value());
+        assertEquals("PRECONDITION_REQUIRED", error.code());
+        verify(repository, never()).lockTrip(anyLong(), anyLong());
+    }
+
+    @Test
+    void deleteTripRejectsStaleVersion() {
+        when(repository.lockTrip(TRIP_ID, USER_ID))
+                .thenReturn(Optional.of(trip(TODAY.plusDays(1), TODAY.plusDays(2), null)));
+
+        ApiException error = assertThrows(
+                ApiException.class,
+                () -> service.deleteTrip(USER_ID, TRIP_ID, "\"5\""));
+
+        assertEquals(412, error.status().value());
+        assertEquals("VERSION_CONFLICT", error.code());
+        verify(repository, never()).softDeleteTrip(anyLong(), anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void deleteTripOfOtherUserOrAlreadyDeletedIsNotFound() {
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.empty());
+
+        ApiException error = assertThrows(
+                ApiException.class,
+                () -> service.deleteTrip(USER_ID, TRIP_ID, "\"0\""));
+
+        assertEquals(404, error.status().value());
+        assertEquals("RESOURCE_NOT_FOUND", error.code());
+    }
+
+    @Test
+    void deleteTripSoftDeletesCompletedTripToo() {
+        TripRecord completed = new TripRecord(
+                TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(3), TODAY.minusDays(1),
+                100_000L, 100_000L, Instant.parse("2026-12-13T15:00:00Z"),
+                Instant.parse("2026-12-16T15:00:00Z"), 3L);
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completed));
+        when(repository.softDeleteTrip(eq(TRIP_ID), eq(USER_ID), eq(3L), any())).thenReturn(1);
+
+        service.deleteTrip(USER_ID, TRIP_ID, "\"3\"");
+
+        verify(repository).softDeleteTrip(eq(TRIP_ID), eq(USER_ID), eq(3L), any());
     }
 
     @Test
@@ -92,7 +194,7 @@ class TripServiceTest {
                         USER_ID,
                         TRIP_ID,
                         null,
-                        new TripUpdateRequest(TextNode.valueOf("Renamed"), null, null, null, null)));
+                        new TripUpdateRequest(StringNode.valueOf("Renamed"), null, null, null, null)));
 
         assertEquals(428, error.status().value());
         assertEquals("PRECONDITION_REQUIRED", error.code());
@@ -137,6 +239,7 @@ class TripServiceTest {
                 futureTrip.startDate(),
                 futureTrip.endDate(),
                 futureTrip.budget(),
+                futureTrip.initialBudget(),
                 null,
                 null,
                 1L);
@@ -167,7 +270,7 @@ class TripServiceTest {
                 USER_ID,
                 TRIP_ID,
                 "e7aa8379-d314-4cf8-8ba2-e3ba3ea41e45",
-                new TripPlaceAddRequest(TextNode.valueOf("501")),
+                new TripPlaceAddRequest(StringNode.valueOf("501")),
                 "/api/v1/trips/42/places");
 
         assertEquals(201, response.getStatusCode().value());
@@ -195,7 +298,7 @@ class TripServiceTest {
                 USER_ID,
                 TRIP_ID,
                 "e7aa8379-d314-4cf8-8ba2-e3ba3ea41e45",
-                new TripPlaceAddRequest(TextNode.valueOf("501")),
+                new TripPlaceAddRequest(StringNode.valueOf("501")),
                 "/api/v1/trips/42/places");
 
         assertEquals(200, response.getStatusCode().value());
@@ -211,6 +314,7 @@ class TripServiceTest {
                 "Seoul trip",
                 startDate,
                 endDate,
+                100_000L,
                 100_000L,
                 frozenAt,
                 null,

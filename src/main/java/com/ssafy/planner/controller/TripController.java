@@ -81,6 +81,15 @@ public class TripController {
         return ResponseEntity.ok().eTag(TripService.etag(response.version())).body(response);
     }
 
+    @DeleteMapping("/trips/{tripId}")
+    ResponseEntity<Void> deleteTrip(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String tripId,
+            @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
+        tripService.deleteTrip(principal.userId(), parseId(tripId), ifMatch);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/trips/{tripId}/complete")
     ResponseEntity<TripResponse> completeTrip(
             @AuthenticationPrincipal AuthPrincipal principal,

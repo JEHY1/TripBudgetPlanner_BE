@@ -2,6 +2,7 @@ package com.ssafy.planner.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.util.List;
 import java.util.Objects;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -34,12 +35,48 @@ public class ApiExceptionHandler {
                         exception.title(),
                         exception.getMessage(),
                         request.getRequestURI(),
-                        exception.code()));
+                        exception.code(),
+                        exception.extensions()));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ProblemResponse> handleBeanValidation(
+            MethodArgumentNotValidException exception,
+            HttpServletRequest request) {
+        List<ProblemResponse.FieldErrorDetail> errors = exception.getBindingResult().getFieldErrors().stream()
+                .map(error -> new ProblemResponse.FieldErrorDetail(
+                        error.getField(),
+                        constraintCode(error.getCode()),
+                        error.getDefaultMessage()))
+                .toList();
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "요청 값을 확인해 주세요.",
+                request,
+                ProblemExtensions.fieldErrors(errors));
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    ResponseEntity<ProblemResponse> handleConstraintViolation(
+            ConstraintViolationException exception,
+            HttpServletRequest request) {
+        List<ProblemResponse.FieldErrorDetail> errors = exception.getConstraintViolations().stream()
+                .map(violation -> new ProblemResponse.FieldErrorDetail(
+                        lastPathNode(violation.getPropertyPath().toString()),
+                        constraintCode(violation.getConstraintDescriptor().getAnnotation()
+                                .annotationType().getSimpleName()),
+                        violation.getMessage()))
+                .toList();
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "요청 값을 확인해 주세요.",
+                request,
+                ProblemExtensions.fieldErrors(errors));
     }
 
     @ExceptionHandler({
-        MethodArgumentNotValidException.class,
-        ConstraintViolationException.class,
         HttpMessageNotReadableException.class,
         MethodArgumentTypeMismatchException.class,
         MissingServletRequestParameterException.class
@@ -63,6 +100,15 @@ public class ApiExceptionHandler {
             String code,
             String detail,
             HttpServletRequest request) {
+        return problem(status, code, detail, request, ProblemExtensions.NONE);
+    }
+
+    private ResponseEntity<ProblemResponse> problem(
+            HttpStatus status,
+            String code,
+            String detail,
+            HttpServletRequest request,
+            ProblemExtensions extensions) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(ProblemResponse.of(
@@ -70,6 +116,20 @@ public class ApiExceptionHandler {
                         Objects.requireNonNull(status.getReasonPhrase()),
                         detail,
                         request.getRequestURI(),
-                        code));
+                        code,
+                        extensions));
+    }
+
+    /** Bean Validation 제약 이름(NotBlank)을 오류 코드 형식(NOT_BLANK)으로 바꾼다. */
+    static String constraintCode(String constraint) {
+        if (constraint == null || constraint.isBlank()) {
+            return "INVALID";
+        }
+        return constraint.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private static String lastPathNode(String path) {
+        int index = path.lastIndexOf('.');
+        return index < 0 ? path : path.substring(index + 1);
     }
 }
