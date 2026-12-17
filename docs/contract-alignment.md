@@ -177,9 +177,13 @@
 
 - `GET/POST /trips/{tripId}/expenses`, `GET/PATCH/DELETE /trips/{tripId}/expenses/{expenseId}`(F1~F3, F5): 소비 version `If-Match`, `Idempotency-Key`(scope `expense.create:trip:{tripId}`), 미래 날짜 `400 EXPENSE_DATE_IN_FUTURE`, 다른 여행·제거된 장소 `400 INVALID_TRIP_PLACE`, 완료 여행 409, 삭제된 여행 404
 
+**반영 완료**(리포트 PR, migration 없음)
+
+- `GET /trips/{tripId}/reports/summary`, `/reports/daily`, `/reports`(H1~H3, D7): 소비 원장 실시간 집계, 기간 외 `outsideTrip` 행, 권장액(asOf 당일 포함). 23:00 Asia/Seoul 스케줄러가 삭제·완료되지 않은 기간 내 여행의 daily 스냅샷을 날짜당 한 번 저장. final 리포트 생성 시점은 문서에 없어 만들지 않음
+
 **남은 후속**
 
-- 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 
