@@ -281,7 +281,9 @@ paths:
         `BUDGET_UPDATE_NOT_SUPPORTED`). Errors: 400 `EMPTY_TRIP_UPDATE`,
         `INVALID_TRIP_NAME`, `INVALID_TRIP_DATES`, `INVALID_REGION`,
         `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`, `TRIP_DATES_CONFLICT_WITH_VISITS`
-        (a saved place has `visitedOn` outside the new period; clear or move it first).
+        (a saved place has `visitedOn` outside the new period; the whole change
+        is rejected and visit dates are never cleared automatically, so clear or
+        move them first).
 
         Dates may be changed at any time, including after the trip has started.
         Effects of a date change:
