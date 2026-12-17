@@ -21,8 +21,10 @@ ssafy:
       # 로컬 개발은 파일 저장소가 기본값. MinIO 등으로 S3 구현을 시험할 때만 RECEIPT_STORAGE_TYPE=s3
       type: ${RECEIPT_STORAGE_TYPE:local}
   local-seed:
-    # attractions 테이블이 비어 있을 때만 테스트용 관광지·지역·유형을 넣는다(db/local-seed).
-    enabled: ${LOCAL_SEED_ENABLED:true}
+    # 선택적 대체: TourAPI 키 없이 화면을 볼 때만 켠다(기본 꺼짐). attractions 테이블이 비어 있을 때만
+    # 가짜 관광지·지역·유형을 넣는다(db/local-seed). 기본은 기동 시 TourAPI 최초 적재(결정 D23)로 채운다.
+    # 시드 행(LOCAL-SEED-*)은 최초 적재의 "비어 있음" 판단에서 빠지므로 나중에 키를 넣으면 TourAPI 적재가 그대로 실행된다.
+    enabled: ${LOCAL_SEED_ENABLED:false}
 
 logging:
   level:

@@ -2,7 +2,10 @@ package com.ssafy.planner.repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,6 +14,9 @@ import org.springframework.stereotype.Repository;
 /** 관광정보 동기화용 쓰기 쿼리와 `attraction_sync_state` 범위 행 잠금. */
 @Repository
 public class AttractionSyncRepository {
+    /** local 프로필 선택 시드(`db/local-seed/local_attractions.sql`)의 콘텐츠 ID 접두사. TourAPI 데이터가 아니다. */
+    public static final String LOCAL_SEED_ID_PREFIX = "LOCAL-SEED-";
+
     private final JdbcTemplate jdbcTemplate;
 
     AttractionSyncRepository(JdbcTemplate jdbcTemplate) {
@@ -140,6 +146,64 @@ public class AttractionSyncRepository {
                         + " WHERE source = ? AND scope_key = ?",
                 cursor, successAt == null ? null : Timestamp.from(successAt), runId, Timestamp.from(now),
                 source, scopeKey);
+    }
+
+    /**
+     * 주어진 관광타입의 관광지 수(활성·비활성 모두). local 시드 행은 TourAPI 데이터가 아니라서 세지 않는다.
+     * 기동 시 최초 적재(결정 D23)가 "관광지 테이블이 비어 있는지"를 판단할 때 쓴다.
+     */
+    public long countSyncedAttractions(List<String> contentTypeIds) {
+        if (contentTypeIds.isEmpty()) {
+            return 0;
+        }
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM attractions WHERE external_content_type IN (" + placeholders(contentTypeIds.size())
+                        + ") AND external_content_id NOT LIKE ?",
+                Long.class, args(contentTypeIds, LOCAL_SEED_ID_PREFIX + "%"));
+        return count == null ? 0 : count;
+    }
+
+    /** 최초 적재를 시작했지만(상태 행 있음) 한 번도 끝내지 못한(`last_success_at` 없음) 범위 키. */
+    public List<String> scopesNeverCompleted(String source, List<String> scopeKeys) {
+        if (scopeKeys.isEmpty()) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList(
+                "SELECT scope_key FROM attraction_sync_state WHERE source = ? AND last_success_at IS NULL"
+                        + " AND scope_key IN (" + placeholders(scopeKeys.size()) + ") ORDER BY scope_key",
+                String.class, args(List.of(source), scopeKeys));
+    }
+
+    /** 주어진 관광타입의 활성 관광지 수를 지역 이름별로 센다(진행 로그용). */
+    public Map<String, Long> countActiveByRegion(List<String> contentTypeIds) {
+        if (contentTypeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Long> counts = new LinkedHashMap<>();
+        jdbcTemplate.query(
+                "SELECT r.name AS region_name, COUNT(*) AS cnt FROM attractions a JOIN regions r ON r.id = a.region_id"
+                        + " WHERE a.is_active = TRUE AND a.external_content_type IN (" + placeholders(contentTypeIds.size())
+                        + ") GROUP BY r.id, r.name ORDER BY r.id",
+                rs -> { counts.put(rs.getString("region_name"), rs.getLong("cnt")); },
+                contentTypeIds.toArray());
+        return Collections.unmodifiableMap(counts);
+    }
+
+    private static String placeholders(int size) {
+        return String.join(", ", Collections.nCopies(size, "?"));
+    }
+
+    private static Object[] args(List<String> first, Object... rest) {
+        Object[] values = new Object[first.size() + rest.length];
+        for (int i = 0; i < first.size(); i++) {
+            values[i] = first.get(i);
+        }
+        System.arraycopy(rest, 0, values, first.size(), rest.length);
+        return values;
+    }
+
+    private static Object[] args(List<String> first, List<String> second) {
+        return args(first, second.toArray());
     }
 
     public record SyncState(String cursor, Instant lastSuccessAt) {

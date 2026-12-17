@@ -29,8 +29,9 @@ Copy-Item .env.example .env
 | `REFRESH_COOKIE_SAME_SITE` | refresh 쿠키의 SameSite 정책 | `Strict` (`Strict`, `Lax`, `None`) |
 | `OPENAI_API_KEY` | OpenAI 모델 연동 키 | OpenAI 기능을 사용할 때 입력 |
 | `GOOGLE_API_KEY` | Google Gemini 모델 연동 키 | Gemini 기능을 사용할 때 입력 |
-| `TOUR_API_SERVICE_KEY` | 한국관광공사 TourAPI(KorService2) 서비스 키(공공데이터포털 발급, Encoding/Decoding 키 모두 가능) | 비우면 매일 02:00 관광정보 동기화를 건너뛰고 경고만 남김 |
+| `TOUR_API_SERVICE_KEY` | 한국관광공사 TourAPI(KorService2) 서비스 키(공공데이터포털 발급, Encoding/Decoding 키 모두 가능) | 비우면 기동 시 최초 적재와 매일 02:00 관광정보 동기화를 건너뛰고 경고만 남김(서버는 계속 동작) |
 | `TOUR_API_SYNC_ENABLED` | 02:00 관광정보 동기화 스케줄 사용 여부 | `true` |
+| `TOUR_API_INITIAL_LOAD_ENABLED` | 기동 시 관광지가 비어 있으면(또는 최초 적재가 중간에 멈췄으면) 백그라운드에서 TourAPI로 전국 관광지·지역·유형을 채울지 여부. 아래 [관광지 최초 적재](#관광지-최초-적재) 참고 | `true` |
 | `TOUR_API_MAX_CALLS_PER_RUN` | 동기화 한 번에 쓸 최대 TourAPI 호출 수(재시도 포함) | `800` (개발 계정 일 1,000건 한도 아래) |
 | `TOUR_API_FULL_RESCAN_INTERVAL_DAYS` | 원본에서 사라진 관광지를 찾는 전체 재스캔 주기(일). 스캔에서 보이지 않은 관광지는 비활성화(삭제 아님) | `7` |
 | `WEB_PUSH_VAPID_PUBLIC_KEY` / `WEB_PUSH_VAPID_PRIVATE_KEY` | 웹 푸시 VAPID P-256 키 쌍(base64url). 생성 방법은 `.env.example` | 비우면 웹 푸시 발송을 건너뛰고 기동 시 경고만 남김. 한 번 만들어 고정(바꾸면 기존 구독 무효) |
@@ -77,13 +78,26 @@ local 프로필(`src/main/resources/application-local.yml`)의 기본값:
 | `AUTH_ALLOWED_ORIGINS` (CORS·쿠키 인증 허용 origin) | `http://localhost:5173,http://127.0.0.1:5173` | 없음(비우면 교차 출처 요청 거부 + 기동 경고) |
 | `REFRESH_COOKIE_SECURE` | `false` (로컬 HTTP) | `true` |
 | `REFRESH_COOKIE_SAME_SITE` | `Lax` | `Strict` |
-| `LOCAL_SEED_ENABLED` | `true` | 해당 없음(시드 로더가 등록되지 않음) |
+| `LOCAL_SEED_ENABLED` | `false` (TourAPI 키 없이 볼 때만 켜는 선택적 대체) | 해당 없음(시드 로더가 등록되지 않음) |
 
 `.env`나 환경변수에 같은 키가 있으면 그 값이 우선합니다. local 기본값을 쓰려면 `.env`에서 위 키를 지우거나 주석 처리하세요. origin은 정확히 일치해야 하므로 목록에 없는 주소(예: 다른 포트)로 열면 preflight가 403입니다.
 
-**관광지 시드**: local 프로필로 시작할 때 `attractions` 테이블이 비어 있으면 `db/local-seed/local_attractions.sql`의 테스트용 관광지 6건, 관광지 유형 4건(`place_types`), 하위 지역 2건을 넣습니다. 이미 관광지가 있으면 건너뜁니다. Flyway migration이 아니므로 기본/운영 DB 이력에는 남지 않습니다. 끄려면 `LOCAL_SEED_ENABLED=false`를 지정하세요. 값은 모두 테스트용이며 실제 TourAPI 데이터가 아닙니다.
+**관광지 데이터**: local 프로필도 운영과 같이 기동 시 [관광지 최초 적재](#관광지-최초-적재)로 TourAPI에서 채웁니다. `.env`에 `TOUR_API_SERVICE_KEY`를 넣으세요(개발 계정은 일 1,000건 한도라 첫 적재가 하루에 다 끝나지 않을 수 있고, 다음 시작이나 02:00에 이어서 합니다).
+
+**관광지 시드(선택)**: TourAPI 키 없이 화면만 볼 때는 `LOCAL_SEED_ENABLED=true`로 켜면 `attractions` 테이블이 비어 있을 때 `db/local-seed/local_attractions.sql`의 가짜 관광지 6건, 관광지 유형 4건(`place_types`), 하위 지역 2건을 넣습니다(기본은 꺼짐). 시드 행(`LOCAL-SEED-*`)은 최초 적재의 "비어 있음" 판단에서 빠지므로 나중에 키를 넣으면 TourAPI 적재가 그대로 실행되고, 전체 적재가 끝나면 원본에 없는 시드 관광지는 비활성화됩니다(D14 비율 가드 안일 때). Flyway migration이 아니므로 기본/운영 DB 이력에는 남지 않습니다. 이전 기본값(켜짐)으로 이미 시드가 들어간 DB도 키만 넣으면 됩니다.
 
 **테스트**: `./mvnw test`는 `.env`의 `DB_URL`이 가리키는 로컬 MySQL을 사용합니다. 테스트가 만든 데이터는 끝나면 지웁니다.
+
+## 관광지 최초 적재
+
+서버를 처음 띄웠을 때 관광지가 없으면 02:00 TourAPI 동기화와 **같은 로직**(`AttractionSyncService.syncAll()`)을 한 번 돌려 전국 관광지(관광타입 8종)와 지역 이름·관광지 유형을 채웁니다(결정 D23, `docs/데이터_모델_및_배치_명세.md` 4.1.1).
+
+- `ApplicationReadyEvent` 뒤 `attraction-initial-load` 스레드에서 돌아 기동을 막지 않습니다. 적재 중에도 API는 응답하며 관광지 검색 결과가 점점 늘어납니다.
+- 실행 조건: 동기화 대상 관광타입의 관광지가 0건(local 시드 행 제외)이거나, 최초 적재를 시작했지만 한 번도 끝나지 않은 범위(`attraction_sync_state.last_success_at`이 없음)가 있을 때. 그 밖에는 건너뜁니다.
+- 호출 한도(`TOUR_API_MAX_CALLS_PER_RUN`, 기본 800)를 다 쓰거나 실패하면 커서가 남고, 다음 시작이나 02:00 동기화가 이어서 합니다. 키가 없거나 TourAPI가 실패해도 경고 로그만 남기고 서버는 계속 동작합니다.
+- 02:00 동기화와 같은 잠금을 씁니다(같은 인스턴스 안 중복 실행은 건너뜀, 여러 인스턴스는 범위 행 `FOR UPDATE`와 커서 비교로 한 쪽만 커밋).
+- 로그: 시작(기존 건수·미완료 범위), 범위(관광타입)별 read/write/skip, 끝에 지역별 활성 관광지 수·전체 호출 수·소요 시간. 서비스 키는 남기지 않습니다.
+- 끄려면 `TOUR_API_INITIAL_LOAD_ENABLED=false`. 테스트(`src/test/resources/config/application.properties`)는 기본으로 꺼 두어 `.env`에 실제 키가 있어도 TourAPI를 부르지 않습니다.
 
 ## 배포 CORS 설정
 
