@@ -37,6 +37,21 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.BAD_REQUEST, code, "Invalid request", detail, 0);
     }
 
+    /** 400 VALIDATION_ERROR와 필드 단위 오류(errors[]). */
+    public static ApiException validation(java.util.List<ProblemResponse.FieldErrorDetail> errors) {
+        return new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Invalid request",
+                "요청 값을 확인해 주세요.",
+                0,
+                ProblemExtensions.fieldErrors(errors));
+    }
+
+    public static ApiException tripCompleted() {
+        return conflict("TRIP_COMPLETED", "완료한 여행은 재개한 뒤 수정할 수 있습니다.");
+    }
+
     public static ApiException conflict(String code, String detail) {
         return new ApiException(HttpStatus.CONFLICT, code, "Conflict", detail, 0);
     }

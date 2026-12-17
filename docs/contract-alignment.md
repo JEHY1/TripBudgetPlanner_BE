@@ -169,9 +169,13 @@
 - 일정 자유 변경(D4): `409 TRIP_DATES_LOCKED` 제거. 방문일 충돌은 `409 TRIP_DATES_CONFLICT_WITH_VISITS`로 전체 거부 유지, 시작 전 완료 금지(`TRIP_NOT_STARTED`) 유지. 일정 변경 뒤 미고정 여행의 새 시작일이 오늘 이전이면 같은 요청에서 고정
 - 관광지 인증(D2): `GET /attractions`, `GET /attractions/{attractionId}` 구현, 인증 필수. `GET /attraction-types`는 openapi대로 공개
 
+**반영 완료**(예산 PR, migration 없음)
+
+- `GET/PUT /trips/{tripId}/budget`, `PUT /trips/{tripId}/places/{tripPlaceId}/budget`(E1, E2, E4, D4): trip version `If-Match`, 완료 여행 409, 삭제된 여행 404. 예산 값이 바뀌면 `trips.budget_version` 증가
+
 **남은 후속**
 
-- 예산, 장소 예산, 소비, 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- 소비, 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 

@@ -1,0 +1,221 @@
+package com.ssafy.planner.service;
+
+import com.ssafy.planner.dto.BudgetSummaryResponse;
+import com.ssafy.planner.dto.BudgetUpdateRequest;
+import com.ssafy.planner.dto.PlaceBudgetUpdateRequest;
+import com.ssafy.planner.dto.TripPlaceResponse;
+import com.ssafy.planner.exception.ApiException;
+import com.ssafy.planner.exception.ProblemResponse;
+import com.ssafy.planner.model.CommonBudgetRecord;
+import com.ssafy.planner.model.PlaceBudgetRecord;
+import com.ssafy.planner.model.TripPlaceRecord;
+import com.ssafy.planner.model.TripRecord;
+import com.ssafy.planner.repository.BudgetRepository;
+import com.ssafy.planner.repository.TripRepository;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+
+@Service
+public class BudgetService {
+    private final BudgetRepository budgetRepository;
+    private final TripRepository tripRepository;
+    private final TripAccess tripAccess;
+    private final Clock clock;
+
+    BudgetService(
+            BudgetRepository budgetRepository,
+            TripRepository tripRepository,
+            TripAccess tripAccess,
+            Clock clock) {
+        this.budgetRepository = budgetRepository;
+        this.tripRepository = tripRepository;
+        this.tripAccess = tripAccess;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public BudgetSummaryResponse getBudget(long userId, long tripId) {
+        TripRecord trip = tripAccess.read(userId, tripId);
+        return summarize(trip);
+    }
+
+    @Transactional
+    public BudgetSummaryResponse replaceBudget(
+            long userId,
+            long tripId,
+            String ifMatch,
+            BudgetUpdateRequest request) {
+        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch);
+        Long budget = parseBudget(request.budget());
+        Map<String, Long> commonCosts = parseCommonCosts(request.commonCosts());
+
+        Map<String, CommonBudgetRecord> current = budgetRepository.findCommonBudgets(tripId);
+        boolean budgetChanged = !Objects.equals(budget, trip.budget());
+        boolean initialWillBeFixed = trip.initialBudget() == null && budget != null;
+        Instant now = clock.instant();
+        boolean changed = budgetChanged || initialWillBeFixed;
+        if (budgetChanged || initialWillBeFixed) {
+            budgetRepository.updateBudget(tripId, budget, budgetChanged, now);
+        }
+        for (Map.Entry<String, Long> entry : commonCosts.entrySet()) {
+            CommonBudgetRecord row = current.get(entry.getKey());
+            Long previous = row == null ? null : row.plannedCost();
+            if (row == null || !Objects.equals(previous, entry.getValue())) {
+                budgetRepository.upsertCommonBudget(tripId, entry.getKey(), entry.getValue(), now);
+                changed = true;
+            }
+        }
+        if (changed) {
+            tripRepository.bumpTripVersion(tripId, userId, now);
+        }
+        return summarize(tripAccess.reload(userId, tripId));
+    }
+
+    /** 장소 예상 비용을 대입하고 바뀐 장소와 새 trip version을 돌려준다. */
+    @Transactional
+    public PlaceBudgetResult replacePlaceBudget(
+            long userId,
+            long tripId,
+            long tripPlaceId,
+            String ifMatch,
+            PlaceBudgetUpdateRequest request) {
+        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch);
+        TripPlaceRecord place = tripRepository.findTripPlace(tripId, tripPlaceId)
+                .filter(row -> row.removedAt() == null)
+                .orElseThrow(ApiException::notFound);
+        JsonNode value = request.plannedCost();
+        if (value == null || (!value.isNull() && !RequestValues.isAmount(value, 0))) {
+            throw ApiException.validation(List.of(RequestValues.fieldError(
+                    "plannedCost",
+                    value == null ? "REQUIRED" : "INVALID_AMOUNT",
+                    "예상 비용은 0 이상의 원 단위 정수 또는 null이어야 합니다.")));
+        }
+        Long plannedCost = value.isNull() ? null : value.asLong();
+        if (Objects.equals(plannedCost, place.plannedCost())) {
+            return new PlaceBudgetResult(toPlaceResponse(place), trip.version());
+        }
+        Instant now = clock.instant();
+        budgetRepository.updatePlacePlannedCost(tripId, tripPlaceId, plannedCost, now);
+        tripRepository.bumpTripVersion(tripId, userId, now);
+        TripPlaceRecord updated = tripRepository.findTripPlace(tripId, tripPlaceId).orElseThrow();
+        return new PlaceBudgetResult(toPlaceResponse(updated), tripAccess.reload(userId, tripId).version());
+    }
+
+    private BudgetSummaryResponse summarize(TripRecord trip) {
+        long tripId = trip.id();
+        List<PlaceBudgetRecord> places = budgetRepository.listPlaceBudgets(tripId);
+        Map<String, CommonBudgetRecord> common = budgetRepository.findCommonBudgets(tripId);
+        Map<String, Long> commonSpent = budgetRepository.sumCommonSpent(tripId);
+        long spent = budgetRepository.sumSpent(tripId);
+
+        long allocated = 0;
+        List<BudgetSummaryResponse.PlaceBudgetRow> placeRows = new ArrayList<>();
+        for (PlaceBudgetRecord place : places) {
+            allocated += place.plannedCost() == null ? 0 : place.plannedCost();
+            placeRows.add(new BudgetSummaryResponse.PlaceBudgetRow(
+                    Long.toString(place.tripPlaceId()),
+                    place.name(),
+                    place.plannedCost(),
+                    place.initialPlannedCost(),
+                    place.includedInInitialPlan(),
+                    place.spent()));
+        }
+        List<BudgetSummaryResponse.CommonCostRow> commonRows = new ArrayList<>();
+        for (String type : BudgetMath.COMMON_COST_TYPES) {
+            CommonBudgetRecord row = common.get(type);
+            Long planned = row == null ? null : row.plannedCost();
+            allocated += planned == null ? 0 : planned;
+            commonRows.add(new BudgetSummaryResponse.CommonCostRow(
+                    type,
+                    planned,
+                    row == null ? null : row.initialPlannedCost(),
+                    commonSpent.getOrDefault(type, 0L)));
+        }
+        Long initialAllocated = trip.initialPlanFrozenAt() == null
+                ? null
+                : budgetRepository.sumInitialAllocated(tripId, trip.initialPlanFrozenAt());
+        return new BudgetSummaryResponse(
+                trip.budget(),
+                trip.initialBudget(),
+                spent,
+                BudgetMath.remaining(trip.budget(), spent),
+                BudgetMath.spentRate(trip.budget(), spent),
+                allocated,
+                trip.budget() == null ? null : trip.budget() - allocated,
+                initialAllocated,
+                trip.initialPlanFrozenAt(),
+                placeRows,
+                commonRows,
+                trip.version());
+    }
+
+    private static Long parseBudget(JsonNode value) {
+        if (value == null) {
+            throw ApiException.validation(List.of(RequestValues.fieldError(
+                    "budget", "REQUIRED", "budget은 필수입니다. 미정이면 null을 보내 주세요.")));
+        }
+        if (value.isNull()) {
+            return null;
+        }
+        if (!RequestValues.isAmount(value, 0)) {
+            throw ApiException.badRequest("INVALID_BUDGET", "예산은 0 이상의 안전한 원 단위 정수여야 합니다.");
+        }
+        return value.asLong();
+    }
+
+    private static Map<String, Long> parseCommonCosts(JsonNode value) {
+        List<ProblemResponse.FieldErrorDetail> errors = new ArrayList<>();
+        if (value == null || !value.isObject()) {
+            throw ApiException.validation(List.of(RequestValues.fieldError(
+                    "commonCosts", value == null ? "REQUIRED" : "INVALID_TYPE",
+                    "commonCosts는 transport, lodging, etc를 가진 객체여야 합니다.")));
+        }
+        for (String name : value.propertyNames()) {
+            if (!BudgetMath.COMMON_COST_TYPES.contains(name)) {
+                errors.add(RequestValues.fieldError(
+                        "commonCosts." + name, "UNKNOWN_PROPERTY", "알 수 없는 공통 비용 유형입니다."));
+            }
+        }
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (String type : BudgetMath.COMMON_COST_TYPES) {
+            JsonNode cost = value.get(type);
+            if (cost == null) {
+                errors.add(RequestValues.fieldError("commonCosts." + type, "REQUIRED", "값이 필요합니다(미정이면 null)."));
+            } else if (cost.isNull()) {
+                result.put(type, null);
+            } else if (RequestValues.isAmount(cost, 0)) {
+                result.put(type, cost.asLong());
+            } else {
+                errors.add(RequestValues.fieldError(
+                        "commonCosts." + type, "INVALID_AMOUNT", "0 이상의 원 단위 정수 또는 null이어야 합니다."));
+            }
+        }
+        RequestValues.throwIfInvalid(errors);
+        return result;
+    }
+
+    private static TripPlaceResponse toPlaceResponse(TripPlaceRecord place) {
+        return new TripPlaceResponse(
+                Long.toString(place.id()),
+                place.attractionId() == null ? null : Long.toString(place.attractionId()),
+                place.name(),
+                place.address(),
+                place.imageUrl(),
+                place.plannedCost(),
+                place.visitedOn(),
+                place.sortOrder(),
+                place.removedAt());
+    }
+
+    public record PlaceBudgetResult(TripPlaceResponse place, long tripVersion) {
+    }
+}
