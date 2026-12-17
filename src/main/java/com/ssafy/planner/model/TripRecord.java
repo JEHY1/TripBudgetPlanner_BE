@@ -10,6 +10,7 @@ public record TripRecord(
         LocalDate startDate,
         LocalDate endDate,
         Long budget,
+        Long initialBudget,
         Instant initialPlanFrozenAt,
         Instant completedAt,
         long version) {

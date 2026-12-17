@@ -161,12 +161,17 @@
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
 
-- `Trip.initialBudget` 응답 필드(C3): 현재 `TripResponse`에 없음
-- Problem `errors[]`, `expenseId`, `resourceId`, `resourceLocation` 확장 필드(B5, B6): 현재 `ProblemResponse`에 없음
-- 예산, 장소 예산, 소비, 리포트, 영수증, 알림, 관광지 검색 API: 아직 컨트롤러 없음(openapi가 계약 목표)
-- `DELETE /trips/{tripId}`(D1): 미구현. 새 Flyway migration으로 `trips.deleted_at`을 추가하고, 여행 조회·목록·하위 리소스·`TripLifecycleScheduler`/Batch 대상 조회에서 삭제된 여행을 제외해야 함(이번 PR은 DB 변경 없음)
-- 일정 자유 변경(D4): 현재 `TripService.updateTrip`이 시작 후 일정 변경을 `409 TRIP_DATES_LOCKED`로 거부함. 이 검사를 제거하고, 일정 변경 뒤 `initial_plan_frozen_at`을 유지·필요 시 고정하는 동작(11.1 일정 변경 시 동작 2)을 맞춰야 함
-- 관광지 인증(D2): 관광지 API 구현 시 Security 설정에서 `/api/v1/attractions/**`를 `permitAll`에 넣지 않음
+**반영 완료**(BE 구현 PR, migration `V5__add_trip_soft_delete.sql`)
+
+- `Trip.initialBudget` 응답 필드(C3)
+- Problem `errors[]`(Bean Validation 400 `VALIDATION_ERROR`, `code`는 제약 이름의 UPPER_SNAKE 예: `NOT_BLANK`), `resourceId`·`resourceLocation`(409 `IDEMPOTENCY_RESULT_EXPIRED`), `expenseId`(409 `RECEIPT_ALREADY_CONFIRMED`용 생성 메서드만 준비) 확장 필드(B5, B6). 값이 없으면 필드를 생략한다
+- `DELETE /trips/{tripId}`(D1): `trips.deleted_at` 추가. 여행 조회·목록·하위 리소스(장소)·`TripLifecycleScheduler` 고정 대상·모든 trip UPDATE에서 삭제된 여행 제외. 연결 데이터는 보존
+- 일정 자유 변경(D4): `409 TRIP_DATES_LOCKED` 제거. 방문일 충돌은 `409 TRIP_DATES_CONFLICT_WITH_VISITS`로 전체 거부 유지, 시작 전 완료 금지(`TRIP_NOT_STARTED`) 유지. 일정 변경 뒤 미고정 여행의 새 시작일이 오늘 이전이면 같은 요청에서 고정
+- 관광지 인증(D2): `GET /attractions`, `GET /attractions/{attractionId}` 구현, 인증 필수. `GET /attraction-types`는 openapi대로 공개
+
+**남은 후속**
+
+- 예산, 장소 예산, 소비, 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 

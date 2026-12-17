@@ -7,6 +7,7 @@ public class ApiException extends RuntimeException {
     private final String code;
     private final String title;
     private final long retryAfterSeconds;
+    private final ProblemExtensions extensions;
 
     private ApiException(
             HttpStatus status,
@@ -14,11 +15,22 @@ public class ApiException extends RuntimeException {
             String title,
             String detail,
             long retryAfterSeconds) {
+        this(status, code, title, detail, retryAfterSeconds, ProblemExtensions.NONE);
+    }
+
+    private ApiException(
+            HttpStatus status,
+            String code,
+            String title,
+            String detail,
+            long retryAfterSeconds,
+            ProblemExtensions extensions) {
         super(detail);
         this.status = status;
         this.code = code;
         this.title = title;
         this.retryAfterSeconds = retryAfterSeconds;
+        this.extensions = extensions;
     }
 
     public static ApiException badRequest(String code, String detail) {
@@ -27,6 +39,28 @@ public class ApiException extends RuntimeException {
 
     public static ApiException conflict(String code, String detail) {
         return new ApiException(HttpStatus.CONFLICT, code, "Conflict", detail, 0);
+    }
+
+    /** 409 IDEMPOTENCY_RESULT_EXPIRED: 기존 결과 리소스 참조를 함께 돌려준다. */
+    public static ApiException idempotencyResultExpired(String resourceId, String resourceLocation) {
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                "IDEMPOTENCY_RESULT_EXPIRED",
+                "Conflict",
+                "요청 결과 재생 기간이 만료되었습니다.",
+                0,
+                ProblemExtensions.resource(resourceId, resourceLocation));
+    }
+
+    /** 409 RECEIPT_ALREADY_CONFIRMED: 이미 생성된 소비 ID를 함께 돌려준다. */
+    public static ApiException receiptAlreadyConfirmed(String expenseId) {
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                "RECEIPT_ALREADY_CONFIRMED",
+                "Conflict",
+                "이미 확정한 영수증입니다.",
+                0,
+                ProblemExtensions.expense(expenseId));
     }
 
     public static ApiException unauthorized() {
@@ -69,6 +103,10 @@ public class ApiException extends RuntimeException {
 
     public long retryAfterSeconds() {
         return retryAfterSeconds;
+    }
+
+    public ProblemExtensions extensions() {
+        return extensions;
     }
 
     public static ApiException preconditionRequired() {

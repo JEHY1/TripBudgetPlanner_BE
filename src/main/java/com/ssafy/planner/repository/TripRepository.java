@@ -22,7 +22,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class TripRepository {
     private static final String TRIP_COLUMNS =
-            "id, user_id, region_id, name, start_date, end_date, budget, initial_plan_frozen_at, completed_at, data_version";
+            "id, user_id, region_id, name, start_date, end_date, budget, initial_budget, initial_plan_frozen_at, "
+                    + "completed_at, data_version";
 
     private static final RowMapper<TripRecord> TRIP_MAPPER = (rs, row) -> new TripRecord(
             rs.getLong("id"),
@@ -32,6 +33,7 @@ public class TripRepository {
             rs.getObject("start_date", LocalDate.class),
             rs.getObject("end_date", LocalDate.class),
             nullableLong(rs, "budget"),
+            nullableLong(rs, "initial_budget"),
             instant(rs.getTimestamp("initial_plan_frozen_at")),
             instant(rs.getTimestamp("completed_at")),
             rs.getLong("data_version"));
@@ -82,7 +84,7 @@ public class TripRepository {
 
     public Optional<TripRecord> findTrip(long tripId, long userId) {
         return queryOne(
-                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ?",
+                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
                 TRIP_MAPPER,
                 tripId,
                 userId);
@@ -90,7 +92,7 @@ public class TripRepository {
 
     public Optional<TripRecord> lockTrip(long tripId, long userId) {
         return queryOne(
-                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? FOR UPDATE",
+                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE",
                 TRIP_MAPPER,
                 tripId,
                 userId);
@@ -143,7 +145,7 @@ public class TripRepository {
     public List<TripRecord> listTrips(long userId, String status, LocalDate today, int page, int size) {
         String statusExpression = statusCaseExpression();
         List<Object> arguments = new ArrayList<>();
-        String where = " WHERE user_id = ?";
+        String where = " WHERE user_id = ? AND deleted_at IS NULL";
         arguments.add(userId);
         if (status != null) {
             where += " AND " + statusExpression + " = ?";
@@ -159,7 +161,7 @@ public class TripRepository {
     }
 
     public long countTrips(long userId, String status, LocalDate today) {
-        String where = " WHERE user_id = ?";
+        String where = " WHERE user_id = ? AND deleted_at IS NULL";
         List<Object> arguments = new ArrayList<>();
         arguments.add(userId);
         if (status != null) {
@@ -189,6 +191,7 @@ public class TripRepository {
                 SET name = ?, region_id = ?, start_date = ?, end_date = ?,
                     updated_at = ?, data_version = data_version + 1
                 WHERE id = ? AND user_id = ? AND data_version = ? AND completed_at IS NULL
+                  AND deleted_at IS NULL
                 """,
                 name,
                 regionId,
@@ -205,7 +208,7 @@ public class TripRepository {
                 """
                 UPDATE trips
                 SET completed_at = ?, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND completed_at IS NULL
+                WHERE id = ? AND user_id = ? AND completed_at IS NULL AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
                 Timestamp.from(now),
@@ -218,7 +221,7 @@ public class TripRepository {
                 """
                 UPDATE trips
                 SET completed_at = NULL, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND completed_at IS NOT NULL
+                WHERE id = ? AND user_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
                 tripId,
@@ -231,7 +234,7 @@ public class TripRepository {
                 UPDATE trips
                 SET initial_budget = COALESCE(initial_budget, budget),
                     initial_plan_frozen_at = ?, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND initial_plan_frozen_at IS NULL
+                WHERE id = ? AND initial_plan_frozen_at IS NULL AND deleted_at IS NULL
                 """,
                 Timestamp.from(frozenAt),
                 Timestamp.from(updatedAt),
@@ -262,7 +265,7 @@ public class TripRepository {
             return jdbcTemplate.query(
                     """
                     SELECT id FROM trips
-                    WHERE start_date <= ? AND initial_plan_frozen_at IS NULL
+                    WHERE start_date <= ? AND initial_plan_frozen_at IS NULL AND deleted_at IS NULL
                     ORDER BY id
                     """,
                     (rs, row) -> rs.getLong("id"),
@@ -272,6 +275,7 @@ public class TripRepository {
                 """
                 SELECT id FROM trips
                 WHERE user_id = ? AND start_date <= ? AND initial_plan_frozen_at IS NULL
+                  AND deleted_at IS NULL
                 ORDER BY id
                 """,
                 (rs, row) -> rs.getLong("id"),
@@ -420,11 +424,25 @@ public class TripRepository {
         return jdbcTemplate.update(
                 """
                 UPDATE trips SET updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ?
+                WHERE id = ? AND user_id = ? AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
                 tripId,
                 userId);
+    }
+
+    public int softDeleteTrip(long tripId, long userId, long expectedVersion, Instant now) {
+        return jdbcTemplate.update(
+                """
+                UPDATE trips
+                SET deleted_at = ?, updated_at = ?, data_version = data_version + 1
+                WHERE id = ? AND user_id = ? AND data_version = ? AND deleted_at IS NULL
+                """,
+                Timestamp.from(now),
+                Timestamp.from(now),
+                tripId,
+                userId,
+                expectedVersion);
     }
 
     private static String statusCaseExpression() {

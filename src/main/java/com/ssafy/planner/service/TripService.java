@@ -14,7 +14,7 @@ import com.ssafy.planner.model.TripRecord;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -151,15 +151,15 @@ public class TripService {
             throw ApiException.badRequest("BUDGET_UPDATE_NOT_SUPPORTED", "여행 예산 변경은 예산 API를 사용해 주세요.");
         }
 
-        if (hasName && !request.name().isTextual()) {
+        if (hasName && !request.name().isString()) {
             throw ApiException.badRequest("INVALID_TRIP_NAME", "여행 이름은 문자열이어야 합니다.");
         }
-        String name = hasName ? normalizeName(request.name().asText()) : trip.name();
+        String name = hasName ? normalizeName(request.name().asString()) : trip.name();
         Long regionId = hasRegion
                 ? (request.regionId().isNull()
                         ? null
-                        : request.regionId().isTextual()
-                                ? parseNullableId(request.regionId().asText(), "INVALID_REGION")
+                        : request.regionId().isString()
+                                ? parseNullableId(request.regionId().asString(), "INVALID_REGION")
                                 : throwInvalidRegion())
                 : trip.regionId();
         validateRegion(regionId);
@@ -168,9 +168,6 @@ public class TripService {
         validateDates(startDate, endDate);
 
         boolean datesChanged = !startDate.equals(trip.startDate()) || !endDate.equals(trip.endDate());
-        if (datesChanged && (trip.initialPlanFrozenAt() != null || !trip.startDate().isAfter(lifecycleService.today()))) {
-            throw ApiException.conflict("TRIP_DATES_LOCKED", "여행 시작 후에는 여행 일정을 변경할 수 없습니다.");
-        }
         if (datesChanged && repository.hasVisitOutsideDates(tripId, startDate, endDate)) {
             throw ApiException.conflict(
                     "TRIP_DATES_CONFLICT_WITH_VISITS",
@@ -196,6 +193,18 @@ public class TripService {
             lifecycleService.reconcile(updatedTrip);
         }
         return toTripResponse(requireTrip(userId, tripId, false), lifecycleService.today());
+    }
+
+    @Transactional
+    public void deleteTrip(long userId, long tripId, String ifMatch) {
+        long expectedVersion = parseIfMatch(ifMatch);
+        TripRecord trip = requireTrip(userId, tripId, true);
+        if (trip.version() != expectedVersion) {
+            throw ApiException.preconditionFailed();
+        }
+        if (repository.softDeleteTrip(tripId, userId, expectedVersion, clock.instant()) != 1) {
+            throw ApiException.preconditionFailed();
+        }
     }
 
     @Transactional
@@ -314,7 +323,7 @@ public class TripService {
         LocalDate visitedOn = hasVisitedOn
                 ? (request.visitedOn().isNull()
                         ? null
-                        : parseDate(request.visitedOn().asText(), "INVALID_VISIT_DATE"))
+                        : parseDate(request.visitedOn().asString(), "INVALID_VISIT_DATE"))
                 : place.visitedOn();
         if (visitedOn != null
                 && (visitedOn.isBefore(trip.startDate()) || visitedOn.isAfter(trip.endDate()))) {
@@ -398,17 +407,17 @@ public class TripService {
         if (value == null || value.isNull()) {
             return null;
         }
-        if (!value.isTextual()) {
+        if (!value.isString()) {
             throw ApiException.badRequest("INVALID_REGION", "지역 ID는 10진 문자열 또는 null이어야 합니다.");
         }
-        return parseNullableId(value.asText(), "INVALID_REGION");
+        return parseNullableId(value.asString(), "INVALID_REGION");
     }
 
     private static long parseRequiredNodeId(JsonNode value, String code) {
-        if (value == null || !value.isTextual()) {
+        if (value == null || !value.isString()) {
             throw ApiException.badRequest(code, "ID는 양의 10진 문자열이어야 합니다.");
         }
-        return parseRequiredId(value.asText(), code);
+        return parseRequiredId(value.asString(), code);
     }
 
     private static long parseRequiredId(String value, String code) {
@@ -435,10 +444,10 @@ public class TripService {
     }
 
     private static LocalDate patchDate(JsonNode value) {
-        if (!value.isTextual()) {
+        if (!value.isString()) {
             throw ApiException.badRequest("INVALID_TRIP_DATE", "여행 날짜는 YYYY-MM-DD 문자열이어야 합니다.");
         }
-        return parseDate(value.asText(), "INVALID_TRIP_DATE");
+        return parseDate(value.asString(), "INVALID_TRIP_DATE");
     }
 
     private static Long throwInvalidRegion() {
@@ -477,6 +486,7 @@ public class TripService {
                 trip.startDate(),
                 trip.endDate(),
                 trip.budget(),
+                trip.initialBudget(),
                 status,
                 trip.completedAt(),
                 trip.version());

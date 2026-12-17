@@ -4,7 +4,8 @@ info:
   version: 1.0.0
   description: |
     Design-first contract for the agreed `/api/v1` API. Authentication, user,
-    region, trip, and trip-place operations are implemented; the remaining
+    region, trip (including soft delete), trip-place, and attraction
+    read operations are implemented; the remaining
     operations are contractual targets. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
 
@@ -332,7 +333,6 @@ paths:
         reports, notifications already created) are retained, not physically
         deleted; existing notifications stay in the feed. Deleting an already
         deleted trip returns 404. `If-Match` carries the trip version.
-        Not yet implemented.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       responses:
@@ -1331,8 +1331,7 @@ components:
         initialBudget:
           description: |
             Budget fixed at creation, or at the first non-null budget when the
-            trip was created without one. Never changed afterwards. Not yet
-            returned by the implementation (follow-up).
+            trip was created without one. Never changed afterwards.
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
