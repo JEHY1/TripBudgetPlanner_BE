@@ -14,6 +14,15 @@ area-code regions. The `code` value is the stable natural key; application and
 test code must use database IDs returned by `GET /regions`, not fixed numeric
 IDs. V1 remains unchanged.
 
+## V7 contents
+
+`V7__add_region_ldong_code.sql` adds nullable unique `regions.ldong_regn_code`
+and fills it for the 17 V4 top-level regions with the 법정동 시도 code that
+TourAPI KorService2 returns as `lDongRegnCd` (e.g. `1` → `11`, `32` → `51`,
+`37` → `52`). Other rows (such as local-seed `LOCAL-*` sub-regions) keep NULL.
+It changes no existing `code`/`name` values. The attraction sync uses this
+column to resolve `attractions.region_id`.
+
 ## V1 delta
 
 The checked-in V1 actively creates `reports` and `ai_summaries` (they are not
