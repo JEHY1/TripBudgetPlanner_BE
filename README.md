@@ -22,7 +22,7 @@ Copy-Item .env.example .env
 | `IDEMPOTENCY_MASTER_KEY` | Idempotency-Key digest와 응답 암호화 키 | JWT 키와 다른 안정적인 32바이트 이상 무작위 값 |
 | `JWT_ACCESS_EXPIRY_MINUTES` | access token 만료 시간(분) | `15` |
 | `JWT_REFRESH_EXPIRY_MINUTES` | refresh token 만료 시간(분) | `43200` (30일) |
-| `AUTH_ALLOWED_ORIGINS` | 쿠키 인증을 허용할 브라우저 origin 목록(쉼표 구분) | `http://localhost:5173` |
+| `AUTH_ALLOWED_ORIGINS` | 쿠키 인증·CORS를 허용할 브라우저 origin 목록(쉼표 구분) | `http://localhost:5173` (local 프로필은 `127.0.0.1:5173`도 포함) |
 | `REFRESH_COOKIE_SECURE` | refresh 쿠키의 Secure 속성 | `true` (로컬 HTTP 개발에서만 `false`) |
 | `REFRESH_COOKIE_SAME_SITE` | refresh 쿠키의 SameSite 정책 | `Strict` (`Strict`, `Lax`, `None`) |
 | `OPENAI_API_KEY` | OpenAI 모델 연동 키 | OpenAI 기능을 사용할 때 입력 |
@@ -43,3 +43,34 @@ Copy-Item .env.example .env
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
+
+## 로컬 개발 실행 (local 프로필)
+
+1. 로컬 MySQL에 빈 DB를 만듭니다. 운영 DB를 가리키지 마세요.
+   ```sql
+   CREATE DATABASE tripbudgetplanner CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   ```
+2. `.env.example`을 복사해 `.env`를 만들고 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`을 채웁니다. `.env`는 커밋하지 않습니다.
+3. local 프로필로 실행합니다. Flyway가 V1부터 migration을 적용합니다.
+   ```powershell
+   .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
+   ```
+   ```bash
+   ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+   ```
+4. FE dev 서버는 `http://localhost:5173` 또는 `http://127.0.0.1:5173`로 엽니다(`VITE_API_BASE_URL=http://localhost:8080/api/v1`).
+
+local 프로필(`src/main/resources/application-local.yml`)의 기본값:
+
+| 항목 | local 기본값 | 프로필 없음(기본) |
+| --- | --- | --- |
+| `AUTH_ALLOWED_ORIGINS` (CORS·쿠키 인증 허용 origin) | `http://localhost:5173,http://127.0.0.1:5173` | `http://localhost:5173` |
+| `REFRESH_COOKIE_SECURE` | `false` (로컬 HTTP) | `true` |
+| `REFRESH_COOKIE_SAME_SITE` | `Lax` | `Strict` |
+| `LOCAL_SEED_ENABLED` | `true` | 해당 없음(시드 로더가 등록되지 않음) |
+
+`.env`나 환경변수에 같은 키가 있으면 그 값이 우선합니다. local 기본값을 쓰려면 `.env`에서 위 키를 지우거나 주석 처리하세요. origin은 정확히 일치해야 하므로 목록에 없는 주소(예: 다른 포트)로 열면 preflight가 403입니다.
+
+**관광지 시드**: local 프로필로 시작할 때 `attractions` 테이블이 비어 있으면 `db/local-seed/local_attractions.sql`의 테스트용 관광지 6건, 관광지 유형 4건(`place_types`), 하위 지역 2건을 넣습니다. 이미 관광지가 있으면 건너뜁니다. Flyway migration이 아니므로 기본/운영 DB 이력에는 남지 않습니다. 끄려면 `LOCAL_SEED_ENABLED=false`를 지정하세요. 값은 모두 테스트용이며 실제 TourAPI 데이터가 아닙니다.
+
+**테스트**: `./mvnw test`는 `.env`의 `DB_URL`이 가리키는 로컬 MySQL을 사용합니다. 테스트가 만든 데이터는 끝나면 지웁니다.
