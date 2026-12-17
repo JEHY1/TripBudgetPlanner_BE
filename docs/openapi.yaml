@@ -3,10 +3,34 @@ info:
   title: EnjoyTrip API
   version: 1.0.0
   description: |
-    Design-first contract for the agreed `/api/v1` API. These operations are
-    contractual targets; this repository currently has no REST controllers.
-    All database BIGINT identifiers are decimal strings on the wire. Amounts
-    are integer KRW, dates are YYYY-MM-DD, and timestamps are UTC ISO-8601.
+    Design-first contract for the agreed `/api/v1` API. Authentication, user,
+    region, trip, and trip-place operations are implemented; the remaining
+    operations are contractual targets. Alignment decisions are recorded in
+    `docs/contract-alignment.md`.
+
+    Common rules:
+    - All database BIGINT identifiers are decimal strings on the wire. Amounts
+      are integer KRW (JSON number, safe integer), dates are YYYY-MM-DD
+      (Asia/Seoul calendar date, no time-zone conversion), and timestamps are
+      UTC ISO-8601.
+    - Enum wire codes: trip status and receipt/notification/idempotency
+      states are UPPER_CASE; expense category, common cost type, and report
+      kind are lower_case. The frontend maps them to display labels.
+    - Errors are `application/problem+json` (RFC 9457) with stable `code` and
+      `traceId`. 400 is used for every validation error (422 is not used).
+      Every protected operation may return 401 `UNAUTHORIZED`. 403 is limited
+      to CSRF failures (`CSRF_VALIDATION_FAILED`) and operator-only APIs.
+      Resources that do not exist or belong to another user return 404
+      `RESOURCE_NOT_FOUND`.
+    - Versioned writes (trip, trip place, budget, expense) require
+      `If-Match: "<version>"`. Missing header returns 428
+      `PRECONDITION_REQUIRED`; a stale version returns 412 `VERSION_CONFLICT`.
+      Trip-scoped resources (trip, places, budget) share the trip `version`;
+      expenses use their own `version`.
+    - Any write to a completed trip (trip fields, places, budget, expenses,
+      receipts) returns 409 `TRIP_COMPLETED` until the trip is reopened.
+    - Offset lists use `page` (0-based) and `size` (default 20, max 100).
+      Out-of-range values return 400 `INVALID_PAGE`; they are not clamped.
 servers:
   - url: /api/v1
 security:
@@ -16,9 +40,11 @@ tags:
   - name: Trips
   - name: Attractions
   - name: Expenses
+  - name: Reports
   - name: Receipts
   - name: Notifications
   - name: Idempotency
+  - name: Admin
 paths:
   /auth/register:
     post:
@@ -38,12 +64,16 @@ paths:
                 nickname: { type: string, maxLength: 50 }
       responses:
         '201':
-          description: Account created
+          description: Account created; no session is created, call /auth/login next
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '400': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: LOGIN_ID_ALREADY_EXISTS
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /auth/login:
     post:
       tags: [Authentication]
@@ -70,8 +100,18 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LoginResponse' }
         '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '429': { $ref: '#/components/responses/Problem' }
+        '401':
+          description: INVALID_CREDENTIALS for both unknown login ID and wrong password
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: RATE_LIMITED
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds to wait }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /auth/refresh:
     post:
       tags: [Authentication]
@@ -153,15 +193,27 @@ paths:
               required: [currentPassword, newPassword]
               properties:
                 currentPassword: { type: string, format: password }
-                newPassword: { type: string, format: password }
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 8
+                  maxLength: 72
+                  description: Same rule as registration; at most 72 UTF-8 bytes.
       responses:
-        '204': { description: Password changed }
-        '400': { $ref: '#/components/responses/Problem' }
+        '204': { description: Password changed; all refresh sessions of the user are revoked }
+        '400':
+          description: VALIDATION_ERROR or INVALID_CURRENT_PASSWORD
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /trips:
     get:
       tags: [Trips]
       summary: List the authenticated user's trips
+      description: |
+        Sorted by `startDate ASC, id ASC`. `status` is evaluated against the
+        Asia/Seoul current date. Errors: 400 `INVALID_PAGE`, `INVALID_TRIP_STATUS`.
       parameters:
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/Size' }
@@ -178,6 +230,13 @@ paths:
     post:
       tags: [Trips]
       summary: Create a trip
+      description: |
+        `budget` is also stored as the fixed `initialBudget` when it is not
+        null. Sending `initialBudget` returns 400 `INITIAL_BUDGET_SERVER_MANAGED`.
+        Other errors: 400 `INVALID_TRIP_NAME`, `INVALID_TRIP_DATES`,
+        `INVALID_REGION`, `INVALID_BUDGET`, `IDEMPOTENCY_KEY_REQUIRED`,
+        `IDEMPOTENCY_KEY_INVALID`; 409 `IDEMPOTENCY_IN_PROGRESS`,
+        `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_RESULT_EXPIRED`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -196,6 +255,7 @@ paths:
               schema: { $ref: '#/components/schemas/Trip' }
         '400': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -211,15 +271,19 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Trip' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     patch:
       tags: [Trips]
       summary: Update explicit trip fields
+      description: |
+        Only name, region, and dates can be changed; the budget is changed via
+        `PUT /trips/{tripId}/budget` (sending `budget` returns 400
+        `BUDGET_UPDATE_NOT_SUPPORTED`). Errors: 400 `EMPTY_TRIP_UPDATE`,
+        `INVALID_TRIP_NAME`, `INVALID_TRIP_DATES`, `INVALID_REGION`,
+        `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`, `TRIP_DATES_LOCKED` (dates
+        cannot change on or after the start date), `TRIP_DATES_CONFLICT_WITH_VISITS`.
       parameters:
-        - name: If-Match
-          in: header
-          required: true
-          description: Current trip version as a quoted decimal integer.
-          schema: { type: string, pattern: '^"[0-9]+"$' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
@@ -237,10 +301,15 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/complete:
     post:
       tags: [Trips]
       summary: Mark a trip completed
+      description: |
+        Repeating the call on a completed trip returns 200 with the same trip.
+        A trip whose start date is after the Asia/Seoul current date returns
+        409 `TRIP_NOT_STARTED`.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
       responses:
@@ -253,10 +322,12 @@ paths:
               schema: { $ref: '#/components/schemas/Trip' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/reopen:
     post:
       tags: [Trips]
       summary: Reopen a completed trip
+      description: Repeating the call on a trip that is not completed returns 200 with the same trip.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
       responses:
@@ -268,22 +339,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Trip' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/budget:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
     get:
       tags: [Trips]
       summary: Get the trip budget and allocation summary
+      description: |
+        Returns the current/initial budget, totals, and per-row plans for
+        saved places and the three common cost types. `ETag` carries the trip version.
       responses:
         '200':
           description: Current and initial budget summary
+          headers:
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BudgetSummary' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     put:
       tags: [Trips]
       summary: Replace the trip budget and common-cost allocation
+      description: |
+        Atomically replaces the current budget and all three common cost plans.
+        The first non-null `budget` on a trip whose `initialBudget` is null also
+        fixes `initialBudget`; later changes never modify it. Per-place planned
+        costs are saved via `PUT /trips/{tripId}/places/{tripPlaceId}/budget`.
+        Errors: 400 `VALIDATION_ERROR`, `INVALID_BUDGET`, `INVALID_IF_MATCH`;
+        409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
@@ -294,18 +379,27 @@ paths:
       responses:
         '200':
           description: Saved budget summary
+          headers:
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BudgetSummary' }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
     get:
       tags: [Trips]
       summary: List saved trip places
+      description: |
+        Returns active (not removed) places sorted by `sortOrder ASC, id ASC`.
+        The list is not paginated. Removed places are still rendered from the
+        snapshot embedded in expense/report responses.
       responses:
         '200':
           description: Saved trip places
@@ -315,9 +409,18 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/TripPlace' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Trips]
       summary: Save an attraction to a trip
+      description: |
+        Only a catalog `attractionId` is accepted; planned cost and visit date
+        are set afterwards with the place budget and place PATCH APIs. Adding
+        an attraction that is already saved returns 200 with the existing
+        place, and adding a removed one restores it with 200 (never 409 for
+        duplicates). Unknown or inactive attractions return 404. Errors: 400
+        `INVALID_ATTRACTION_ID`, `IDEMPOTENCY_KEY_REQUIRED`,
+        `IDEMPOTENCY_KEY_INVALID`; 409 `TRIP_COMPLETED`, `IDEMPOTENCY_*`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -341,28 +444,28 @@ paths:
         '201':
           description: Saved place
           headers:
+            Location: { schema: { type: string, format: uri-reference } }
             ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TripPlace' }
+        '400': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places/{tripPlaceId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
-      - name: tripPlaceId
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Id' }
+      - { $ref: '#/components/parameters/TripPlaceId' }
     patch:
       tags: [Trips]
       summary: Update a saved trip place
+      description: |
+        `If-Match` carries the parent trip version. `visitedOn` must be inside
+        the trip period or null (400 `VISIT_DATE_OUTSIDE_TRIP`). Errors: 400
+        `EMPTY_PLACE_UPDATE`, `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`.
       parameters:
-        - name: If-Match
-          in: header
-          required: true
-          description: Current parent trip version as a quoted decimal integer.
-          schema: { type: string, pattern: '^"[0-9]+"$' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
@@ -382,32 +485,42 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TripPlace' }
+        '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Trips]
       summary: Remove a saved trip place
+      description: |
+        Always a soft delete (`removedAt` is set) so expenses keep their place
+        reference. `If-Match` carries the parent trip version. Errors: 409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       responses:
         '204':
-          description: Place removed or soft-deleted when referenced
+          description: Place removed
           headers:
             ETag: { schema: { type: string } }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places/{tripPlaceId}/budget:
     put:
       tags: [Trips]
       summary: Replace a saved place's planned cost
+      description: |
+        `plannedCost: null` means "not planned" and counts as 0 in `allocated`.
+        `If-Match` carries the parent trip version. Errors: 400 `VALIDATION_ERROR`;
+        409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
-        - name: tripPlaceId
-          in: path
-          required: true
-          schema: { $ref: '#/components/schemas/Id' }
+        - { $ref: '#/components/parameters/TripPlaceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
@@ -415,22 +528,35 @@ paths:
             schema:
               type: object
               required: [plannedCost]
+              additionalProperties: false
               properties:
                 plannedCost:
                   anyOf:
-                    - { type: integer, minimum: 0 }
+                    - { type: integer, minimum: 0, maximum: 9007199254740991 }
                     - { type: 'null' }
       responses:
         '200':
           description: Saved place budget
+          headers:
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TripPlace' }
+        '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /attractions:
     get:
       tags: [Attractions]
-      description: Authentication policy is deployment-configurable; the operation may be public or require a bearer token.
+      description: |
+        Authentication policy is pending a product decision (see
+        contract-alignment.md "결정 필요"); the operation may be public or
+        require a bearer token. Only active attractions are returned, sorted by
+        `name ASC, id ASC`. `keyword` is trimmed and matched against the name
+        (partial, case-insensitive); an empty keyword is ignored.
       security:
         - bearerAuth: []
         - {}
@@ -457,7 +583,9 @@ paths:
   /attractions/{attractionId}:
     get:
       tags: [Attractions]
-      description: Authentication policy is deployment-configurable; the operation may be public or require a bearer token.
+      description: |
+        Authentication policy follows `GET /attractions`. Inactive attractions
+        return 404; saved trip places keep their own snapshot.
       security:
         - bearerAuth: []
         - {}
@@ -479,9 +607,13 @@ paths:
       tags: [Attractions]
       security: []
       summary: List regions for selection
+      description: |
+        Flat list sorted by numeric `code`, then `id`. Hierarchy is expressed by
+        `parentId` (null for the 17 top-level TourAPI areas). Clients must use
+        the returned `id` values, not fixed numbers.
       responses:
         '200':
-          description: Region tree
+          description: Region list
           content:
             application/json:
               schema:
@@ -502,7 +634,7 @@ paths:
                 items: { $ref: '#/components/schemas/AttractionType' }
   /admin/batches/attractions/latest:
     get:
-      tags: [Trips]
+      tags: [Admin]
       summary: Get the latest attraction synchronization result
       description: Requires an operator role and must not be exposed publicly.
       responses:
@@ -512,9 +644,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BatchExecution' }
         '403': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /admin/batches/attractions:
     post:
-      tags: [Trips]
+      tags: [Admin]
       summary: Request an attraction synchronization
       description: Requires an operator role. The batch job is deduplicated by its job parameters.
       requestBody:
@@ -535,18 +668,26 @@ paths:
               schema: { $ref: '#/components/schemas/BatchExecution' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
     get:
       tags: [Expenses]
       summary: List active expenses for a trip
+      description: |
+        Soft-deleted expenses are excluded. Sorted by `spentOn DESC,
+        createdAt DESC, id DESC`. `from`/`to` are inclusive. `keyword` is
+        trimmed and matched (partial, case-insensitive) against the memo and
+        the saved place name snapshot. Expenses outside the trip period are
+        included; clients mark them with `outsideTrip`.
       parameters:
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/Size' }
         - { name: from, in: query, schema: { $ref: '#/components/schemas/Date' } }
         - { name: to, in: query, schema: { $ref: '#/components/schemas/Date' } }
         - { name: category, in: query, schema: { $ref: '#/components/schemas/ExpenseCategory' } }
+        - { name: keyword, in: query, schema: { type: string, maxLength: 100 } }
       responses:
         '200':
           description: Paged active expenses
@@ -554,9 +695,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExpensePage' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Expenses]
       summary: Create an expense
+      description: |
+        Errors: 400 `VALIDATION_ERROR`, `EXPENSE_DATE_IN_FUTURE`,
+        `INVALID_TRIP_PLACE` (place not in this trip or removed),
+        `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`; 409
+        `TRIP_COMPLETED`, `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`,
+        `IDEMPOTENCY_RESULT_EXPIRED`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -569,11 +717,14 @@ paths:
           description: Expense created
           headers:
             Location: { schema: { type: string, format: uri-reference } }
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Expense' }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses/{expenseId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -587,13 +738,20 @@ paths:
       responses:
         '200':
           description: Expense
+          headers:
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Expense' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     patch:
       tags: [Expenses]
       summary: Update explicit expense fields
+      description: |
+        `If-Match` carries the expense `version`. Errors: 400
+        `VALIDATION_ERROR`, `EXPENSE_DATE_IN_FUTURE`, `INVALID_TRIP_PLACE`;
+        409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
@@ -604,24 +762,41 @@ paths:
       responses:
         '200':
           description: Updated expense
+          headers:
+            ETag: { schema: { type: string } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Expense' }
+        '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Expenses]
       summary: Soft-delete an expense
+      description: |
+        `If-Match` carries the expense `version`. Deleting an already deleted
+        expense returns 404. Errors: 409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       responses:
         '204': { description: Expense excluded from default lists and totals }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/reports/summary:
     get:
-      tags: [Trips]
+      tags: [Reports]
       summary: Get an on-demand report summary
+      description: |
+        Computed from the live expense ledger (soft-deleted expenses excluded).
+        `asOf` defaults to the Asia/Seoul current date and selects the `today`
+        bucket and the remaining-day count; totals include every active
+        expense of the trip.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - name: asOf
@@ -634,10 +809,12 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReportSummary' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/reports/daily:
     get:
-      tags: [Trips]
+      tags: [Reports]
       summary: Get the saved daily report for a date
+      description: Returns the 23:00 snapshot; 404 when no snapshot exists for the date.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - name: date
@@ -651,10 +828,12 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/reports:
     get:
-      tags: [Trips]
+      tags: [Reports]
       summary: List saved report history
+      description: Sorted by `reportDate DESC, id DESC`.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - name: kind
@@ -669,12 +848,17 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReportPage' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
     post:
       tags: [Receipts]
       summary: Upload a private receipt image and start OCR
+      description: |
+        Errors: 400 `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`,
+        `INVALID_IMAGE` (signature/decoding failure); 409 `TRIP_COMPLETED`,
+        `IDEMPOTENCY_*`; 413 `FILE_TOO_LARGE`; 415 `UNSUPPORTED_MEDIA_TYPE`.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -701,8 +885,10 @@ paths:
               schema: { $ref: '#/components/schemas/ReceiptSummary' }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '413': { $ref: '#/components/responses/Problem' }
         '415': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -720,17 +906,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Receipt' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Receipts]
       summary: Cancel an unconfirmed receipt and delete its image
+      description: Confirmed receipts return 409 `RECEIPT_ALREADY_CONFIRMED`; use `DELETE .../image` instead.
       responses:
         '204': { description: Receipt cancelled }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}/retry:
     post:
       tags: [Receipts]
       summary: Retry OCR for a failed receipt
+      description: Only `FAILED` receipts can be retried; other states return 409 `RECEIPT_NOT_RETRYABLE`.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - { $ref: '#/components/parameters/ReceiptId' }
@@ -742,10 +932,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptSummary' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}/confirm:
     post:
       tags: [Receipts]
       summary: Confirm reviewed receipt values and create one expense
+      description: |
+        Errors: 400 `VALIDATION_ERROR`, `EXPENSE_DATE_IN_FUTURE`,
+        `INVALID_TRIP_PLACE`; 409 `TRIP_COMPLETED`, `RECEIPT_NOT_READY`,
+        `RECEIPT_ALREADY_CONFIRMED` (Problem `expenseId` holds the existing
+        expense), `IDEMPOTENCY_*`.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - { $ref: '#/components/parameters/ReceiptId' }
@@ -769,6 +965,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}/image:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -787,12 +984,14 @@ paths:
             image/webp: { schema: { type: string, format: binary } }
         '404': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Receipts]
       summary: Delete the receipt image while retaining confirmed expense data
       responses:
         '204': { description: Image deleted; repeated requests remain successful }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /notifications:
     get:
       tags: [Notifications]
@@ -830,6 +1029,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Notification' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /notifications/{notificationId}/read:
     patch:
       tags: [Notifications]
@@ -846,6 +1046,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Notification' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /users/me/notification-preferences:
     get:
       tags: [Notifications]
@@ -856,9 +1057,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '401': { $ref: '#/components/responses/Problem' }
     put:
       tags: [Notifications]
       summary: Replace notification preferences
+      description: |
+        All boolean fields are required. `timeZone` is read-only in the MVP;
+        it may be omitted, and any value other than `Asia/Seoul` returns 400
+        `VALIDATION_ERROR`.
       requestBody:
         required: true
         content:
@@ -871,6 +1077,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/NotificationPreferences' }
         '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /idempotency-operations/{key}:
     get:
       tags: [Idempotency]
@@ -900,6 +1107,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/IdempotencyOperation' }
         '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     bearerAuth:
@@ -917,6 +1125,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    TripPlaceId:
+      name: tripPlaceId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
     ReceiptId:
       name: receiptId
       in: path
@@ -925,10 +1138,12 @@ components:
     Page:
       name: page
       in: query
+      description: 0-based page index; negative values return 400 `INVALID_PAGE`.
       schema: { type: integer, minimum: 0, default: 0 }
     Size:
       name: size
       in: query
+      description: Values outside 1..100 return 400 `INVALID_PAGE`.
       schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
     IdempotencyKey:
       name: Idempotency-Key
@@ -946,8 +1161,13 @@ components:
     IfMatch:
       name: If-Match
       in: header
-      required: false
-      description: Current resource version for optimistic concurrency.
+      required: true
+      description: |
+        Current version as a quoted decimal integer, copied from the latest
+        `ETag` or `version`. Trip, trip-place, and budget writes use the trip
+        version; expense writes use the expense version. Missing header: 428
+        `PRECONDITION_REQUIRED`; malformed: 400 `INVALID_IF_MATCH`; stale: 412
+        `VERSION_CONFLICT`.
       schema: { type: string, pattern: '^"[0-9]+"$' }
   responses:
     Problem:
@@ -980,8 +1200,32 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         instance: { type: string, format: uri-reference }
-        code: { type: string }
+        code:
+          type: string
+          description: Stable application error code; clients branch on `code`, never on `detail`.
         traceId: { type: string }
+        errors:
+          type: array
+          description: Optional field-level details for 400 `VALIDATION_ERROR`.
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string, description: JSON property path such as `amount` }
+              code: { type: string }
+              message: { type: string }
+        expenseId:
+          allOf:
+            - { $ref: '#/components/schemas/Id' }
+          description: Present only with 409 `RECEIPT_ALREADY_CONFIRMED`.
+        resourceId:
+          allOf:
+            - { $ref: '#/components/schemas/Id' }
+          description: Present only with 409 `IDEMPOTENCY_RESULT_EXPIRED`.
+        resourceLocation:
+          type: string
+          format: uri-reference
+          description: Present only with 409 `IDEMPOTENCY_RESULT_EXPIRED`.
     User:
       type: object
       required: [id, loginId, nickname]
@@ -1008,7 +1252,11 @@ components:
       required: [name, startDate, endDate]
       additionalProperties: false
       properties:
-        name: { type: string, maxLength: 100 }
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed by the server; must contain at least one non-space character.
         regionId: { $ref: '#/components/schemas/NullableId' }
         startDate: { $ref: '#/components/schemas/Date' }
         endDate: { $ref: '#/components/schemas/Date' }
@@ -1021,13 +1269,17 @@ components:
       minProperties: 1
       additionalProperties: false
       properties:
-        name: { type: string, maxLength: 100 }
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed by the server; must contain at least one non-space character.
         regionId: { $ref: '#/components/schemas/NullableId' }
         startDate: { $ref: '#/components/schemas/Date' }
         endDate: { $ref: '#/components/schemas/Date' }
     Trip:
       type: object
-      required: [id, name, startDate, endDate, status, completedAt, version]
+      required: [id, name, regionId, startDate, endDate, budget, initialBudget, status, completedAt, version]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
@@ -1035,55 +1287,121 @@ components:
         startDate: { $ref: '#/components/schemas/Date' }
         endDate: { $ref: '#/components/schemas/Date' }
         budget:
-          anyOf:
-            - { type: integer, minimum: 0 }
-            - { type: 'null' }
-        status: { type: string, enum: [PLANNING, ONGOING, COMPLETED] }
-        completedAt: { $ref: '#/components/schemas/NullableTimestamp' }
-        version: { type: integer, minimum: 0 }
-    BudgetSummary:
-      type: object
-      required: [budget, initialBudget, spent, remaining, spentRate, allocated, unallocated, initialAllocation, currentAllocation, version]
-      properties:
-        budget:
+          description: Current total budget; null means "not decided" (미정), never 0.
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
         initialBudget:
+          description: |
+            Budget fixed at creation, or at the first non-null budget when the
+            trip was created without one. Never changed afterwards. Not yet
+            returned by the implementation (follow-up).
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
-        spent: { type: integer, minimum: 0 }
+        status:
+          type: string
+          enum: [PLANNING, ONGOING, COMPLETED]
+          description: |
+            COMPLETED when `completedAt` is set; otherwise PLANNING before the
+            start date and ONGOING from the start date (Asia/Seoul current date).
+        completedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        version: { type: integer, minimum: 0 }
+    NullableAmount:
+      anyOf:
+        - { type: integer, minimum: 0, maximum: 9007199254740991 }
+        - { type: 'null' }
+    CommonCostType:
+      type: string
+      enum: [transport, lodging, etc]
+      description: |
+        Common (non-place) cost bucket. An expense with `tripPlaceId: null` is
+        counted in `lodging` when its category is `lodging`, in `transport`
+        when its category is `transport`, and in `etc` otherwise.
+    BudgetSummary:
+      type: object
+      required: [budget, initialBudget, spent, remaining, spentRate, allocated, unallocated, initialAllocated, initialPlanFrozenAt, places, commonCosts, version]
+      properties:
+        budget:
+          description: Current total budget; null means 미정.
+          allOf:
+            - { $ref: '#/components/schemas/NullableAmount' }
+        initialBudget: { $ref: '#/components/schemas/NullableAmount' }
+        spent:
+          type: integer
+          minimum: 0
+          description: Sum of all active expenses of the trip, including those outside the trip period.
         remaining:
+          description: '`budget - spent`; negative when over budget; null when budget is null.'
           anyOf:
             - { type: integer }
             - { type: 'null' }
         spentRate:
+          description: |
+            Ratio `spent / budget` rounded to 4 decimal places (0.8 = 80%).
+            Null when budget is null or 0.
           anyOf:
             - { type: number, minimum: 0 }
             - { type: 'null' }
-        allocated: { type: integer, minimum: 0 }
+        allocated:
+          type: integer
+          minimum: 0
+          description: Sum of current planned costs of active places and common costs (null plans count as 0).
         unallocated:
+          description: '`budget - allocated`; negative means over-allocated; null when budget is null.'
           anyOf:
             - { type: integer }
             - { type: 'null' }
-        initialAllocation: { type: integer, minimum: 0 }
-        currentAllocation: { type: integer, minimum: 0 }
-        version: { type: integer, minimum: 0 }
-    BudgetUpdate:
-      type: object
-      required: [budget, allocations]
-      properties:
-        budget:
+        initialAllocated:
+          description: Sum of initial planned costs frozen at trip start; null before the plan is frozen.
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
-        allocations:
+        initialPlanFrozenAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        places:
+          type: array
+          description: Active saved places in `sortOrder ASC, id ASC` order.
+          items: { $ref: '#/components/schemas/PlaceBudgetRow' }
+        commonCosts:
+          type: array
+          description: Always three rows in `transport, lodging, etc` order.
+          items: { $ref: '#/components/schemas/CommonCostRow' }
+        version:
+          type: integer
+          minimum: 0
+          description: Trip version; use as `If-Match` for budget writes.
+    PlaceBudgetRow:
+      type: object
+      required: [tripPlaceId, name, plannedCost, initialPlannedCost, includedInInitialPlan, spent]
+      properties:
+        tripPlaceId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        plannedCost: { $ref: '#/components/schemas/NullableAmount' }
+        initialPlannedCost: { $ref: '#/components/schemas/NullableAmount' }
+        includedInInitialPlan: { type: boolean }
+        spent: { type: integer, minimum: 0 }
+    CommonCostRow:
+      type: object
+      required: [costType, plannedCost, initialPlannedCost, spent]
+      properties:
+        costType: { $ref: '#/components/schemas/CommonCostType' }
+        plannedCost: { $ref: '#/components/schemas/NullableAmount' }
+        initialPlannedCost: { $ref: '#/components/schemas/NullableAmount' }
+        spent: { type: integer, minimum: 0 }
+    BudgetUpdate:
+      type: object
+      required: [budget, commonCosts]
+      additionalProperties: false
+      properties:
+        budget: { $ref: '#/components/schemas/NullableAmount' }
+        commonCosts:
           type: object
-          additionalProperties:
-            anyOf:
-              - { type: integer, minimum: 0 }
-              - { type: 'null' }
+          required: [transport, lodging, etc]
+          additionalProperties: false
+          properties:
+            transport: { $ref: '#/components/schemas/NullableAmount' }
+            lodging: { $ref: '#/components/schemas/NullableAmount' }
+            etc: { $ref: '#/components/schemas/NullableAmount' }
     TripPlace:
       type: object
       required: [id, attractionId, name, address, imageUrl, plannedCost, visitedOn, sortOrder, removedAt]
@@ -1108,12 +1426,18 @@ components:
         removedAt: { $ref: '#/components/schemas/NullableTimestamp' }
     Attraction:
       type: object
-      required: [id, externalContentId, name, regionId, address, imageUrl]
+      required: [id, externalContentId, name, description, regionId, typeId, address, imageUrl]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         externalContentId: { type: string }
         name: { type: string }
+        description:
+          description: TourAPI overview; null when not provided (never a placeholder).
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
         regionId: { $ref: '#/components/schemas/Id' }
+        typeId: { $ref: '#/components/schemas/NullableId' }
         address:
           anyOf:
             - { type: string }
@@ -1161,7 +1485,8 @@ components:
       enum: [admission, food, cafe, shopping, transport, lodging, etc]
     ExpenseCreate:
       type: object
-      required: [tripPlaceId, category, amount, spentOn, memo]
+      required: [tripPlaceId, category, amount, spentOn]
+      additionalProperties: false
       properties:
         tripPlaceId: { $ref: '#/components/schemas/NullableId' }
         category: { $ref: '#/components/schemas/ExpenseCategory' }
@@ -1169,11 +1494,18 @@ components:
         spentOn:
           allOf:
             - { $ref: '#/components/schemas/Date' }
-          description: Future dates are not accepted; dates outside the trip period are allowed.
-        memo: { type: string, maxLength: 500 }
+          description: |
+            Dates after the Asia/Seoul current date return 400
+            `EXPENSE_DATE_IN_FUTURE`; dates outside the trip period are allowed.
+        memo:
+          description: Optional; omitted or null is stored and returned as an empty string.
+          anyOf:
+            - { type: string, maxLength: 500 }
+            - { type: 'null' }
     ExpenseUpdate:
       type: object
       minProperties: 1
+      additionalProperties: false
       properties:
         tripPlaceId: { $ref: '#/components/schemas/NullableId' }
         category: { $ref: '#/components/schemas/ExpenseCategory' }
@@ -1181,8 +1513,14 @@ components:
         spentOn:
           allOf:
             - { $ref: '#/components/schemas/Date' }
-          description: Future dates are not accepted; dates outside the trip period are allowed.
-        memo: { type: string, maxLength: 500 }
+          description: |
+            Dates after the Asia/Seoul current date return 400
+            `EXPENSE_DATE_IN_FUTURE`; dates outside the trip period are allowed.
+        memo:
+          description: null clears the memo to an empty string.
+          anyOf:
+            - { type: string, maxLength: 500 }
+            - { type: 'null' }
     Expense:
       type: object
       required: [id, tripId, tripPlaceId, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
@@ -1194,7 +1532,7 @@ components:
         category: { $ref: '#/components/schemas/ExpenseCategory' }
         amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
         spentOn: { $ref: '#/components/schemas/Date' }
-        memo: { type: string }
+        memo: { type: string, description: Empty string when no memo. }
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         updatedAt: { $ref: '#/components/schemas/Timestamp' }
         version: { type: integer, minimum: 0 }
@@ -1249,13 +1587,18 @@ components:
         possibleDuplicate: { type: boolean }
     ReceiptConfirm:
       type: object
-      required: [amount, spentOn, category, tripPlaceId, memo, merchantName]
+      required: [amount, spentOn, category, tripPlaceId]
+      additionalProperties: false
       properties:
         amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
         spentOn: { $ref: '#/components/schemas/Date' }
         category: { $ref: '#/components/schemas/ExpenseCategory' }
         tripPlaceId: { $ref: '#/components/schemas/NullableId' }
-        memo: { type: string, maxLength: 500 }
+        memo:
+          description: Optional; omitted or null is stored as an empty string.
+          anyOf:
+            - { type: string, maxLength: 500 }
+            - { type: 'null' }
         merchantName:
           anyOf:
             - { type: string, maxLength: 200 }
@@ -1358,34 +1701,95 @@ components:
             items:
               type: array
               items: { $ref: '#/components/schemas/Expense' }
+    CategoryTotal:
+      type: object
+      required: [category, amount, count]
+      properties:
+        category: { $ref: '#/components/schemas/ExpenseCategory' }
+        amount: { type: integer, minimum: 0 }
+        count: { type: integer, minimum: 0 }
     ReportSummary:
       type: object
-      required: [asOf, currency, initialBudget, currentBudget, spentTotal, remaining, spentRate, today, byCategory, byPlace, byDay, dailyRecommendedAmount]
+      required: [asOf, currency, initialBudget, currentBudget, spentTotal, remaining, spentRate, initialBudgetDiff, today, byCategory, byPlace, byDay, remainingDays, dailyRecommendedAmount]
       properties:
         asOf: { $ref: '#/components/schemas/Date' }
         currency: { type: string, const: KRW }
-        initialBudget:
-          anyOf:
-            - { type: integer, minimum: 0 }
-            - { type: 'null' }
-        currentBudget:
-          anyOf:
-            - { type: integer, minimum: 0 }
-            - { type: 'null' }
+        initialBudget: { $ref: '#/components/schemas/NullableAmount' }
+        currentBudget: { $ref: '#/components/schemas/NullableAmount' }
         spentTotal: { type: integer, minimum: 0 }
         remaining:
+          description: '`currentBudget - spentTotal`; negative when over budget; null when currentBudget is null.'
           anyOf:
             - { type: integer }
             - { type: 'null' }
         spentRate:
+          description: Ratio rounded to 4 decimal places; null when currentBudget is null or 0.
           anyOf:
             - { type: number, minimum: 0 }
             - { type: 'null' }
-        today: { type: object, additionalProperties: true }
-        byCategory: { type: array, items: { type: object, additionalProperties: true } }
-        byPlace: { type: array, items: { type: object, additionalProperties: true } }
-        byDay: { type: array, items: { type: object, additionalProperties: true } }
+        initialBudgetDiff:
+          description: '`spentTotal - initialBudget`; positive means over the initial budget; null when initialBudget is null.'
+          anyOf:
+            - { type: integer }
+            - { type: 'null' }
+        today:
+          type: object
+          required: [date, amount, count, byCategory]
+          properties:
+            date: { $ref: '#/components/schemas/Date' }
+            amount: { type: integer, minimum: 0 }
+            count: { type: integer, minimum: 0 }
+            byCategory:
+              type: array
+              description: Only categories with count > 0, in category enum order.
+              items: { $ref: '#/components/schemas/CategoryTotal' }
+        byCategory:
+          type: array
+          description: Only categories with count > 0, in category enum order. Sum equals spentTotal.
+          items: { $ref: '#/components/schemas/CategoryTotal' }
+        byPlace:
+          type: array
+          description: |
+            One row per saved place with expenses (including removed places,
+            using the snapshot name) plus one row per common cost type with
+            expenses. Sorted by amount DESC. Sum equals spentTotal.
+          items:
+            type: object
+            required: [tripPlaceId, commonCostType, name, amount, count]
+            properties:
+              tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+              commonCostType:
+                description: Set only when tripPlaceId is null.
+                anyOf:
+                  - { $ref: '#/components/schemas/CommonCostType' }
+                  - { type: 'null' }
+              name: { type: string }
+              amount: { type: integer, minimum: 0 }
+              count: { type: integer, minimum: 0 }
+        byDay:
+          type: array
+          description: |
+            One row for every date of the trip period (amount 0 when empty) in
+            ascending order, followed by at most one `outsideTrip: true` row
+            (date null) aggregating expenses outside the period. Sum equals spentTotal.
+          items:
+            type: object
+            required: [date, outsideTrip, amount, count]
+            properties:
+              date: { $ref: '#/components/schemas/NullableDate' }
+              outsideTrip: { type: boolean }
+              amount: { type: integer, minimum: 0 }
+              count: { type: integer, minimum: 0 }
+        remainingDays:
+          type: integer
+          minimum: 0
+          description: |
+            Trip days from `asOf` through `endDate` inclusive, clamped to the
+            trip period (whole trip length before the start date, 0 after the end date).
         dailyRecommendedAmount:
+          description: |
+            `max(currentBudget - spentTotal, 0) / remainingDays`, floored to an
+            integer won. Null when currentBudget is null or remainingDays is 0.
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
@@ -1397,7 +1801,10 @@ components:
         kind: { type: string, enum: [daily, final] }
         reportDate: { $ref: '#/components/schemas/Date' }
         sourceVersion: { type: integer, minimum: 0 }
-        numericSnapshot: { type: object, additionalProperties: true }
+        numericSnapshot:
+          allOf:
+            - { $ref: '#/components/schemas/ReportSummary' }
+          description: ReportSummary values computed at 23:00 Asia/Seoul on `reportDate`.
         generatedAt: { $ref: '#/components/schemas/Timestamp' }
     ReportPage:
       allOf:

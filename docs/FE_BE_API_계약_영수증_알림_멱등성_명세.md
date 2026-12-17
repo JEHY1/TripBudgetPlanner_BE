@@ -59,7 +59,9 @@
 ```
 
 - FE는 `code`로 폼 오류/충돌/세션 종료/재시도 가능 상태를 분기한다. `detail` 문구는 사용자 메시지 원본으로 신뢰하지 않는다.
-- 단일 리소스의 반복 수정은 `If-Match: "<version>"` 또는 요청의 `version`으로 optimistic concurrency를 적용한다. 오래된 버전은 `412 PRECONDITION_FAILED`(프로젝트 표준이 409이면 `409 VERSION_CONFLICT`)로 거부한다.
+- 단일 리소스의 반복 수정·삭제는 `If-Match: "<version>"` 헤더로 optimistic concurrency를 적용한다(요청 본문의 `version`은 쓰지 않는다). trip·장소·예산 쓰기는 trip `version`, 소비 쓰기는 소비 `version`을 쓴다. 헤더 누락은 `428 PRECONDITION_REQUIRED`, 오래된 버전은 `412 VERSION_CONFLICT`로 거부한다. 응답의 `ETag`가 다음 요청의 `If-Match` 값이다.
+- 다른 사용자 소유 리소스는 404, CSRF 실패와 운영자 권한 부족만 403이다. 검증 오류는 모두 400이며 422는 쓰지 않는다.
+- 완료된 여행의 쓰기(여행 수정, 장소, 예산, 소비, 영수증 업로드/확정)는 재개 전까지 `409 TRIP_COMPLETED`다.
 - PUT/PATCH는 증감 명령이 아니라 명시적 목표값 대입으로 설계한다. 같은 본문으로 반복 적용해도 중복 합산되지 않아야 한다.
 
 ## 3. FE 화면 모델과 BE DTO 경계
@@ -128,7 +130,8 @@ Content-Type: application/json
 ```
 
 - `tripPlaceId`는 같은 `tripId`에 속한 저장 장소 ID 또는 `null`이다. 카탈로그 `attractionId`를 직접 보내지 않는다.
-- `amount`는 0보다 큰 안전 정수 KRW다. `spentOn`은 미래일을 허용하지 않는다. 여행 기간 외 날짜는 허용하되 리포트의 `outsideTrip`/기간 외 그룹에 표시한다.
+- `amount`는 0보다 큰 안전 정수 KRW다. `spentOn`은 Asia/Seoul 기준 오늘보다 미래면 `400 EXPENSE_DATE_IN_FUTURE`다. 여행 기간 외 날짜는 허용하되 리포트 `byDay`의 `outsideTrip: true` 행에 표시한다.
+- `memo`는 선택이다. 생략/null은 빈 문자열로 저장하고 응답 `memo`는 항상 문자열이다. `tripPlaceId`는 생략하지 않고 장소 ID 또는 `null`을 명시한다.
 - 성공은 `201 Created`와 `ExpenseDto`를 반환한다. `DELETE /expenses/{expenseId}`는 soft delete하고 합계/목록에서는 제외한다.
 - 소비 수정 PATCH는 명시된 필드만 대입한다. 소비 수정/삭제는 `If-Match`/`version` 검사를 우선하고 Idempotency-Key는 필수가 아니다.
 - BE는 trip 소유권, 장소 소속 trip, 소비 상태를 같은 transaction 경계에서 검증한다.
@@ -416,9 +419,21 @@ Authorization: Bearer ...
 | `IDEMPOTENCY_IN_PROGRESS` | 409 | 같은 key로 대기 후 조회/재시도 |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | 자동 재시도 중단, 입력/기존 operation 확인 |
 | `IDEMPOTENCY_RESULT_EXPIRED` | 409 | 반환된 기존 리소스를 GET, 절대 POST 재실행 안 함 |
-| `VERSION_CONFLICT` | 409/412 | 최신 리소스 GET 후 변경 비교 |
+| `UNAUTHORIZED` | 401 | refresh 1회 후 원 요청 1회 재시도, 실패 시 로그인 화면 |
+| `CSRF_VALIDATION_FAILED` | 403 | 로그인 만료와 구분, Origin/`X-Refresh-Request` 설정 점검 |
+| `RESOURCE_NOT_FOUND` | 404 | 목록으로 이동 또는 없음 안내 (타 사용자 리소스 포함) |
+| `INVALID_PAGE` | 400 | 구현 오류로 기록, 기본값으로 재요청 |
+| `PRECONDITION_REQUIRED` | 428 | 구현 오류로 기록, `If-Match`를 붙여 재요청 |
+| `VERSION_CONFLICT` | 412 | 최신 리소스 GET 후 변경 비교 |
+| `TRIP_COMPLETED` | 409 | 완료 여행 편집 차단 사유 표시, 재개 안내 |
+| `TRIP_DATES_LOCKED` | 409 | 여행 시작 후 일정 변경 불가 안내 |
+| `TRIP_NOT_STARTED` | 409 | 시작 전 여행은 완료할 수 없음 안내 |
+| `EXPENSE_DATE_IN_FUTURE` | 400 | 날짜 필드 오류 표시 |
+| `INVALID_TRIP_PLACE` | 400 | 장소 목록 새로고침 후 다시 선택 |
+| `RECEIPT_NOT_RETRYABLE` | 409 | receipt status를 다시 GET |
+| `FILE_TOO_LARGE` / `UNSUPPORTED_MEDIA_TYPE` / `INVALID_IMAGE` | 413/415/400 | 파일 다시 선택 안내, 자동 재시도 금지 |
 | `RECEIPT_NOT_READY` | 409 | receipt status를 다시 GET |
-| `RECEIPT_ALREADY_CONFIRMED` | 409 | 기존 expenseId 조회, 두 번째 expense 생성 금지 |
+| `RECEIPT_ALREADY_CONFIRMED` | 409 | Problem 확장 필드 `expenseId`로 기존 소비 조회, 두 번째 expense 생성 금지 |
 | `RECEIPT_IMAGE_EXPIRED` | 410 | 이미지 재요청 대신 OCR/expense 요약 표시 |
 | `POSSIBLE_DUPLICATE` | 200/field warning | 경고 표시, 사용자 선택 없이 삭제/차단 금지 |
 | `RATE_LIMITED` | 429 | `Retry-After`에 따라 재시도 |
