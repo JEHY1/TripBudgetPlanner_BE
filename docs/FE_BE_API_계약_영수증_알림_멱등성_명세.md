@@ -406,11 +406,14 @@ Authorization: Bearer ...
 }
 ```
 
-- 결과 없음: `404 IDEMPOTENCY_OPERATION_NOT_FOUND`; 같은 key/body 재요청은 안전하다.
+- 결과 없음: `404 IDEMPOTENCY_OPERATION_NOT_FOUND`; 같은 key/body 재요청은 안전하다. 다른 사용자의 키나 본인 것이 아닌 사용자/여행 scope도 같은 404다.
 - 아직 진행 중: `202`와 `Retry-After`.
 - 완료: `200` 및 resource reference. FE는 `resourceLocation`을 GET해 최신 view를 표시한다.
 - 원 응답 만료: `200` `state: RESULT_EXPIRED`와 resource reference; POST 재실행은 절대 하지 않는다.
-- API는 같은 사용자 소유 key만 조회하게 하고 key 조회를 rate limit 한다. key 자체는 권한 증명이 아니다.
+- 최초 요청이 4xx로 끝난 경우: `200` `state: FAILED`, resource 필드는 null. 같은 key/body 재요청은 저장된 오류를 replay한다. 입력을 고쳐 다시 시도할 때는 새 key를 만든다.
+- `replayAvailableUntil`은 같은 key/body POST로 원 응답을 replay할 수 있는 동안만 값이 있고, 그 밖에는 null이다. 응답 필드는 값이 없어도 생략하지 않고 null로 보낸다.
+- 키 형식 오류 `400 IDEMPOTENCY_KEY_INVALID`, `operationScope` 누락·허용 목록 밖 `400 VALIDATION_ERROR`.
+- API는 같은 사용자 소유 key만 조회하게 하고 key 조회를 rate limit 한다(rate limit은 후속). key 자체는 권한 증명이 아니다.
 
 ## 8. 주요 오류 코드 계약
 

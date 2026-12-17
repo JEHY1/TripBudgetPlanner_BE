@@ -90,6 +90,13 @@ public class TripRepository {
                 userId);
     }
 
+    /** 소프트 삭제 여부와 관계없이 사용자가 소유한(소유했던) 여행인지. 멱등성 조회의 scope 재검증용. */
+    public boolean isOwnedIncludingDeleted(long tripId, long userId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM trips WHERE id = ? AND user_id = ?", Integer.class, tripId, userId);
+        return count != null && count > 0;
+    }
+
     public Optional<TripRecord> lockTrip(long tripId, long userId) {
         return queryOne(
                 "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE",

@@ -66,13 +66,7 @@ public class TripIdempotencyStore {
             Object request,
             String requestPath,
             Supplier<ResponseEntity<?>> operation) {
-        String key = rawKey == null ? "" : rawKey.trim();
-        if (key.isEmpty()) {
-            throw ApiException.badRequest("IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key 헤더가 필요합니다.");
-        }
-        if (!key.matches(KEY_PATTERN)) {
-            throw ApiException.badRequest("IDEMPOTENCY_KEY_INVALID", "Idempotency-Key는 소문자 UUID v4여야 합니다.");
-        }
+        String key = normalizeKey(rawKey);
         String canonicalRequest;
         try {
             canonicalRequest = objectMapper.writeValueAsString(request);
@@ -123,6 +117,65 @@ public class TripIdempotencyStore {
                 storeResponse(userId, scope, keyDigest, response, now);
                 return response;
             });
+    }
+
+    /**
+     * 키 앞뒤 공백만 제거하고 소문자 UUID v4인지 확인한다.
+     * 누락은 400 IDEMPOTENCY_KEY_REQUIRED, 형식 오류는 400 IDEMPOTENCY_KEY_INVALID.
+     */
+    public static String normalizeKey(String rawKey) {
+        String key = rawKey == null ? "" : rawKey.trim();
+        if (key.isEmpty()) {
+            throw ApiException.badRequest("IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key 헤더가 필요합니다.");
+        }
+        if (!key.matches(KEY_PATTERN)) {
+            throw ApiException.badRequest("IDEMPOTENCY_KEY_INVALID", "Idempotency-Key는 소문자 UUID v4여야 합니다.");
+        }
+        return key;
+    }
+
+    /**
+     * 상태 조회용. 인증 사용자 소유의 (scope, key) 기록만 찾는다. 다른 사용자의 기록은 없는 것과 같다.
+     * {@code key}는 {@link #normalizeKey(String)}를 거친 값이어야 한다.
+     */
+    public java.util.Optional<OperationSnapshot> find(long userId, String scope, String key) {
+        return jdbcTemplate.query(
+                        """
+                        SELECT state, resource_type, resource_id, completed_at, response_expires_at,
+                               response_envelope_encrypted IS NOT NULL AS has_envelope
+                        FROM idempotency_operations
+                        WHERE user_id = ? AND operation_scope = ? AND key_digest = ?
+                        """,
+                        (rs, row) -> new OperationSnapshot(
+                                rs.getString("state"),
+                                rs.getString("resource_type"),
+                                rs.getString("resource_id"),
+                                rs.getTimestamp("completed_at") == null
+                                        ? null
+                                        : rs.getTimestamp("completed_at").toInstant(),
+                                rs.getTimestamp("response_expires_at") == null
+                                        ? null
+                                        : rs.getTimestamp("response_expires_at").toInstant(),
+                                rs.getBoolean("has_envelope")),
+                        userId,
+                        scope,
+                        crypto.digest("key:" + key))
+                .stream()
+                .findFirst();
+    }
+
+    /** 조회 API가 쓰는 멱등성 기록 요약. 응답 원문(envelope)은 꺼내지 않는다. */
+    public record OperationSnapshot(
+            String state,
+            String resourceType,
+            String resourceId,
+            Instant completedAt,
+            Instant responseExpiresAt,
+            boolean hasResponseEnvelope) {
+        /** 원 응답을 같은 POST 재전송으로 replay할 수 있는지. */
+        public boolean replayAvailable(Instant now) {
+            return hasResponseEnvelope && responseExpiresAt != null && responseExpiresAt.isAfter(now);
+        }
     }
 
     @Scheduled(cron = "0 20 3 * * *", zone = "Asia/Seoul")
@@ -302,7 +355,7 @@ public class TripIdempotencyStore {
     }
 
     /** 멱등성 범위와 결과 리소스 종류로 기존 리소스의 경로를 만든다. 알 수 없으면 null. */
-    static String resourceLocation(String scope, String resourceType, String resourceId) {
+    public static String resourceLocation(String scope, String resourceType, String resourceId) {
         if (resourceType == null || resourceId == null) {
             return null;
         }

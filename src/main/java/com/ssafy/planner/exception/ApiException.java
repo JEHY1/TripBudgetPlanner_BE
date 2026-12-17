@@ -160,6 +160,16 @@ public class ApiException extends RuntimeException {
                 0);
     }
 
+    /** 404 IDEMPOTENCY_OPERATION_NOT_FOUND: 인증 사용자 소유의 멱등성 기록이 없다(다른 사용자 키 포함). */
+    public static ApiException idempotencyOperationNotFound() {
+        return new ApiException(
+                HttpStatus.NOT_FOUND,
+                "IDEMPOTENCY_OPERATION_NOT_FOUND",
+                "Not found",
+                "요청 기록을 찾을 수 없습니다.",
+                0);
+    }
+
     public static ApiException notFound() {
         return new ApiException(
                 HttpStatus.NOT_FOUND,

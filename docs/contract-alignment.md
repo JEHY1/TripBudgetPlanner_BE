@@ -216,9 +216,14 @@
 - 버그 수정: `DELETE /trips/{tripId}/places/{tripPlaceId}`가 `If-Match` 없이 성공하던 문제. 이제 누락 `428`, 형식 오류 `400 INVALID_IF_MATCH`, 불일치 `412`(B2)
 - 문서: 리포트 `byPlace` 공통 비용 행 이름(`교통`/`숙박`/`기타`)을 openapi에 명시(H1). 데이터 모델 문서의 Spring Batch 서술을 `@Scheduled` + 여행 행 잠금으로 수정
 
+**반영 완료**(멱등 키 조회 PR, migration 없음)
+
+- `GET /idempotency-operations/{key}?operationScope=...`(계약 문서 7.6): 인증 사용자 소유 기록만 조회. 다른 사용자 키·남의 사용자/여행 scope·없는 키·보존 기간 뒤 삭제된 키는 모두 `404 IDEMPOTENCY_OPERATION_NOT_FOUND`. `IN_PROGRESS`는 `202` + `Retry-After: 2`, `SUCCEEDED`/`FAILED`/`RESULT_EXPIRED`는 `200`. 만료는 조회 시각과 `response_expires_at`으로 판단(정리 배치 전에도 `RESULT_EXPIRED`). 키 형식 오류 `400 IDEMPOTENCY_KEY_INVALID`, scope 누락·허용 목록 밖 `400 VALIDATION_ERROR`(`errors[].field = operationScope`). 키 조회 rate limit은 아직 없음(아래 남은 후속)
+
 **남은 후속**
 
-- `GET /idempotency-operations/{key}`: 아직 컨트롤러 없음(openapi가 계약 목표). 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
+- 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
+- 멱등 키 조회 rate limit(계약 문서 7.6 "key 조회를 rate limit 한다"): 조회는 본인 기록만 대상이라 키 추측으로 얻는 정보가 없지만, 공통 API rate limiter가 생기면 함께 적용
 - 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록
