@@ -188,6 +188,12 @@
 | D21 | 발송·재시도 | 알림 insert 트랜잭션 커밋 뒤 비동기 발송. 2xx `SENT`, 404/410 `SUBSCRIPTION_GONE` + 구독 삭제, 429·5xx·네트워크 오류는 1분/5분/15분/1시간 백오프(Retry-After가 더 길면 그 값)로 최초 포함 5회, 그 밖의 4xx·TTL(12시간) 초과는 `FAILED_PERMANENT`. 발송 실패는 알림·리포트를 롤백하지 않는다. 전달은 at-least-once | 계약 문서 6.5, 데이터 모델 3.5 |
 | D22 | 토글 해제·로그아웃 순서 | 설정 화면에서 웹 푸시 토글을 끄면 FE는 **1) `PushSubscription.unsubscribe()` 2) `DELETE /users/me/push-subscriptions/{id}`(404는 이미 해제된 것으로 보고 계속) 3) `PUT /users/me/notification-preferences`에 `webPushEnabled: false`** 순서로 호출한다(FE PR #14 동작을 소유자가 계약으로 확정, 2026-12-18). 로그아웃도 같은 1)~2)를 `/auth/logout` 전에 하되 3)은 하지 않는다(`webPushEnabled`는 계정 설정이라 다른 기기 구독은 계속 받는다). 서버 동작은 바뀌지 않는다: `webPushEnabled`가 false면 남은 구독이 있어도 보내지 않고, 이미 해제된 브라우저 구독은 발송 시 404/410으로 삭제된다. API 스키마·DB 변경 없음 | openapi 알림 설정·구독 해제 설명, 계약 문서 6.3 |
 
+### 11.7 관광지 최초 적재 확정 (2026-12-18)
+
+| 번호 | 항목 | 결정 | 반영 위치 |
+|---|---|---|---|
+| D23 | 기동 시 관광지 최초 적재 | 서버를 처음 띄웠을 때 관광지가 비어 있으면 02:00 동기화(D13~D15)와 같은 `AttractionSyncService.syncAll()`로 전국 전체(관광타입 8종, 지역·유형 포함)를 채운다(소유자 결정). `ApplicationReadyEvent` 뒤 백그라운드에서 돌아 기동을 막지 않는다. 실행 조건은 동기화 대상 관광타입의 관광지가 0건(local 시드 행 제외)이거나 최초 적재를 시작했지만 한 번도 끝나지 않은 범위(`last_success_at` 없음)가 있을 때다(부분 적재 뒤 재시작에서도 이어서 하도록 완료 기록을 함께 본다). 잠금은 02:00 동기화와 같다(인스턴스 안 중복 실행 건너뜀, 인스턴스 간 범위 행 `FOR UPDATE`·커서 비교). 키가 없거나 실패하면 WARN만 남기고 서버는 계속 동작하며 다음 시작이나 02:00에 다시 한다. 빈 테이블에서는 D14 20% 가드의 대상이 0건이라 적재를 막지 않는다. `TOUR_API_INITIAL_LOAD_ENABLED`(기본 true)로 끈다. local 프로필도 TourAPI로 채우며 local 시드는 기본 꺼짐(`LOCAL_SEED_ENABLED=false`)으로 바꾸고 키 없이 볼 때의 선택적 대체로 남긴다. API 스키마·DB 변경 없음 | README, 데이터 모델 4.1.1 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -248,6 +254,10 @@
 - `GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`, `NotificationPreferences.webPushEnabled`(D18~D20)
 - `push_subscriptions`(endpoint HMAC 해시 unique, endpoint·키 AES-GCM 암호화), `notification_deliveries`(알림 x 구독, unique), `notification_preferences.web_push_enabled`
 - 23:00 리포트 알림 생성 트랜잭션 커밋 뒤 발송, 1분 주기 재시도 워커(D21). VAPID 키(`WEB_PUSH_VAPID_*`)가 없으면 발송을 건너뛰고 기동 시 경고만 남긴다
+
+**반영 완료**(관광지 최초 적재 PR, migration 없음)
+
+- 기동 시 관광지가 비어 있거나 최초 적재가 끝나지 않았으면 백그라운드에서 02:00 동기화와 같은 로직으로 전국 관광지·지역·유형을 채운다(D23). local 시드는 기본 꺼짐
 
 **남은 후속**
 

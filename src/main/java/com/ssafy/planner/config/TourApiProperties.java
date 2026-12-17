@@ -12,6 +12,7 @@ public class TourApiProperties {
     private String mobileApp = "TripBudgetPlanner";
     private String source = "TOURAPI_KOR2";
     private boolean syncEnabled = true;
+    private boolean initialLoadEnabled = true;
     private int maxCallsPerRun = 800;
     private int pageSize = 100;
     private int maxAttempts = 3;
@@ -81,6 +82,15 @@ public class TourApiProperties {
 
     public void setSyncEnabled(boolean syncEnabled) {
         this.syncEnabled = syncEnabled;
+    }
+
+    /** 기동 직후 관광지가 비어 있으면 백그라운드에서 최초 적재할지(결정 D23). 02:00 스케줄 스위치와 따로 둔다. */
+    public boolean isInitialLoadEnabled() {
+        return initialLoadEnabled;
+    }
+
+    public void setInitialLoadEnabled(boolean initialLoadEnabled) {
+        this.initialLoadEnabled = initialLoadEnabled;
     }
 
     public int getMaxCallsPerRun() {
