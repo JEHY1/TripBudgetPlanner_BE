@@ -173,9 +173,13 @@
 
 - `GET/PUT /trips/{tripId}/budget`, `PUT /trips/{tripId}/places/{tripPlaceId}/budget`(E1, E2, E4, D4): trip version `If-Match`, 완료 여행 409, 삭제된 여행 404. 예산 값이 바뀌면 `trips.budget_version` 증가
 
+**반영 완료**(소비 PR, migration 없음)
+
+- `GET/POST /trips/{tripId}/expenses`, `GET/PATCH/DELETE /trips/{tripId}/expenses/{expenseId}`(F1~F3, F5): 소비 version `If-Match`, `Idempotency-Key`(scope `expense.create:trip:{tripId}`), 미래 날짜 `400 EXPENSE_DATE_IN_FUTURE`, 다른 여행·제거된 장소 `400 INVALID_TRIP_PLACE`, 완료 여행 409, 삭제된 여행 404
+
 **남은 후속**
 
-- 소비, 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 
