@@ -51,7 +51,13 @@ class TripServiceTest {
         lifecycleService = mock(TripLifecycleService.class);
         idempotencyStore = mock(TripIdempotencyStore.class);
         finalReportService = mock(FinalReportService.class);
-        service = new TripService(repository, idempotencyStore, lifecycleService, finalReportService, CLOCK);
+        service = new TripService(
+                repository,
+                idempotencyStore,
+                lifecycleService,
+                finalReportService,
+                new TripAccess(repository, lifecycleService),
+                CLOCK);
         when(lifecycleService.today()).thenReturn(TODAY);
     }
 

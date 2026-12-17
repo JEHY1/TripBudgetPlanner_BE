@@ -34,6 +34,7 @@ public class TripService {
     private final TripIdempotencyStore idempotencyStore;
     private final TripLifecycleService lifecycleService;
     private final FinalReportService finalReportService;
+    private final TripAccess tripAccess;
     private final Clock clock;
 
     public TripService(
@@ -41,11 +42,13 @@ public class TripService {
             TripIdempotencyStore idempotencyStore,
             TripLifecycleService lifecycleService,
             FinalReportService finalReportService,
+            TripAccess tripAccess,
             Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
         this.lifecycleService = lifecycleService;
         this.finalReportService = finalReportService;
+        this.tripAccess = tripAccess;
         this.clock = clock;
     }
 
@@ -370,12 +373,9 @@ public class TripService {
         return requireTrip(userId, tripId, false).version();
     }
 
+    /** 소유권 검사는 {@link TripAccess}로 모은다. 비소유·삭제·미존재 여행은 모두 404. */
     private TripRecord requireTrip(long userId, long tripId, boolean lock) {
-        if (tripId < 1) {
-            throw ApiException.notFound();
-        }
-        return (lock ? repository.lockTrip(tripId, userId) : repository.findTrip(tripId, userId))
-                .orElseThrow(ApiException::notFound);
+        return lock ? tripAccess.lockOwned(userId, tripId) : tripAccess.requireOwned(userId, tripId);
     }
 
     private void validateRegion(Long regionId) {
