@@ -50,6 +50,9 @@ abstract class ApiIntegrationTestSupport {
     void cleanUp() {
         for (long id : new long[] {userId, otherUserId}) {
             String trips = "SELECT id FROM trips WHERE user_id = " + id;
+            jdbcTemplate.update("DELETE FROM notification_deliveries WHERE notification_id IN "
+                    + "(SELECT id FROM notifications WHERE user_id = ?)", id);
+            jdbcTemplate.update("DELETE FROM push_subscriptions WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM notification_preferences WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM idempotency_operations WHERE user_id = ?", id);

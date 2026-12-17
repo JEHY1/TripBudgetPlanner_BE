@@ -3,16 +3,21 @@ package com.ssafy.planner.repository;
 import com.ssafy.planner.model.NotificationPreferenceRecord;
 import com.ssafy.planner.model.NotificationRecord;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /** 인앱 알림과 사용자 알림 설정. `dedupe_key` unique가 최종 중복 방지자다. */
@@ -86,8 +91,8 @@ public class NotificationRepository {
                 notificationId);
     }
 
-    /** 같은 dedupe key가 이미 있으면 만들지 않고 false. */
-    public boolean insertIfAbsent(
+    /** 새 알림 id. 같은 dedupe key가 이미 있으면 만들지 않고 빈 값. */
+    public OptionalLong insertIfAbsent(
             long userId,
             long tripId,
             Long reportId,
@@ -97,32 +102,39 @@ public class NotificationRepository {
             String body,
             String payload,
             Instant createdAt) {
+        KeyHolder keys = new GeneratedKeyHolder();
         try {
-            return jdbcTemplate.update(
-                    """
-                    INSERT INTO notifications
-                        (user_id, trip_id, report_id, type, dedupe_key, title, body, payload_version, payload, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                    """,
-                    userId,
-                    tripId,
-                    reportId,
-                    type,
-                    dedupeKey,
-                    title,
-                    body,
-                    payload,
-                    Timestamp.from(createdAt)) == 1;
+            jdbcTemplate.update(connection -> {
+                PreparedStatement statement = connection.prepareStatement(
+                        """
+                        INSERT INTO notifications
+                            (user_id, trip_id, report_id, type, dedupe_key, title, body, payload_version, payload,
+                             created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                        """,
+                        Statement.RETURN_GENERATED_KEYS);
+                statement.setLong(1, userId);
+                statement.setLong(2, tripId);
+                statement.setObject(3, reportId);
+                statement.setString(4, type);
+                statement.setString(5, dedupeKey);
+                statement.setString(6, title);
+                statement.setString(7, body);
+                statement.setString(8, payload);
+                statement.setTimestamp(9, Timestamp.from(createdAt));
+                return statement;
+            }, keys);
         } catch (DuplicateKeyException duplicate) {
-            return false;
+            return OptionalLong.empty();
         }
+        return OptionalLong.of(keys.getKey().longValue());
     }
 
     public Optional<NotificationPreferenceRecord> findPreferences(long userId) {
         return jdbcTemplate.query(
                         """
                         SELECT daily_report_in_app_enabled, budget_80_enabled, budget_exceeded_enabled,
-                               daily_target_exceeded_enabled, time_zone
+                               daily_target_exceeded_enabled, web_push_enabled, time_zone
                         FROM notification_preferences WHERE user_id = ?
                         """,
                         (rs, row) -> new NotificationPreferenceRecord(
@@ -130,6 +142,7 @@ public class NotificationRepository {
                                 rs.getBoolean("budget_80_enabled"),
                                 rs.getBoolean("budget_exceeded_enabled"),
                                 rs.getBoolean("daily_target_exceeded_enabled"),
+                                rs.getBoolean("web_push_enabled"),
                                 rs.getString("time_zone")),
                         userId)
                 .stream()
@@ -141,13 +154,14 @@ public class NotificationRepository {
                 """
                 INSERT INTO notification_preferences
                     (user_id, daily_report_in_app_enabled, budget_80_enabled, budget_exceeded_enabled,
-                     daily_target_exceeded_enabled, time_zone, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     daily_target_exceeded_enabled, web_push_enabled, time_zone, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
                     daily_report_in_app_enabled = VALUES(daily_report_in_app_enabled),
                     budget_80_enabled = VALUES(budget_80_enabled),
                     budget_exceeded_enabled = VALUES(budget_exceeded_enabled),
                     daily_target_exceeded_enabled = VALUES(daily_target_exceeded_enabled),
+                    web_push_enabled = VALUES(web_push_enabled),
                     time_zone = VALUES(time_zone),
                     updated_at = VALUES(updated_at)
                 """,
@@ -156,6 +170,7 @@ public class NotificationRepository {
                 preferences.budget80Enabled(),
                 preferences.budgetExceededEnabled(),
                 preferences.dailyTargetExceededEnabled(),
+                preferences.webPushEnabled(),
                 preferences.timeZone(),
                 Timestamp.from(now));
     }

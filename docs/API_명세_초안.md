@@ -182,7 +182,10 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | GET | `/notifications?cursor=&limit=&unreadOnly=` | 인앱 알림함(cursor 기반) |
 | PATCH | `/notifications/{notificationId}/read` | 알림 읽음 표시 |
 | GET | `/users/me/notification-preferences` | 알림 설정 조회 |
-| PUT | `/users/me/notification-preferences` | 알림 유형·채널 설정 저장 |
+| PUT | `/users/me/notification-preferences` | 알림 유형·채널 설정 저장(`webPushEnabled` 포함, 모든 boolean 필수) |
+| GET | `/push/vapid-public-key` | 웹 푸시 VAPID 공개키(`applicationServerKey`). 서버에 키가 없으면 `503 WEB_PUSH_UNAVAILABLE` |
+| PUT | `/users/me/push-subscriptions` | 이 브라우저의 푸시 구독 등록·갱신(새 endpoint 201, 같은 endpoint 200) |
+| DELETE | `/users/me/push-subscriptions/{subscriptionId}` | 본인 구독 해제 204, 없거나 타인 구독 404 |
 
 소비 생성 예시:
 
@@ -200,7 +203,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`(`asOf` 당일부터 `endDate`까지 양끝 포함), `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
 
-MVP 알림 채널은 인앱이다. 웹 푸시는 구독·동의 및 구독 저장소/API를 준비한 뒤 선택 기능으로 추가한다. notification type, dedupe key, 읽음 처리, push delivery 재시도, cursor 목록 규칙은 상세 계약 문서를 따른다.
+MVP 알림 채널은 인앱이다. 웹 푸시는 보조 채널로, 사용자가 `webPushEnabled`를 켜고 브라우저 구독을 등록한 경우에만 보낸다(`GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`). notification type, dedupe key, 읽음 처리, push delivery 재시도, cursor 목록 규칙은 상세 계약 문서를 따른다.
 
 ## 6. 영수증 업로드/OCR
 

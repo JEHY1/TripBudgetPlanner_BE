@@ -89,7 +89,7 @@ class NotificationApiIntegrationTest extends ApiIntegrationTestSupport {
                         .header(HttpHeaders.AUTHORIZATION, bearer)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"dailyReportInAppEnabled\":false,\"budget80Enabled\":false,"
-                                + "\"budgetExceededEnabled\":true,\"dailyTargetExceededEnabled\":false}"))
+                                + "\"budgetExceededEnabled\":true,\"dailyTargetExceededEnabled\":false,\"webPushEnabled\":false}"))
                 .andExpect(status().isOk());
         long tripId = insertTrip(userId, today(), today());
         insertExpense(tripId, null, "food", 60_000, today());
@@ -163,37 +163,43 @@ class NotificationApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(jsonPath("$.budget80Enabled").value(true))
                 .andExpect(jsonPath("$.budgetExceededEnabled").value(true))
                 .andExpect(jsonPath("$.dailyTargetExceededEnabled").value(true))
+                .andExpect(jsonPath("$.webPushEnabled").value(false))
                 .andExpect(jsonPath("$.timeZone").value("Asia/Seoul"));
 
         mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, bearer).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"dailyReportInAppEnabled\":true,\"budget80Enabled\":\"yes\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.errors", hasSize(3)));
+                .andExpect(jsonPath("$.errors", hasSize(4)))
+                .andExpect(jsonPath("$.errors[?(@.field == 'webPushEnabled')].code").value("REQUIRED"));
         mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, bearer).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"dailyReportInAppEnabled\":true,\"budget80Enabled\":true,"
                                 + "\"budgetExceededEnabled\":true,\"dailyTargetExceededEnabled\":true,"
-                                + "\"timeZone\":\"UTC\"}"))
+                                + "\"webPushEnabled\":false,\"timeZone\":\"UTC\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("timeZone"));
         mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, bearer).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"dailyReportInAppEnabled\":false,\"budget80Enabled\":true,"
                                 + "\"budgetExceededEnabled\":false,\"dailyTargetExceededEnabled\":true,"
-                                + "\"timeZone\":\"Asia/Seoul\"}"))
+                                + "\"webPushEnabled\":false,\"timeZone\":\"Asia/Seoul\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dailyReportInAppEnabled").value(false));
         mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, bearer).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"dailyReportInAppEnabled\":false,\"budget80Enabled\":true,"
-                                + "\"budgetExceededEnabled\":false,\"dailyTargetExceededEnabled\":false}"))
+                                + "\"budgetExceededEnabled\":false,\"dailyTargetExceededEnabled\":false,"
+                                + "\"webPushEnabled\":true}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.webPushEnabled").value(true))
                 .andExpect(jsonPath("$.timeZone").value("Asia/Seoul"));
         mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(jsonPath("$.dailyReportInAppEnabled").value(false))
                 .andExpect(jsonPath("$.budget80Enabled").value(true))
                 .andExpect(jsonPath("$.budgetExceededEnabled").value(false))
-                .andExpect(jsonPath("$.dailyTargetExceededEnabled").value(false));
+                .andExpect(jsonPath("$.dailyTargetExceededEnabled").value(false))
+                .andExpect(jsonPath("$.webPushEnabled").value(true));
         mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, otherBearer))
-                .andExpect(jsonPath("$.dailyReportInAppEnabled").value(true));
+                .andExpect(jsonPath("$.dailyReportInAppEnabled").value(true))
+                .andExpect(jsonPath("$.webPushEnabled").value(false));
     }
 
     private List<String> types(long tripId) {

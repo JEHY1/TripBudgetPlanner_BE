@@ -5,8 +5,8 @@ info:
   description: |
     Design-first contract for the agreed `/api/v1` API. Authentication, user,
     region, trip (including soft delete), trip-place, attraction read, budget,
-    expense, report, receipt, notification, and idempotency lookup operations
-    are implemented. Admin batch APIs are out of
+    expense, report, receipt, notification, web push subscription, and
+    idempotency lookup operations are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -1146,6 +1146,89 @@ paths:
               schema: { $ref: '#/components/schemas/NotificationPreferences' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /push/vapid-public-key:
+    get:
+      tags: [Notifications]
+      summary: Get the VAPID public key for browser push subscriptions
+      description: |
+        Returns the server's VAPID application server key (uncompressed P-256
+        point, base64url). Pass it as `applicationServerKey` to
+        `PushManager.subscribe()`. The key is fixed per deployment; if it ever
+        changes, every existing browser subscription stops working and the
+        client must subscribe again. 503 `WEB_PUSH_UNAVAILABLE` means the
+        server has no VAPID keys (or web push is switched off); hide the
+        web push toggle in that case.
+      responses:
+        '200':
+          description: VAPID public key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VapidPublicKey' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /users/me/push-subscriptions:
+    put:
+      tags: [Notifications]
+      summary: Register (or refresh) this browser's push subscription
+      description: |
+        Send `PushSubscription.toJSON()` as is. A subscription is identified
+        by its `endpoint`: registering the same endpoint again updates its
+        keys and expiration and returns 200 with the same `id` (idempotent,
+        no `Idempotency-Key`). If the same browser registers while logged in
+        as another user, the subscription moves to that user. The endpoint and
+        keys are stored encrypted and are never returned or logged.
+
+        Pushes are sent only when `NotificationPreferences.webPushEnabled` is
+        true. Subscriptions rejected by the push service with 404/410 are
+        deleted by the server; the client should re-register on its next
+        start or on `pushsubscriptionchange`.
+
+        Validation (400 `VALIDATION_ERROR`, `errors[].field`/`code`):
+        `endpoint` must be an https URL on a supported push service
+        (`fcm.googleapis.com`, `*.push.services.mozilla.com`,
+        `*.push.apple.com`, `*.notify.windows.com`), otherwise `INVALID_URL`
+        or `UNSUPPORTED_PUSH_SERVICE`; `keys.p256dh` must decode to a 65-byte
+        P-256 point and `keys.auth` to 16 bytes (`INVALID_KEY`); a past
+        `expirationTime` is `EXPIRED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PushSubscriptionCreate' }
+      responses:
+        '201':
+          description: New subscription
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushSubscription' }
+        '200':
+          description: Existing subscription (same endpoint) refreshed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushSubscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /users/me/push-subscriptions/{subscriptionId}:
+    delete:
+      tags: [Notifications]
+      summary: Unregister an owned push subscription
+      description: |
+        Call on logout or when the user turns notifications off in the
+        browser (after `PushSubscription.unsubscribe()`). A subscription that
+        does not exist, was already removed (by this call or because the push
+        service answered 404/410), or belongs to another user returns 404
+        `RESOURCE_NOT_FOUND`; the client can treat 404 as already removed.
+        A non-decimal id returns 400 `INVALID_ID`.
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '204': { description: Subscription removed }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /idempotency-operations/{key}:
     get:
       tags: [Idempotency]
@@ -1784,13 +1867,72 @@ components:
         unreadCount: { type: integer, minimum: 0 }
     NotificationPreferences:
       type: object
-      required: [dailyReportInAppEnabled, budget80Enabled, budgetExceededEnabled, dailyTargetExceededEnabled, timeZone]
+      required: [dailyReportInAppEnabled, budget80Enabled, budgetExceededEnabled, dailyTargetExceededEnabled, webPushEnabled, timeZone]
       properties:
         dailyReportInAppEnabled: { type: boolean, default: true }
         budget80Enabled: { type: boolean, default: true }
         budgetExceededEnabled: { type: boolean, default: true }
         dailyTargetExceededEnabled: { type: boolean, default: true }
+        webPushEnabled:
+          type: boolean
+          default: false
+          description: |
+            Also deliver newly created notifications as web push to every
+            registered subscription of this user. In-app notifications are
+            always created regardless of this flag; the per-type flags above
+            decide which notifications exist at all.
         timeZone: { type: string, const: Asia/Seoul, readOnly: true }
+    VapidPublicKey:
+      type: object
+      required: [publicKey]
+      properties:
+        publicKey:
+          type: string
+          description: Uncompressed P-256 public key (65 bytes), base64url without padding.
+          examples: ['BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8']
+    PushSubscriptionCreate:
+      type: object
+      description: The browser's `PushSubscription.toJSON()`.
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string, format: uri, maxLength: 2048 }
+        expirationTime:
+          anyOf:
+            - { type: integer, minimum: 0, description: Epoch milliseconds }
+            - { type: 'null' }
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh: { type: string, maxLength: 128, description: base64url P-256 public key (65 bytes) }
+            auth: { type: string, maxLength: 64, description: base64url auth secret (16 bytes) }
+    PushSubscription:
+      type: object
+      description: Registered subscription. The endpoint and keys are never returned.
+      required: [id, createdAt, expirationTime]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        expirationTime: { $ref: '#/components/schemas/NullableTimestamp' }
+    WebPushMessage:
+      type: object
+      description: |
+        Decrypted body of a web push message, as the service worker reads it
+        with `event.data.json()`. It carries only resource IDs and the
+        server-generated title/body (no receipt text, file URLs, or tokens).
+        Use `notificationId` to open or mark the in-app notification; fetch
+        details through the authenticated API. Messages expire after 12 hours
+        (TTL) and delivery is at-least-once, so the service worker should use
+        `tag: notificationId` to collapse duplicates.
+      required: [payloadVersion, notificationId, type, tripId, reportId, title, body]
+      properties:
+        payloadVersion: { type: integer, const: 1 }
+        notificationId: { $ref: '#/components/schemas/Id' }
+        type: { $ref: '#/components/schemas/NotificationType' }
+        tripId: { $ref: '#/components/schemas/NullableId' }
+        reportId: { $ref: '#/components/schemas/NullableId' }
+        title: { type: string }
+        body: { type: string }
     IdempotencyOperation:
       type: object
       required: [state, resourceType, resourceId, resourceLocation, completedAt, replayAvailableUntil]
