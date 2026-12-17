@@ -34,6 +34,7 @@ public class ReceiptOcrProcessor {
     private final ReceiptRepository repository;
     private final ReceiptImageStorage storage;
     private final ReceiptOcrClient ocrClient;
+    private final ReceiptOcrImageConverter imageConverter;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
@@ -46,11 +47,13 @@ public class ReceiptOcrProcessor {
             ReceiptRepository repository,
             ReceiptImageStorage storage,
             ReceiptOcrClient ocrClient,
+            ReceiptOcrImageConverter imageConverter,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
         this.storage = storage;
         this.ocrClient = ocrClient;
+        this.imageConverter = imageConverter;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -84,7 +87,10 @@ public class ReceiptOcrProcessor {
                 repository.failOcr(receiptId, ocrClient.providerName(), "IMAGE_NOT_AVAILABLE", clock.instant());
                 return;
             }
-            ReceiptOcrClient.OcrResult result = ocrClient.recognize(image.get(), receipt.get().mimeType());
+            // 저장 원본은 그대로 두고 OCR 입력만 바꾼다. 변환 실패는 아래 ReceiptOcrException 처리로 FAILED가 된다.
+            ReceiptOcrImageConverter.OcrImage ocrImage =
+                    imageConverter.prepare(image.get(), receipt.get().mimeType(), ocrClient::accepts);
+            ReceiptOcrClient.OcrResult result = ocrClient.recognize(ocrImage.bytes(), ocrImage.mimeType());
             Map<String, Double> confidence = result.confidence() == null ? Map.of() : result.confidence();
             // 원시 응답은 저장하지 않고 정규화한 항목만 남긴다(데이터 모델 3.6). 계약 응답에는 아직 노출하지 않는다.
             Map<String, Object> payload = new LinkedHashMap<>();

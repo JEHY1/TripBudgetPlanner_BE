@@ -21,6 +21,14 @@ public interface ReceiptOcrClient {
     /** 결과 저장 시 `receipts.ocr_provider`에 남길 이름. */
     String providerName();
 
+    /**
+     * 이 제공자가 그대로 받는 이미지 MIME 형식인지. 아니면 호출 쪽이 OCR 직전에 JPEG로 바꿔 보낸다
+     * (`ReceiptOcrImageConverter`). 기본값은 모든 형식(local은 이미지를 보지 않음).
+     */
+    default boolean accepts(String mimeType) {
+        return true;
+    }
+
     /** 실패하면 {@link ReceiptOcrException}을 던진다. */
     OcrResult recognize(byte[] image, String mimeType);
 
@@ -50,7 +58,8 @@ public interface ReceiptOcrClient {
     /**
      * 민감 정보 없는 안정 코드와 함께 실패를 알린다. 코드는 `receipts.ocr_error_code`에 그대로 저장된다.
      * 공급자 구현이 쓰는 코드: OCR_TIMEOUT, OCR_RATE_LIMITED, OCR_PROVIDER_AUTH_FAILED,
-     * OCR_PROVIDER_ERROR, OCR_UNREADABLE, OCR_UNSUPPORTED_IMAGE.
+     * OCR_PROVIDER_ERROR, OCR_UNREADABLE, OCR_UNSUPPORTED_IMAGE. 형식 변환 실패는
+     * `ReceiptOcrImageConverter.CONVERSION_FAILED`(OCR_IMAGE_CONVERSION_FAILED).
      */
     class ReceiptOcrException extends RuntimeException {
         public static final String TIMEOUT = "OCR_TIMEOUT";

@@ -7,6 +7,7 @@ import com.ssafy.planner.external.ClovaReceiptOcrClient;
 import com.ssafy.planner.external.ReceiptOcrClient;
 import com.ssafy.planner.external.ReceiptOcrClient.OcrResult;
 import com.ssafy.planner.external.ReceiptOcrClient.ReceiptOcrException;
+import com.ssafy.planner.service.ReceiptOcrImageConverter;
 import com.ssafy.planner.tools.ocrpoc.OcrPocReport.Attempt;
 import com.ssafy.planner.tools.ocrpoc.OcrPocReport.ProviderSummary;
 import com.ssafy.planner.tools.ocrpoc.OcrPocReport.Truth;
@@ -152,20 +153,29 @@ public final class ReceiptOcrPoc {
         return out;
     }
 
+    private static final ReceiptOcrImageConverter CONVERTER = new ReceiptOcrImageConverter();
+
+    /** 운영과 같이 제공자가 받지 않는 형식(WebP 등)은 JPEG로 바꿔 보낸다. 변환 시간은 응답 시간에 넣지 않는다. */
     static Attempt call(String provider, ReceiptOcrClient client, Truth truth, byte[] bytes, String mimeType) {
+        ReceiptOcrImageConverter.OcrImage image;
+        try {
+            image = CONVERTER.prepare(bytes, mimeType, client::accepts);
+        } catch (ReceiptOcrException exception) {
+            return new Attempt(provider, truth, null, exception.code(), 0, false);
+        }
         long started = System.nanoTime();
         OcrResult result = null;
         String errorCode = null;
         try {
-            result = client.recognize(bytes, mimeType);
+            result = client.recognize(image.bytes(), image.mimeType());
         } catch (ReceiptOcrException exception) {
             errorCode = exception.code();
         } catch (RuntimeException exception) {
             errorCode = "OCR_INTERNAL_ERROR";
         }
-        // 두 공급자 모두 JPEG/PNG가 아니면 요청을 보내지 않고 거절한다. local은 외부 호출이 없다.
+        // 변환 뒤에도 JPEG/PNG가 아니면 공급자가 요청 전에 거절한다. local은 외부 호출이 없다.
         boolean billable = !"local-noop".equals(provider)
-                && ("image/jpeg".equals(mimeType) || "image/png".equals(mimeType));
+                && ("image/jpeg".equals(image.mimeType()) || "image/png".equals(image.mimeType()));
         long millis = Duration.ofNanos(System.nanoTime() - started).toMillis();
         return new Attempt(provider, truth, result, errorCode, millis, billable);
     }

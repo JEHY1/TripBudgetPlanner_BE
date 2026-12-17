@@ -32,14 +32,15 @@
 
 - `confidence`의 키는 `merchantName`, `transactionDate`, `totalAmount`, `currency`, `items`(항목 신뢰도 중 최솟값)다. 값이 없거나 제공자가 신뢰도를 주지 않은 필드는 키가 빠진다(FE는 "검토 필요"로 표시).
 - 항목은 계약 응답(`Receipt`)에 아직 노출하지 않고 `receipts.ocr_payload`에 `{provider, items:[{name, quantity, amount}]}`로만 저장한다. 원시 응답은 저장하지 않는다(데이터 모델 3.6). 마이그레이션은 필요 없다.
-- 실패 코드(`receipts.ocr_error_code`): `OCR_TIMEOUT`, `OCR_RATE_LIMITED`(CLOVA 400 + 0023/0025, HTTP 429), `OCR_PROVIDER_AUTH_FAILED`(401/403, CLOVA 0002), `OCR_PROVIDER_ERROR`(그 밖의 4xx/5xx, 통신 오류), `OCR_UNREADABLE`(CLOVA `inferResult`≠SUCCESS, Azure `status`=failed), `OCR_UNSUPPORTED_IMAGE`(JPEG/PNG가 아님), 기존 `IMAGE_NOT_AVAILABLE`, `OCR_INTERNAL_ERROR`.
-- **WebP 미지원**: 계약 업로드 형식에는 WebP가 있지만 CLOVA 영수증(jpg/png/pdf/tiff)과 Azure(JPEG/PNG/BMP/TIFF/HEIF/PDF) 모두 WebP를 받지 않는다. 지금은 `OCR_UNSUPPORTED_IMAGE`로 실패시키고 수기 입력으로 넘긴다. 운영 전환 전에 업로드 단계 변환을 정해야 한다.
+- 실패 코드(`receipts.ocr_error_code`): `OCR_TIMEOUT`, `OCR_RATE_LIMITED`(CLOVA 400 + 0023/0025, HTTP 429), `OCR_PROVIDER_AUTH_FAILED`(401/403, CLOVA 0002), `OCR_PROVIDER_ERROR`(그 밖의 4xx/5xx, 통신 오류), `OCR_UNREADABLE`(CLOVA `inferResult`≠SUCCESS, Azure `status`=failed), `OCR_IMAGE_CONVERSION_FAILED`(WebP 등을 JPEG로 바꾸지 못함: 손상·잘린 파일, 한 변 10,000px 또는 4천만 화소 초과), `OCR_UNSUPPORTED_IMAGE`(변환 뒤에도 JPEG/PNG가 아님, 정상 흐름에서는 나오지 않음), 기존 `IMAGE_NOT_AVAILABLE`, `OCR_INTERNAL_ERROR`.
+- **WebP는 OCR 직전에 JPEG로 변환한다(결정 D17)**: 계약 업로드 형식에는 WebP가 있지만 CLOVA 영수증(jpg/png/pdf/tiff)과 Azure(JPEG/PNG/BMP/TIFF/HEIF/PDF) 모두 WebP를 받지 않는다. 처리기(`ReceiptOcrProcessor`)가 제공자가 받지 않는 형식(`ReceiptOcrClient.accepts`)을 `ReceiptOcrImageConverter`로 JPEG(품질 0.92, 투명 영역은 흰 배경 합성, 애니메이션은 첫 프레임)로 바꿔 보낸다. **저장된 원본 이미지는 그대로**이고 변환본은 메모리에서만 쓰고 저장하지 않는다. 변환에 실패하면 제공자를 부르지 않고 `OCR_IMAGE_CONVERSION_FAILED`로 FAILED가 되어 기존 재시도·직접 입력 흐름을 탄다. `local` 제공자는 이미지를 보지 않으므로 변환하지 않는다.
+- WebP 디코딩은 JDK ImageIO가 지원하지 않아 TwelveMonkeys `imageio-webp`(BSD-3-Clause, 순수 Java, 네이티브 라이브러리 없음)를 쓴다.
 - CLOVA는 계정당 권장 1 TPS라 클라이언트가 호출 사이에 1초 간격을 둔다(`ssafy.receipt.ocr.clova.min-interval`).
 
 ## 2. PoC 준비물
 
 1. **키**: 위 표의 CLOVA 2개, Azure 2개. CLOVA Document OCR은 사전 신청·승인이 필요하고 월 기본료가 있다. Azure는 F0(무료, 월 500쪽)로 충분하다.
-2. **영수증 이미지 약 30장**: JPEG 또는 PNG(WebP는 위 이유로 실패로 집계됨). 카드 단말기 감열지, 간이영수증, 손상·기울어짐 등을 섞는다. 저장소 밖 폴더에 둔다(예: `D:/ocr-poc/images`).
+2. **영수증 이미지 약 30장**: JPEG, PNG 또는 WebP(WebP는 운영과 같이 JPEG로 바꿔 보낸다. 변환 시간은 응답 시간에 넣지 않고, 변환 실패는 `OCR_IMAGE_CONVERSION_FAILED`로 집계되며 과금 호출에서 빠진다). 카드 단말기 감열지, 간이영수증, 손상·기울어짐 등을 섞는다. 저장소 밖 폴더에 둔다(예: `D:/ocr-poc/images`).
 3. **정답 CSV**: 아래 양식, UTF-8(엑셀의 "CSV UTF-8" 저장 가능, BOM 허용).
 
 ### 정답 CSV 양식

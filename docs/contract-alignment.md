@@ -172,6 +172,12 @@
 |---|---|---|---|
 | D16 | 멱등 키 조회 rate limit | 구현한다. 계약 문서에 한도 값이 없어 보수적으로 정함: 인증 사용자당 고정 창 1분 60회(FE의 2초 간격 재조회 분당 30회를 수용). 기준 단위는 사용자(키는 사용자 범위 안에서만 의미가 있어 키별 한도는 두지 않음). 키 검사에 도달한 모든 조회(키 형식 400·404 포함)를 세고 429는 세지 않음. 초과 시 `429 RATE_LIMITED` + `Retry-After`(창 종료까지 초, 최소 1). 저장소는 로그인 제한과 같은 DB 버킷 테이블이라 다중 인스턴스에서도 한도가 공유되고 migration은 없음 | openapi `/idempotency-operations/{key}`, 계약 문서 7.6 |
 
+### 11.5 영수증 WebP OCR 처리 확정 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D17 | WebP 영수증 OCR | 업로드 형식(JPEG·PNG·WebP)은 그대로 둔다. OCR 제공자(CLOVA 영수증, Azure prebuilt-receipt)가 WebP를 받지 않으므로 서버가 **OCR 호출 직전에 메모리에서 JPEG로 변환**해 보낸다(제공자가 받지 않는 다른 형식도 같은 경로). 저장된 원본 이미지·`mimeType`·보관 기간은 바뀌지 않고 변환본은 저장하지 않는다. 변환 실패(손상·잘린 파일, 한 변 10,000px 또는 4천만 화소 초과)는 제공자를 부르지 않고 기존 실패 흐름(`FAILED`, `ocrErrorCode=OCR_IMAGE_CONVERSION_FAILED`, 재시도·직접 입력)으로 처리한다. 디코더는 TwelveMonkeys `imageio-webp`(BSD-3-Clause, 순수 Java)를 쓴다. API 스키마·DB 변경 없음 | openapi 업로드 설명·`Receipt.ocrErrorCode`, 영수증 OCR PoC 가이드 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.

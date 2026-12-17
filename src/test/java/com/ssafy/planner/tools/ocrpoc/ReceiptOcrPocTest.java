@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.ssafy.planner.external.ReceiptOcrClient;
+import com.ssafy.planner.external.ReceiptOcrClient.OcrResult;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,6 +56,45 @@ class ReceiptOcrPocTest {
         assertThrows(IllegalStateException.class, () -> ReceiptOcrPoc.run(Map.of(
                 "images", images.toString(), "truth", truth.toString(),
                 "out", temp.resolve("out").toString()), name -> null, repo));
+    }
+
+    @Test
+    void convertsWebpBeforeCallingProviderLikeProduction() throws Exception {
+        java.util.List<String> sentMimeTypes = new java.util.ArrayList<>();
+        ReceiptOcrClient jpegOnly = new ReceiptOcrClient() {
+            @Override
+            public String providerName() {
+                return "fake";
+            }
+
+            @Override
+            public boolean accepts(String mimeType) {
+                return "image/jpeg".equals(mimeType);
+            }
+
+            @Override
+            public OcrResult recognize(byte[] image, String mimeType) {
+                sentMimeTypes.add(mimeType);
+                return OcrResult.empty();
+            }
+        };
+        OcrPocReport.Truth truth = new OcrPocReport.Truth("r.webp", 1L, null, null);
+        byte[] webp;
+        byte[] corrupt;
+        try (var in = getClass().getResourceAsStream("/ocr/receipt-lossy.webp");
+             var bad = getClass().getResourceAsStream("/ocr/corrupt.webp")) {
+            webp = in.readAllBytes();
+            corrupt = bad.readAllBytes();
+        }
+
+        OcrPocReport.Attempt converted = ReceiptOcrPoc.call("fake", jpegOnly, truth, webp, "image/webp");
+        OcrPocReport.Attempt failed = ReceiptOcrPoc.call("fake", jpegOnly, truth, corrupt, "image/webp");
+
+        assertTrue(converted.succeeded());
+        assertTrue(converted.billable());
+        assertEquals(java.util.List.of("image/jpeg"), sentMimeTypes);
+        assertEquals("OCR_IMAGE_CONVERSION_FAILED", failed.errorCode());
+        assertEquals(false, failed.billable());
     }
 
     @Test

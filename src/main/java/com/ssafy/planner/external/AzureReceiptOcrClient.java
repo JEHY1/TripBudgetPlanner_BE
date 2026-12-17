@@ -69,10 +69,16 @@ public class AzureReceiptOcrClient implements ReceiptOcrClient {
         return PROVIDER;
     }
 
+    /** JPEG·PNG만 받는다. WebP 등은 처리기가 JPEG로 바꿔 보낸다. */
+    @Override
+    public boolean accepts(String mimeType) {
+        return OcrValues.imageFormat(mimeType) != null;
+    }
+
     @Override
     public OcrResult recognize(byte[] image, String mimeType) {
         if (OcrValues.imageFormat(mimeType) == null) {
-            // prebuilt 모델 입력은 JPEG/PNG/BMP/TIFF/HEIF/PDF. 계약 업로드 형식 중 WebP는 받지 않는다.
+            // prebuilt 모델 입력은 JPEG/PNG/BMP/TIFF/HEIF/PDF. WebP는 처리기가 미리 JPEG로 바꾼다.
             throw new ReceiptOcrException(ReceiptOcrException.UNSUPPORTED_IMAGE);
         }
         long deadline = System.nanoTime() + timeout.toNanos();

@@ -61,11 +61,17 @@ public class ClovaReceiptOcrClient implements ReceiptOcrClient {
         return PROVIDER;
     }
 
+    /** JPEG·PNG만 받는다. WebP 등은 처리기가 JPEG로 바꿔 보낸다. */
+    @Override
+    public boolean accepts(String mimeType) {
+        return OcrValues.imageFormat(mimeType) != null;
+    }
+
     @Override
     public OcrResult recognize(byte[] image, String mimeType) {
         String format = OcrValues.imageFormat(mimeType);
         if (format == null) {
-            // 영수증 모델은 jpg/jpeg/png(및 단일 페이지 pdf/tiff)만 받는다. WebP는 업로드 단계에서 변환이 필요하다.
+            // 영수증 모델은 jpg/jpeg/png(및 단일 페이지 pdf/tiff)만 받는다. WebP는 처리기가 미리 JPEG로 바꾼다.
             throw new ReceiptOcrException(ReceiptOcrException.UNSUPPORTED_IMAGE);
         }
         HttpRequest request = HttpRequest.newBuilder(invokeUri)

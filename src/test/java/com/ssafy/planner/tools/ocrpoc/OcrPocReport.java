@@ -391,7 +391,7 @@ final class OcrPocReport {
                     .append(" | ").append(summary.errors().isEmpty() ? "-" : summary.errors().toString())
                     .append(" |\n");
         }
-        out.append("\n- 과금 대상 호출: 공급자에 요청을 보낸 영수증 수(로컬에서 거절한 WebP 등 제외, 실패 응답 포함 상한값). Azure는 1장=1쪽으로 본다.\n");
+        out.append("\n- 과금 대상 호출: 공급자에 요청을 보낸 영수증 수(WebP는 JPEG로 바꿔 보냄. 변환 실패 제외, 실패 응답 포함 상한값). Azure는 1장=1쪽으로 본다.\n");
         out.append("- CLOVA Document 플랜은 호출이 없어도 월 기본료가 있다. 표의 비용에는 기본료가 빠져 있다.\n");
         out.append("- Azure F0(무료)은 월 500쪽까지 0원이다. 표의 비용은 S0 단가 기준이다.\n");
         return out.toString();
