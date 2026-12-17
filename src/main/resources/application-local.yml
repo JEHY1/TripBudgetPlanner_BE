@@ -1,0 +1,25 @@
+# ===============================================================
+# local 프로필: 로컬 개발 전용 설정
+#   ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+# 비밀값은 여기에 두지 않는다. 프로젝트 루트 .env(커밋 안 함) 또는 환경변수로 넣는다.
+# 키 목록은 .env.example 참고. 운영에서는 이 프로필을 켜지 않는다.
+# ===============================================================
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/tripbudgetplanner?serverTimezone=UTC}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+
+ssafy:
+  auth:
+    # 로컬 HTTP(FE vite dev 서버) 기본값. 운영 기본값(application.properties)은 그대로 둔다.
+    allowed-origins: ${AUTH_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+    refresh-cookie-secure: ${REFRESH_COOKIE_SECURE:false}
+    refresh-cookie-same-site: ${REFRESH_COOKIE_SAME_SITE:Lax}
+  local-seed:
+    # attractions 테이블이 비어 있을 때만 테스트용 관광지·지역·유형을 넣는다(db/local-seed).
+    enabled: ${LOCAL_SEED_ENABLED:true}
+
+logging:
+  level:
+    org.springframework.orm.jpa.JpaTransactionManager: info
