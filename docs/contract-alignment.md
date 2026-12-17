@@ -185,9 +185,14 @@
 
 - `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR·이미지 저장소는 인터페이스와 로컬 구현만 있음(외부 공급자 미정)
 
+**반영 완료**(알림 PR, migration 없음)
+
+- `GET /notifications`(opaque cursor), `GET /notifications/{id}`, `PATCH /notifications/{id}/read`, `GET/PUT /users/me/notification-preferences`(J1): 23:00 일일 리포트와 같은 트랜잭션에서 `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 dedupe key로 한 번만 생성. 삭제된 여행은 리포트 대상에서 빠지므로 알림도 만들지 않음
+
 **남은 후속**
 
-- 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- `GET /idempotency-operations/{key}`, 운영자 `admin/batches` API: 아직 컨트롤러 없음(openapi가 계약 목표)
+- final 리포트 생성 시점, 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록
 
