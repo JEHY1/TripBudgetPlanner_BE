@@ -46,3 +46,8 @@ application-secrets.properties
 *.pfx
 *.jks
 *.keystore
+
+# 영수증 OCR PoC: 실제 영수증 이미지·정답 CSV·결과는 저장소 밖에 두고 커밋하지 않는다(docs/영수증_OCR_PoC_가이드.md)
+ocr-poc/
+ocr-poc-*/
+receipts-poc/

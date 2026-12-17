@@ -34,6 +34,9 @@
         <!-- JWT 생성 및 검증 라이브러리 -->
         <jjwt.version>0.13.0</jjwt.version>
 
+        <!-- WebP 디코더(OCR 입력용 JPEG 변환). JDK ImageIO는 WebP를 읽지 못한다. BSD-3-Clause, 순수 Java -->
+        <twelvemonkeys.version>3.15.3</twelvemonkeys.version>
+
         <!-- Spring AI 2.0.x는 Spring Boot 4.0.x 및 4.1.x 계열 지원 -->
         <spring-ai.version>2.0.2</spring-ai.version>
 
@@ -130,6 +133,13 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+        <!-- 영수증 WebP → JPEG 변환(OCR 제공자가 WebP를 받지 않음). 읽기 전용 순수 Java 디코더, BSD-3-Clause -->
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>${twelvemonkeys.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
