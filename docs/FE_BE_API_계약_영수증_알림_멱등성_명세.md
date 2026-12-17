@@ -293,6 +293,7 @@ Content-Type: application/json
 - 끈 알림 유형은 이후 신규 notification을 만들지 않는다. 이미 만들어진 알림/리포트는 삭제하지 않는다.
 - 인앱 알림은 필수 채널이고 웹 푸시는 보조 채널이다. `webPushEnabled`(기본 false)를 켠 사용자의 새 알림만 등록된 구독으로 보낸다. 끈 알림 유형은 인앱도 푸시도 만들지 않는다.
 - 웹 푸시는 표준 Web Push(VAPID, RFC 8030/8291/8292)를 서버가 직접 보낸다. `GET /push/vapid-public-key`로 공개키를 받아 `pushManager.subscribe`에 쓰고, `PUT /users/me/push-subscriptions`로 `PushSubscription.toJSON()`을 등록한다(같은 endpoint는 200 갱신, 새 endpoint는 201). 해제는 `DELETE /users/me/push-subscriptions/{subscriptionId}`(타인·없는 구독 404). 구독 endpoint/키는 암호화 저장하고 API 응답/로그에서 제외한다.
+- 웹 푸시 토글 해제 순서(결정 D22): 1) `PushSubscription.unsubscribe()` 2) `DELETE /users/me/push-subscriptions/{subscriptionId}`(404는 이미 해제된 것으로 보고 계속) 3) `PUT /users/me/notification-preferences`에 `webPushEnabled: false`. 로그아웃은 `/auth/logout` 전에 1)~2)만 하고 `webPushEnabled`는 바꾸지 않는다(계정 설정이라 다른 기기 구독은 유지). `webPushEnabled`가 false면 서버는 남은 구독이 있어도 푸시를 보내지 않는다.
 - 푸시 메시지 본문(`WebPushMessage`)은 `payloadVersion`, `notificationId`, `type`, `tripId`, `reportId`, 서버가 만든 `title`/`body`만 담는다. TTL은 12시간.
 
 ### 6.4 알림 API
