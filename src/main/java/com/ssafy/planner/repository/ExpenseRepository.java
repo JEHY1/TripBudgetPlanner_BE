@@ -23,7 +23,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ExpenseRepository {
     private static final String COLUMNS =
-            "e.id, e.trip_id, e.trip_place_id, r.id AS receipt_id, e.category, e.amount, e.spent_on, e.memo, "
+            "e.id, e.trip_id, e.trip_place_id, e.place_name, r.id AS receipt_id, e.category, e.amount, e.spent_on, e.memo, "
                     + "e.created_at, e.updated_at, e.version";
     private static final String FROM =
             " FROM expenses e LEFT JOIN receipts r ON r.expense_id = e.id";
@@ -32,6 +32,7 @@ public class ExpenseRepository {
             rs.getLong("id"),
             rs.getLong("trip_id"),
             nullableLong(rs, "trip_place_id"),
+            rs.getString("place_name"),
             nullableLong(rs, "receipt_id"),
             rs.getString("category"),
             rs.getLong("amount"),
@@ -75,6 +76,7 @@ public class ExpenseRepository {
     public long insert(
             long tripId,
             Long tripPlaceId,
+            String placeName,
             String category,
             long amount,
             LocalDate spentOn,
@@ -85,8 +87,9 @@ public class ExpenseRepository {
             PreparedStatement statement = connection.prepareStatement(
                     """
                     INSERT INTO expenses
-                        (trip_id, trip_place_id, category, amount, spent_on, memo, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        (trip_id, trip_place_id, place_name, category, amount, spent_on, memo,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, tripId);
@@ -95,12 +98,13 @@ public class ExpenseRepository {
             } else {
                 statement.setLong(2, tripPlaceId);
             }
-            statement.setString(3, category);
-            statement.setLong(4, amount);
-            statement.setDate(5, Date.valueOf(spentOn));
-            statement.setString(6, memo);
-            statement.setTimestamp(7, Timestamp.from(now));
+            statement.setString(3, placeName);
+            statement.setString(4, category);
+            statement.setLong(5, amount);
+            statement.setDate(6, Date.valueOf(spentOn));
+            statement.setString(7, memo);
             statement.setTimestamp(8, Timestamp.from(now));
+            statement.setTimestamp(9, Timestamp.from(now));
             return statement;
         }, keyHolder);
         return Optional.ofNullable(keyHolder.getKey())
@@ -113,6 +117,7 @@ public class ExpenseRepository {
             long expenseId,
             long expectedVersion,
             Long tripPlaceId,
+            String placeName,
             String category,
             long amount,
             LocalDate spentOn,
@@ -121,11 +126,12 @@ public class ExpenseRepository {
         return jdbcTemplate.update(
                 """
                 UPDATE expenses
-                SET trip_place_id = ?, category = ?, amount = ?, spent_on = ?, memo = ?,
+                SET trip_place_id = ?, place_name = ?, category = ?, amount = ?, spent_on = ?, memo = ?,
                     updated_at = ?, version = version + 1
                 WHERE trip_id = ? AND id = ? AND version = ? AND deleted_at IS NULL
                 """,
                 tripPlaceId,
+                placeName,
                 category,
                 amount,
                 Date.valueOf(spentOn),
@@ -150,13 +156,15 @@ public class ExpenseRepository {
                 expectedVersion);
     }
 
-    /** 이 여행의 제거되지 않은 저장 장소이면 true. */
-    public boolean isActivePlace(long tripId, long tripPlaceId) {
-        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM trip_places WHERE trip_id = ? AND id = ? AND removed_at IS NULL)",
-                Boolean.class,
-                tripId,
-                tripPlaceId));
+    /** 이 여행의 제거되지 않은 저장 장소 이름. 없거나 제거됐으면 빈 값. */
+    public Optional<String> findActivePlaceName(long tripId, long tripPlaceId) {
+        return jdbcTemplate.queryForList(
+                        "SELECT name FROM trip_places WHERE trip_id = ? AND id = ? AND removed_at IS NULL",
+                        String.class,
+                        tripId,
+                        tripPlaceId)
+                .stream()
+                .findFirst();
     }
 
     private static String where(long tripId, ExpenseFilter filter, List<Object> args) {
@@ -176,8 +184,7 @@ public class ExpenseRepository {
         }
         if (filter.keyword() != null) {
             String pattern = "%" + escapeLike(filter.keyword().toLowerCase(java.util.Locale.ROOT)) + "%";
-            where.append(" AND (LOWER(e.memo) LIKE ? OR EXISTS(SELECT 1 FROM trip_places p")
-                    .append(" WHERE p.trip_id = e.trip_id AND p.id = e.trip_place_id AND LOWER(p.name) LIKE ?))");
+            where.append(" AND (LOWER(e.memo) LIKE ? OR LOWER(e.place_name) LIKE ?)");
             args.add(pattern);
             args.add(pattern);
         }

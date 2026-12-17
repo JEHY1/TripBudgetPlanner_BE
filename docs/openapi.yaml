@@ -32,6 +32,11 @@ info:
       receipts) returns 409 `TRIP_COMPLETED` until the trip is reopened.
     - Offset lists use `page` (0-based) and `size` (default 20, max 100).
       Out-of-range values return 400 `INVALID_PAGE`; they are not clamped.
+    - Cursor lists (notifications, receipts) use an opaque `cursor` and
+      `limit` (1-100, default 20) and return `nextCursor` (null on the last
+      page). Out-of-range `limit` returns 400 `VALIDATION_ERROR` (field
+      `limit`, code `RANGE`); a malformed cursor returns 400
+      `VALIDATION_ERROR` (field `cursor`, code `INVALID_CURSOR`).
 servers:
   - url: /api/v1
 security:
@@ -350,6 +355,13 @@ paths:
         Repeating the call on a completed trip returns 200 with the same trip.
         A trip whose start date is after the Asia/Seoul current date returns
         409 `TRIP_NOT_STARTED`.
+
+        Completing the trip creates the trip's `final` report in the same
+        transaction (`reportDate` = Asia/Seoul completion date,
+        `sourceVersion` = the completed trip version, snapshot = the
+        `ReportSummary` as of that date). A trip has at most one final report:
+        it is not recreated when completion is repeated or when the trip is
+        reopened and completed again. No notification is created for it.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
       responses:
@@ -439,7 +451,8 @@ paths:
       description: |
         Returns active (not removed) places sorted by `sortOrder ASC, id ASC`.
         The list is not paginated. Removed places are still rendered from the
-        snapshot embedded in expense/report responses.
+        name snapshot embedded in expense (`Expense.placeName`) and report
+        (`byPlace[].name`) responses.
       responses:
         '200':
           description: Saved trip places
@@ -536,7 +549,11 @@ paths:
       summary: Remove a saved trip place
       description: |
         Always a soft delete (`removedAt` is set) so expenses keep their place
-        reference. `If-Match` carries the parent trip version. Errors: 409 `TRIP_COMPLETED`.
+        reference and `placeName` snapshot. `If-Match` (parent trip version) is
+        required: missing returns 428 `PRECONDITION_REQUIRED`, malformed 400
+        `INVALID_IF_MATCH`, stale 412 `VERSION_CONFLICT`. Deleting a place that
+        is already removed returns 204 again (retry-safe) with the current trip
+        `ETag`, but the header is still required. Errors: 409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       responses:
@@ -544,6 +561,7 @@ paths:
           description: Place removed
           headers:
             ETag: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
@@ -870,7 +888,10 @@ paths:
     get:
       tags: [Reports]
       summary: List saved report history
-      description: Sorted by `reportDate DESC, id DESC`.
+      description: |
+        Sorted by `reportDate DESC, id DESC`. `daily` reports are saved at
+        23:00 Asia/Seoul; the single `final` report is saved when the trip is
+        completed (see `POST /trips/{tripId}/complete`).
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - name: kind
@@ -889,6 +910,40 @@ paths:
   /trips/{tripId}/receipts:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [Receipts]
+      summary: List receipts of an owned trip with an opaque cursor
+      description: |
+        Owner only; another user's or a deleted trip returns 404. Deleted
+        (internal `deleted_at`) receipts are excluded; `CANCELLED` and
+        `EXPIRED` receipts are listed unless filtered out. Sorted by
+        `uploadedAt DESC, id DESC`. `status` may be repeated
+        (`?status=REVIEW_REQUIRED&status=FAILED`) or comma-separated; an
+        unknown value returns 400 `VALIDATION_ERROR` (field `status`, code
+        `INVALID_STATUS`). Cursor/limit follow the common cursor list rules.
+      parameters:
+        - name: status
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/ReceiptStatus' }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Receipts ordered by uploadedAt DESC, id DESC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Receipts]
       summary: Upload a private receipt image and start OCR
@@ -1559,11 +1614,20 @@ components:
             - { type: 'null' }
     Expense:
       type: object
-      required: [id, tripId, tripPlaceId, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
+      required: [id, tripId, tripPlaceId, placeName, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tripId: { $ref: '#/components/schemas/Id' }
         tripPlaceId: { $ref: '#/components/schemas/NullableId' }
+        placeName:
+          description: |
+            Snapshot of the linked place name saved when the expense is created
+            or its `tripPlaceId` is changed (an update that keeps the place keeps
+            the snapshot). Still returned after the place is removed. Null when
+            `tripPlaceId` is null.
+          anyOf:
+            - { type: string, maxLength: 200 }
+            - { type: 'null' }
         receiptId: { $ref: '#/components/schemas/NullableId' }
         category: { $ref: '#/components/schemas/ExpenseCategory' }
         amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -1621,6 +1685,18 @@ components:
               additionalProperties: { type: number, minimum: 0, maximum: 1 }
             - { type: 'null' }
         possibleDuplicate: { type: boolean }
+    ReceiptPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Receipt' }
+        nextCursor:
+          description: Pass as `cursor` for the next page; null on the last page.
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
     ReceiptConfirm:
       type: object
       required: [amount, spentOn, category, tripPlaceId]
@@ -1642,6 +1718,13 @@ components:
     NotificationType:
       type: string
       enum: [DAILY_REPORT, BUDGET_80_PERCENT, BUDGET_EXCEEDED, DAILY_TARGET_EXCEEDED]
+      description: |
+        Created by the 23:00 Asia/Seoul daily report (only when the budget is
+        a positive amount for the budget types). `BUDGET_80_PERCENT`: spent ≥
+        80% of the current budget. `BUDGET_EXCEEDED`: spent > budget (strictly
+        greater; spent equal to the budget does not trigger it).
+        `DAILY_TARGET_EXCEEDED`: today's spending > the daily recommended
+        amount (which includes today).
     Notification:
       type: object
       required: [id, type, tripId, reportId, dedupeKey, title, body, payloadVersion, payload, createdAt, readAt]
@@ -1788,7 +1871,9 @@ components:
           description: |
             One row per saved place with expenses (including removed places,
             using the snapshot name) plus one row per common cost type with
-            expenses. Sorted by amount DESC. Sum equals spentTotal.
+            expenses. Sorted by amount DESC. Sum equals spentTotal. Common
+            cost rows (`tripPlaceId: null`) use fixed Korean names:
+            `transport` → `교통`, `lodging` → `숙박`, `etc` → `기타`.
           items:
             type: object
             required: [tripPlaceId, commonCostType, name, amount, count]
@@ -1799,7 +1884,9 @@ components:
                 anyOf:
                   - { $ref: '#/components/schemas/CommonCostType' }
                   - { type: 'null' }
-              name: { type: string }
+              name:
+                type: string
+                description: Place name snapshot, or `교통`/`숙박`/`기타` for common cost rows.
               amount: { type: integer, minimum: 0 }
               count: { type: integer, minimum: 0 }
         byDay:
@@ -1841,7 +1928,9 @@ components:
         numericSnapshot:
           allOf:
             - { $ref: '#/components/schemas/ReportSummary' }
-          description: ReportSummary values computed at 23:00 Asia/Seoul on `reportDate`.
+          description: |
+            ReportSummary values as of `reportDate`: computed at 23:00
+            Asia/Seoul for `daily`, at trip completion for `final`.
         generatedAt: { $ref: '#/components/schemas/Timestamp' }
     ReportPage:
       allOf:

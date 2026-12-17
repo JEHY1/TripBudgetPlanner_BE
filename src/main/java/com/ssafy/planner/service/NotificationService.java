@@ -10,11 +10,8 @@ import com.ssafy.planner.model.NotificationPreferenceRecord;
 import com.ssafy.planner.model.NotificationRecord;
 import com.ssafy.planner.repository.NotificationRepository;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,15 +35,14 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public NotificationFeedResponse feed(long userId, String cursor, int limit, boolean unreadOnly) {
-        if (limit < 1 || limit > 100) {
-            throw ApiException.validation(List.of(RequestValues.fieldError(
-                    "limit", "RANGE", "limit은 1~100이어야 합니다.")));
-        }
-        NotificationRepository.Cursor after = cursor == null || cursor.isEmpty() ? null : decodeCursor(cursor);
+        TimeIdCursor.requireLimit(limit);
+        TimeIdCursor decoded = TimeIdCursor.decodeOrNull(cursor);
+        NotificationRepository.Cursor after =
+                decoded == null ? null : new NotificationRepository.Cursor(decoded.at(), decoded.id());
         List<NotificationRecord> rows = repository.feed(userId, unreadOnly, after, limit + 1);
         boolean hasMore = rows.size() > limit;
         List<NotificationRecord> page = hasMore ? rows.subList(0, limit) : rows;
-        String nextCursor = hasMore ? encodeCursor(page.get(page.size() - 1)) : null;
+        String nextCursor = hasMore ? new TimeIdCursor(page.get(page.size() - 1).createdAt(), page.get(page.size() - 1).id()).encode() : null;
         return new NotificationFeedResponse(
                 page.stream().map(this::toResponse).toList(),
                 nextCursor,
@@ -99,25 +95,6 @@ public class NotificationService {
             return false;
         }
         return value.asBoolean();
-    }
-
-    static String encodeCursor(NotificationRecord last) {
-        String raw = last.createdAt().toEpochMilli() + ":" + last.id();
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.US_ASCII));
-    }
-
-    static NotificationRepository.Cursor decodeCursor(String cursor) {
-        try {
-            String raw = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.US_ASCII);
-            String[] parts = raw.split(":");
-            if (parts.length == 2) {
-                return new NotificationRepository.Cursor(
-                        Instant.ofEpochMilli(Long.parseLong(parts[0])), Long.parseLong(parts[1]));
-            }
-        } catch (IllegalArgumentException exception) {
-            // 아래에서 같은 오류로 응답한다.
-        }
-        throw ApiException.validation(List.of(RequestValues.fieldError("cursor", "INVALID_CURSOR", "커서가 올바르지 않습니다.")));
     }
 
     private NotificationResponse toResponse(NotificationRecord notification) {

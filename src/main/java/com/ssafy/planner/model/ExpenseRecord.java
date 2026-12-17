@@ -7,6 +7,7 @@ public record ExpenseRecord(
         long id,
         long tripId,
         Long tripPlaceId,
+        String placeName,
         Long receiptId,
         String category,
         long amount,

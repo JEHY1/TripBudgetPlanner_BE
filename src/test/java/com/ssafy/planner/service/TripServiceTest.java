@@ -42,6 +42,7 @@ class TripServiceTest {
     private TripRepository repository;
     private TripLifecycleService lifecycleService;
     private TripIdempotencyStore idempotencyStore;
+    private FinalReportService finalReportService;
     private TripService service;
 
     @BeforeEach
@@ -49,7 +50,8 @@ class TripServiceTest {
         repository = mock(TripRepository.class);
         lifecycleService = mock(TripLifecycleService.class);
         idempotencyStore = mock(TripIdempotencyStore.class);
-        service = new TripService(repository, idempotencyStore, lifecycleService, CLOCK);
+        finalReportService = mock(FinalReportService.class);
+        service = new TripService(repository, idempotencyStore, lifecycleService, finalReportService, CLOCK);
         when(lifecycleService.today()).thenReturn(TODAY);
     }
 
@@ -127,6 +129,45 @@ class TripServiceTest {
 
         assertEquals(409, error.status().value());
         assertEquals("TRIP_NOT_STARTED", error.code());
+    }
+
+    @Test
+    void completingTripCreatesFinalReportInSameCall() {
+        TripRecord activeTrip = trip(TODAY.minusDays(1), TODAY, Instant.parse("2026-12-15T15:00:00Z"));
+        TripRecord completedTrip = new TripRecord(
+                TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(1), TODAY,
+                100_000L, 100_000L, activeTrip.initialPlanFrozenAt(), Instant.parse("2026-12-17T00:00:00Z"), 1L);
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(
+                Optional.of(activeTrip), Optional.of(activeTrip), Optional.of(completedTrip));
+
+        TripResponse response = service.completeTrip(USER_ID, TRIP_ID);
+
+        assertEquals("COMPLETED", response.status());
+        verify(repository).completeTrip(eq(TRIP_ID), eq(USER_ID), any());
+        verify(finalReportService).createIfAbsent(completedTrip, TODAY);
+    }
+
+    @Test
+    void completingAlreadyCompletedTripDoesNotTouchFinalReport() {
+        TripRecord completedTrip = new TripRecord(
+                TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(1), TODAY,
+                100_000L, 100_000L, Instant.parse("2026-12-15T15:00:00Z"), Instant.parse("2026-12-16T00:00:00Z"), 1L);
+        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completedTrip));
+
+        service.completeTrip(USER_ID, TRIP_ID);
+
+        verify(finalReportService, never()).createIfAbsent(any(), any());
+        verify(repository, never()).completeTrip(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void removingTripPlaceWithoutIfMatchIsRejectedBeforeLocking() {
+        ApiException error = assertThrows(
+                ApiException.class, () -> service.removeTripPlace(USER_ID, TRIP_ID, 5L, null));
+
+        assertEquals(428, error.status().value());
+        verify(repository, never()).lockTrip(anyLong(), anyLong());
+        verify(repository, never()).removeTripPlace(anyLong(), anyLong(), any());
     }
 
     @Test

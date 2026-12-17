@@ -175,6 +175,7 @@ UPLOADED/PROCESSING/REVIEW_REQUIRED/FAILED -> CANCELLED or EXPIRED
 
 | Method | Path | 요청/응답 | 멱등성 |
 |---|---|---|---|
+| GET | `/trips/{tripId}/receipts` | 목록 `{ items: Receipt[], nextCursor }`; `status`(복수) 필터, 알림과 같은 `cursor`/`limit` | 불필요 |
 | POST | `/trips/{tripId}/receipts` | multipart `file`; `202` + Receipt 요약 + `Location` | 필수 |
 | GET | `/trips/{tripId}/receipts/{receiptId}` | 현재 상태 및 OCR 필드/신뢰도 | 불필요 |
 | GET | `/trips/{tripId}/receipts/{receiptId}/image` | owner 확인 후 비공개 이미지 stream | 불필요 |
@@ -238,6 +239,7 @@ Content-Type: application/json
 - `notification_deliveries`는 WEB_PUSH처럼 외부 전달을 시도한 이력이다. 인앱 알림 존재/읽음 상태와 전송 시도 상태를 하나의 컬럼으로 섞지 않는다.
 - `reports`는 23:00 계산 snapshot이고 `notifications`는 “사용자에게 알림을 보여줄지”를 나타낸다. 사용자가 알림을 꺼도 리포트 기록은 남는다.
 - MVP type code: `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`.
+- 예산 알림 기준: `BUDGET_80_PERCENT`는 지출 ≥ 예산의 80%, `BUDGET_EXCEEDED`는 **지출 > 예산**(지출 = 예산이면 만들지 않음). 예산이 null 또는 0이면 예산 알림을 만들지 않는다.
 - 알림 payload는 versioned JSON의 수치/리소스 ID만 담고 영수증 OCR 원문, 파일 URL, access token은 담지 않는다. 표시용 문구는 사용자 데이터로부터 생성하되 FE는 type별 기본 문구/화면을 결정할 수 있다.
 
 알림 예시:

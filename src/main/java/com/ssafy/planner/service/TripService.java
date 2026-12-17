@@ -33,16 +33,19 @@ public class TripService {
     private final TripRepository repository;
     private final TripIdempotencyStore idempotencyStore;
     private final TripLifecycleService lifecycleService;
+    private final FinalReportService finalReportService;
     private final Clock clock;
 
     public TripService(
             TripRepository repository,
             TripIdempotencyStore idempotencyStore,
             TripLifecycleService lifecycleService,
+            FinalReportService finalReportService,
             Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
         this.lifecycleService = lifecycleService;
+        this.finalReportService = finalReportService;
         this.clock = clock;
     }
 
@@ -219,7 +222,10 @@ public class TripService {
             throw ApiException.conflict("TRIP_NOT_STARTED", "시작일이 지난 여행만 완료할 수 있습니다.");
         }
         repository.completeTrip(tripId, userId, clock.instant());
-        return toTripResponse(requireTrip(userId, tripId, false), lifecycleService.today());
+        TripRecord completed = requireTrip(userId, tripId, true);
+        // 최종 리포트는 완료와 같은 트랜잭션에서 한 번만 만든다(재완료 시 다시 만들지 않음).
+        finalReportService.createIfAbsent(completed, lifecycleService.today());
+        return toTripResponse(completed, lifecycleService.today());
     }
 
     @Transactional
@@ -345,15 +351,17 @@ public class TripService {
 
     @Transactional
     public long removeTripPlace(long userId, long tripId, long tripPlaceId, String ifMatch) {
+        long expectedVersion = parseIfMatch(ifMatch);
         TripRecord trip = requireTrip(userId, tripId, true);
         lifecycleService.reconcile(trip);
         trip = requireTrip(userId, tripId, true);
         TripPlaceRecord place = repository.findTripPlace(tripId, tripPlaceId)
                 .orElseThrow(ApiException::notFound);
         if (place.removedAt() != null) {
+            // 이미 제거된 장소는 재시도로 보고 204를 유지한다(If-Match 형식 검사는 위에서 끝남).
             return trip.version();
         }
-        if (ifMatch != null && parseIfMatch(ifMatch) != trip.version()) {
+        if (expectedVersion != trip.version()) {
             throw ApiException.preconditionFailed();
         }
         requireNotCompleted(trip);

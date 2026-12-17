@@ -103,15 +103,17 @@ abstract class ApiIntegrationTestSupport {
                 "SELECT id FROM trip_places WHERE trip_id = ? AND name = ?", Long.class, tripId, name);
     }
 
+    /** 서비스처럼 장소 이름 스냅샷(`place_name`)을 함께 저장한다. */
     protected long insertExpense(long tripId, Long tripPlaceId, String category, long amount, LocalDate spentOn) {
         Timestamp now = Timestamp.from(Instant.now());
         String memo = "it-" + UUID.randomUUID();
         jdbcTemplate.update(
                 """
-                INSERT INTO expenses (trip_id, trip_place_id, category, amount, spent_on, memo, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO expenses (trip_id, trip_place_id, place_name, category, amount, spent_on, memo,
+                                      created_at, updated_at)
+                VALUES (?, ?, (SELECT p.name FROM trip_places p WHERE p.trip_id = ? AND p.id = ?), ?, ?, ?, ?, ?, ?)
                 """,
-                tripId, tripPlaceId, category, amount, Date.valueOf(spentOn), memo, now, now);
+                tripId, tripPlaceId, tripId, tripPlaceId, category, amount, Date.valueOf(spentOn), memo, now, now);
         return jdbcTemplate.queryForObject("SELECT id FROM expenses WHERE memo = ?", Long.class, memo);
     }
 

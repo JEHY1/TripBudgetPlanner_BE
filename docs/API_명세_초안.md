@@ -208,6 +208,7 @@ MVP 알림 채널은 인앱이다. 웹 푸시는 구독·동의 및 구독 저�
 
 | Method | Path | 목적 |
 |---|---|---|
+| GET | `/trips/{tripId}/receipts` | 영수증 목록(`status` 필터, `cursor`/`limit`, `uploadedAt DESC, id DESC`) |
 | POST | `/trips/{tripId}/receipts` | 이미지 업로드 및 OCR 처리 시작 |
 | GET | `/trips/{tripId}/receipts/{receiptId}` | 상태/추출 결과 조회 |
 | POST | `/trips/{tripId}/receipts/{receiptId}/retry` | 실패 OCR 재시도 |

@@ -1,11 +1,13 @@
 package com.ssafy.planner.controller;
 
 import com.ssafy.planner.dto.ReceiptConfirmRequest;
+import com.ssafy.planner.dto.ReceiptPageResponse;
 import com.ssafy.planner.dto.ReceiptResponse;
 import com.ssafy.planner.security.AuthPrincipal;
 import com.ssafy.planner.service.ReceiptService;
 import com.ssafy.planner.service.RequestValues;
 
+import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -39,6 +41,16 @@ public class ReceiptController {
         long numericTripId = RequestValues.parsePathId(tripId);
         return receiptService.upload(
                 principal.userId(), numericTripId, idempotencyKey, file, "/api/v1/trips/" + numericTripId + "/receipts");
+    }
+
+    @GetMapping
+    ReceiptPageResponse list(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String tripId,
+            @RequestParam(required = false) List<String> status,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit) {
+        return receiptService.list(principal.userId(), RequestValues.parsePathId(tripId), status, cursor, limit);
     }
 
     @GetMapping("/{receiptId}")

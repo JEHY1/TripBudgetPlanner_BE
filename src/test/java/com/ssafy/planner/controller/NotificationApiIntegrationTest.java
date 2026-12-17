@@ -68,6 +68,22 @@ class NotificationApiIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     @Test
+    void budgetExceededRequiresSpendingStrictlyAboveBudget() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        insertExpense(tripId, null, "food", 50_000, today().minusDays(1));
+
+        // 지출 == 예산(50000)이면 80% 알림만 만들고 초과 알림은 만들지 않는다.
+        dailyReportService.generateFor(tripId, today().minusDays(1));
+        assertEquals(0L, count(tripId, "trip:" + tripId + ":budget:v0:threshold:100"));
+        assertEquals(1L, count(tripId, "trip:" + tripId + ":budget:v0:threshold:80"));
+
+        // 지출 > 예산이 되면 초과 알림을 만든다.
+        insertExpense(tripId, null, "food", 1, today());
+        dailyReportService.generateFor(tripId, today());
+        assertEquals(1L, count(tripId, "trip:" + tripId + ":budget:v0:threshold:100"));
+    }
+
+    @Test
     void disabledTypesAreNotCreated() throws Exception {
         mockMvc.perform(put("/api/v1/users/me/notification-preferences")
                         .header(HttpHeaders.AUTHORIZATION, bearer)
