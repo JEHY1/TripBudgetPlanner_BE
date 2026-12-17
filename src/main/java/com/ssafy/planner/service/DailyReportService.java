@@ -21,6 +21,7 @@ import tools.jackson.databind.ObjectMapper;
  * 23:00 Asia/Seoul 일일 리포트 스냅샷 생성(FR-RPT-01, FR-RPT-05).
  * 대상은 삭제·완료되지 않았고 기준일이 현재 여행 기간 안인 여행이다. 여행 행을 잠근 뒤
  * 같은 날짜의 daily 리포트가 이미 있으면 다시 만들지 않는다(재실행 멱등).
+ * 리포트와 인앱 알림은 같은 트랜잭션에서 저장한다.
  */
 @Service
 public class DailyReportService {
@@ -29,6 +30,7 @@ public class DailyReportService {
     private final ReportRepository reportRepository;
     private final TripRepository tripRepository;
     private final ReportCalculator calculator;
+    private final ReportNotificationGenerator notificationGenerator;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactions;
     private final Clock clock;
@@ -37,12 +39,14 @@ public class DailyReportService {
             ReportRepository reportRepository,
             TripRepository tripRepository,
             ReportCalculator calculator,
+            ReportNotificationGenerator notificationGenerator,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.reportRepository = reportRepository;
         this.tripRepository = tripRepository;
         this.calculator = calculator;
+        this.notificationGenerator = notificationGenerator;
         this.objectMapper = objectMapper;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -93,6 +97,7 @@ public class DailyReportService {
         }
         long reportId = reportRepository.insert(
                 tripId, "daily", reportDate, trip.version(), snapshot, clock.instant());
+        notificationGenerator.createFor(reportId, trip, summary);
         return Optional.of(new GeneratedReport(reportId, trip, summary));
     }
 
