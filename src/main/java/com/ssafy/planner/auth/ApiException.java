@@ -2,7 +2,7 @@ package com.ssafy.planner.auth;
 
 import org.springframework.http.HttpStatus;
 
-class ApiException extends RuntimeException {
+public class ApiException extends RuntimeException {
     private final HttpStatus status;
     private final String code;
     private final String title;
@@ -21,19 +21,19 @@ class ApiException extends RuntimeException {
         this.retryAfterSeconds = retryAfterSeconds;
     }
 
-    static ApiException badRequest(String code, String detail) {
+    public static ApiException badRequest(String code, String detail) {
         return new ApiException(HttpStatus.BAD_REQUEST, code, "Invalid request", detail, 0);
     }
 
-    static ApiException conflict(String code, String detail) {
+    public static ApiException conflict(String code, String detail) {
         return new ApiException(HttpStatus.CONFLICT, code, "Conflict", detail, 0);
     }
 
-    static ApiException unauthorized() {
+    public static ApiException unauthorized() {
         return new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Unauthorized", "로그인이 필요합니다.", 0);
     }
 
-    static ApiException invalidCredentials() {
+    public static ApiException invalidCredentials() {
         return new ApiException(
                 HttpStatus.UNAUTHORIZED,
                 "INVALID_CREDENTIALS",
@@ -42,11 +42,11 @@ class ApiException extends RuntimeException {
                 0);
     }
 
-    static ApiException forbidden(String code, String detail) {
+    public static ApiException forbidden(String code, String detail) {
         return new ApiException(HttpStatus.FORBIDDEN, code, "Forbidden", detail, 0);
     }
 
-    static ApiException rateLimited(long retryAfterSeconds) {
+    public static ApiException rateLimited(long retryAfterSeconds) {
         return new ApiException(
                 HttpStatus.TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
@@ -55,19 +55,46 @@ class ApiException extends RuntimeException {
                 retryAfterSeconds);
     }
 
-    HttpStatus status() {
+    public HttpStatus status() {
         return status;
     }
 
-    String code() {
+    public String code() {
         return code;
     }
 
-    String title() {
+    public String title() {
         return title;
     }
 
-    long retryAfterSeconds() {
+    public long retryAfterSeconds() {
         return retryAfterSeconds;
+    }
+
+    public static ApiException preconditionRequired() {
+        return new ApiException(
+                HttpStatus.PRECONDITION_REQUIRED,
+                "PRECONDITION_REQUIRED",
+                "Precondition required",
+                "최신 리소스 버전을 나타내는 If-Match 헤더가 필요합니다.",
+                0);
+    }
+
+    public static ApiException preconditionFailed() {
+        return new ApiException(
+                HttpStatus.PRECONDITION_FAILED,
+                "VERSION_CONFLICT",
+                "Precondition failed",
+                "리소스가 변경되었습니다. 최신 정보를 다시 불러와 주세요.",
+                0);
+    }
+
+    public static ApiException notFound() {
+        return new ApiException(
+                HttpStatus.NOT_FOUND,
+                "RESOURCE_NOT_FOUND",
+                "Not found",
+                "요청한 리소스를 찾을 수 없습니다.",
+                0);
     }
 }

@@ -2,7 +2,7 @@ package com.ssafy.planner.auth;
 
 import java.net.URI;
 
-record ProblemResponse(
+public record ProblemResponse(
         URI type,
         String title,
         int status,
@@ -10,7 +10,7 @@ record ProblemResponse(
         String instance,
         String code,
         String traceId) {
-    static ProblemResponse of(
+    public static ProblemResponse of(
             int status,
             String title,
             String detail,

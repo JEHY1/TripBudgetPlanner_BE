@@ -17,9 +17,6 @@ record UserAccount(long id, String loginId, String passwordHash, String nickname
 record UserResponse(String id, String loginId, String nickname) {
 }
 
-record AuthPrincipal(long userId) {
-}
-
 record RefreshSession(
         long id,
         long userId,
