@@ -1,0 +1,129 @@
+package com.ssafy.planner.controller;
+
+import com.ssafy.planner.model.UserAccount;
+import com.ssafy.planner.security.JwtService;
+
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 로컬 DB(local 개발 DB)에 대해 API 계약을 확인하는 통합 테스트 공통 준비.
+ * 테스트가 만든 사용자와 그 하위 데이터는 끝나면 지운다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+abstract class ApiIntegrationTestSupport {
+    @Autowired
+    protected MockMvc mockMvc;
+
+    @Autowired
+    protected JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private JwtService jwtService;
+
+    protected long userId;
+    protected long otherUserId;
+    protected String bearer;
+    protected String otherBearer;
+
+    @BeforeEach
+    void createUsers() {
+        userId = insertUser();
+        otherUserId = insertUser();
+        bearer = "Bearer " + jwtService.issue(new UserAccount(userId, "it", "x", "it")).value();
+        otherBearer = "Bearer " + jwtService.issue(new UserAccount(otherUserId, "it2", "x", "it2")).value();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        for (long id : new long[] {userId, otherUserId}) {
+            String trips = "SELECT id FROM trips WHERE user_id = " + id;
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM notification_preferences WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM idempotency_operations WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM receipts WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM reports WHERE trip_id IN (" + trips + ")");
+            jdbcTemplate.update("DELETE FROM expenses WHERE trip_id IN (" + trips + ")");
+            jdbcTemplate.update("DELETE FROM trip_common_budgets WHERE trip_id IN (" + trips + ")");
+            jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (" + trips + ")");
+            jdbcTemplate.update("DELETE FROM trips WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);
+        }
+    }
+
+    protected long insertUser() {
+        String loginId = "it-" + UUID.randomUUID();
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbcTemplate.update(
+                "INSERT INTO users (login_id, password_hash, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                loginId, "not-a-real-hash", "it", now, now);
+        return jdbcTemplate.queryForObject("SELECT id FROM users WHERE login_id = ?", Long.class, loginId);
+    }
+
+    /** 예산 50000(최초 50000) 여행. 시작했으면 최초 계획을 고정한 상태로 만든다. */
+    protected long insertTrip(long ownerId, LocalDate startDate, LocalDate endDate) {
+        return insertTrip(ownerId, startDate, endDate, 50_000L);
+    }
+
+    protected long insertTrip(long ownerId, LocalDate startDate, LocalDate endDate, Long budget) {
+        Timestamp now = Timestamp.from(Instant.now());
+        String name = "it-" + UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                INSERT INTO trips (user_id, name, start_date, end_date, budget, initial_budget,
+                                   initial_plan_frozen_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ownerId, name, Date.valueOf(startDate), Date.valueOf(endDate), budget, budget,
+                startDate.isAfter(today()) ? null : now, now, now);
+        return jdbcTemplate.queryForObject("SELECT id FROM trips WHERE name = ?", Long.class, name);
+    }
+
+    protected long insertPlace(long tripId, String name, Long plannedCost) {
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbcTemplate.update(
+                """
+                INSERT INTO trip_places (trip_id, attraction_id, name, planned_cost, created_at, updated_at)
+                VALUES (?, NULL, ?, ?, ?, ?)
+                """,
+                tripId, name, plannedCost, now, now);
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM trip_places WHERE trip_id = ? AND name = ?", Long.class, tripId, name);
+    }
+
+    protected long insertExpense(long tripId, Long tripPlaceId, String category, long amount, LocalDate spentOn) {
+        Timestamp now = Timestamp.from(Instant.now());
+        String memo = "it-" + UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                INSERT INTO expenses (trip_id, trip_place_id, category, amount, spent_on, memo, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                tripId, tripPlaceId, category, amount, Date.valueOf(spentOn), memo, now, now);
+        return jdbcTemplate.queryForObject("SELECT id FROM expenses WHERE memo = ?", Long.class, memo);
+    }
+
+    protected long tripVersion(long tripId) {
+        return jdbcTemplate.queryForObject("SELECT data_version FROM trips WHERE id = ?", Long.class, tripId);
+    }
+
+    protected static String quoted(long version) {
+        return "\"" + version + "\"";
+    }
+
+    protected static LocalDate today() {
+        return LocalDate.now(ZoneId.of("Asia/Seoul"));
+    }
+}

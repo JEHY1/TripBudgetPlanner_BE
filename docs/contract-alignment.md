@@ -169,9 +169,30 @@
 - 일정 자유 변경(D4): `409 TRIP_DATES_LOCKED` 제거. 방문일 충돌은 `409 TRIP_DATES_CONFLICT_WITH_VISITS`로 전체 거부 유지, 시작 전 완료 금지(`TRIP_NOT_STARTED`) 유지. 일정 변경 뒤 미고정 여행의 새 시작일이 오늘 이전이면 같은 요청에서 고정
 - 관광지 인증(D2): `GET /attractions`, `GET /attractions/{attractionId}` 구현, 인증 필수. `GET /attraction-types`는 openapi대로 공개
 
+**반영 완료**(예산 PR, migration 없음)
+
+- `GET/PUT /trips/{tripId}/budget`, `PUT /trips/{tripId}/places/{tripPlaceId}/budget`(E1, E2, E4, D4): trip version `If-Match`, 완료 여행 409, 삭제된 여행 404. 예산 값이 바뀌면 `trips.budget_version` 증가
+
+**반영 완료**(소비 PR, migration 없음)
+
+- `GET/POST /trips/{tripId}/expenses`, `GET/PATCH/DELETE /trips/{tripId}/expenses/{expenseId}`(F1~F3, F5): 소비 version `If-Match`, `Idempotency-Key`(scope `expense.create:trip:{tripId}`), 미래 날짜 `400 EXPENSE_DATE_IN_FUTURE`, 다른 여행·제거된 장소 `400 INVALID_TRIP_PLACE`, 완료 여행 409, 삭제된 여행 404
+
+**반영 완료**(리포트 PR, migration 없음)
+
+- `GET /trips/{tripId}/reports/summary`, `/reports/daily`, `/reports`(H1~H3, D7): 소비 원장 실시간 집계, 기간 외 `outsideTrip` 행, 권장액(asOf 당일 포함). 23:00 Asia/Seoul 스케줄러가 삭제·완료되지 않은 기간 내 여행의 daily 스냅샷을 날짜당 한 번 저장. final 리포트 생성 시점은 문서에 없어 만들지 않음
+
+**반영 완료**(영수증 PR, migration 없음)
+
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR·이미지 저장소는 인터페이스와 로컬 구현만 있음(외부 공급자 미정)
+
+**반영 완료**(알림 PR, migration 없음)
+
+- `GET /notifications`(opaque cursor), `GET /notifications/{id}`, `PATCH /notifications/{id}/read`, `GET/PUT /users/me/notification-preferences`(J1): 23:00 일일 리포트와 같은 트랜잭션에서 `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 dedupe key로 한 번만 생성. 삭제된 여행은 리포트 대상에서 빠지므로 알림도 만들지 않음
+
 **남은 후속**
 
-- 예산, 장소 예산, 소비, 리포트, 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- `GET /idempotency-operations/{key}`, 운영자 `admin/batches` API: 아직 컨트롤러 없음(openapi가 계약 목표)
+- final 리포트 생성 시점, 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록
 
