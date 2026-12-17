@@ -207,7 +207,7 @@
 
 **반영 완료**(영수증 PR, migration 없음)
 
-- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR·이미지 저장소는 인터페이스와 로컬 구현만 있음(외부 공급자 미정)
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스와 로컬 구현만 있음(외부 공급자 미정). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
 
 **반영 완료**(알림 PR, migration 없음)
 

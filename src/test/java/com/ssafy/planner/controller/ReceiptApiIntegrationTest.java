@@ -68,6 +68,10 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
         assertEquals(1L, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM receipts WHERE trip_id = ?", Long.class, tripId));
+        // 객체 키에는 사용자·여행 식별자가 없고 receipts/ prefix(수명 주기 규칙 대상) 아래 무작위 이름만 쓴다.
+        String storedKey = jdbcTemplate.queryForObject("SELECT storage_key FROM receipts WHERE trip_id = ?", String.class, tripId);
+        assertTrue(
+                storedKey.matches("receipts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png"), storedKey);
 
         awaitStatus(location, "REVIEW_REQUIRED");
         mockMvc.perform(get(location).header(HttpHeaders.AUTHORIZATION, bearer))

@@ -16,6 +16,10 @@ ssafy:
     allowed-origins: ${AUTH_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
     refresh-cookie-secure: ${REFRESH_COOKIE_SECURE:false}
     refresh-cookie-same-site: ${REFRESH_COOKIE_SAME_SITE:Lax}
+  receipt:
+    storage:
+      # 로컬 개발은 파일 저장소가 기본값. MinIO 등으로 S3 구현을 시험할 때만 RECEIPT_STORAGE_TYPE=s3
+      type: ${RECEIPT_STORAGE_TYPE:local}
   local-seed:
     # attractions 테이블이 비어 있을 때만 테스트용 관광지·지역·유형을 넣는다(db/local-seed).
     enabled: ${LOCAL_SEED_ENABLED:true}

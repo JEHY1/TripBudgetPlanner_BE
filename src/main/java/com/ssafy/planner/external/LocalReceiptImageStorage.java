@@ -6,15 +6,15 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Optional;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
-/** 로컬 개발용 파일 시스템 저장소. `ssafy.receipt.storage-dir` 아래에 키 경로 그대로 저장한다. */
-@Component
+/**
+ * 로컬 개발용 파일 시스템 저장소. `ssafy.receipt.storage-dir` 아래에 키 경로 그대로 저장한다.
+ * `ssafy.receipt.storage.type=local`(기본값)일 때 {@code ReceiptStorageConfiguration}이 만든다.
+ */
 public class LocalReceiptImageStorage implements ReceiptImageStorage {
     private final Path root;
 
-    LocalReceiptImageStorage(@Value("${ssafy.receipt.storage-dir}") String root) {
+    public LocalReceiptImageStorage(String root) {
         this.root = Path.of(root).toAbsolutePath().normalize();
     }
 

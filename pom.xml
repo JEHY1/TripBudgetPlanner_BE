@@ -40,6 +40,11 @@
         <!-- JSTL API 및 구현체 버전 -->
         <jakarta-jstl-api.version>3.0.2</jakarta-jstl-api.version>
         <jakarta-jstl-impl.version>3.0.1</jakarta-jstl-impl.version>
+
+        <!-- 영수증 이미지 저장소(S3 호환) AWS SDK for Java v2 -->
+        <aws-sdk.version>2.61.2</aws-sdk.version>
+        <!-- 테스트용 인프로세스 S3 호환 목(Spring Boot 4.1 기반) -->
+        <s3mock.version>5.2.3</s3mock.version>
     </properties>
 
     <dependencies>
@@ -200,6 +205,22 @@
         </dependency>
 
         <!-- ========================================================= -->
+        <!-- Object Storage                                             -->
+        <!-- ========================================================= -->
+
+        <!-- 영수증 이미지 S3 호환 저장소(AWS S3, NCP Object Storage 등). 동기 Apache HTTP 클라이언트만 사용 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- ========================================================= -->
         <!-- Monitoring / Observability                                 -->
         <!-- ========================================================= -->
 
@@ -253,6 +274,14 @@
             <artifactId>spring-boot-starter-security-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- S3 호환 목 서버(JUnit 5 확장, 인프로세스 실행). 실제 AWS를 호출하지 않는다 -->
+        <dependency>
+            <groupId>com.adobe.testing</groupId>
+            <artifactId>s3mock-junit5</artifactId>
+            <version>${s3mock.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <!-- Spring AI 라이브러리 버전을 한곳에서 관리 -->
@@ -262,6 +291,13 @@
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
                 <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
