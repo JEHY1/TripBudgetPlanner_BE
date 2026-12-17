@@ -18,6 +18,7 @@
 
 - 불일치·모호 항목: **54건** (인증 5, 공통 규약 11, 여행 7, 장소 5, 예산 5, 소비 5, 관광정보 5, 리포트 4, 영수증 4, 알림 1, 기타 2)
 - "결정 필요"(요구사항에 근거가 없는 정책): **8건**(D8은 D4 결정 중 추가). 2026-12-17에 8건 모두 확정
+- 구현 단계 추가 결정 **4건**(D9~D12: 소비 장소 이름 스냅샷, 영수증 목록 API, final 리포트 생성 시점, 예산 초과 기준). 2026-12-17 확정·반영(11.2절)
 - 주요 항목
   1. 버전 충돌 응답이 문서마다 409/412로 달랐음. 구현대로 `412 VERSION_CONFLICT`, If-Match 누락은 `428 PRECONDITION_REQUIRED`로 통일하고, 버전 기반 쓰기는 모두 If-Match 필수로 정함.
   2. 예산 조회·저장 스키마(`initialAllocation`/`currentAllocation`, 자유 형식 `allocations`)가 너무 모호해 FE 예산 화면을 그릴 수 없었음. 장소별·공통비용별 행 구조로 구체화함.
@@ -42,14 +43,14 @@
 | # | 항목 | BE 문서 | FE 문서 | 요구사항 근거 | 결정안 | 수정할 쪽 |
 |---|---|---|---|---|---|---|
 | B1 | 버전 충돌 상태 코드 | 계약 문서: "412(프로젝트 표준이 409면 409)". 오류표: `VERSION_CONFLICT 409/412`. 구현: `412 VERSION_CONFLICT`, 누락 시 `428 PRECONDITION_REQUIRED` | 계약 문서 같음 | NFR-REL-01 | `412 VERSION_CONFLICT`, `428 PRECONDITION_REQUIRED`로 확정. 잘못된 형식은 `400 INVALID_IF_MATCH` | BE, FE문서 |
-| B2 | If-Match 필수 여부 | Trip PATCH, 장소 PATCH만 필수. 예산 PUT, 장소 DELETE, 소비 PATCH/DELETE는 선택. 장소 예산 PUT은 헤더 자체가 없음. 구현: 장소 DELETE도 필수 | 계약 문서: "If-Match 또는 body version" | NFR-REL-01, FR-EXP-05 | 버전이 있는 쓰기는 모두 `If-Match` 헤더 필수(body `version`은 쓰지 않음). trip·장소·예산은 **trip version**, 소비는 **소비 version**. 응답 `ETag`를 다음 `If-Match`에 씀 | BE, FE문서 |
+| B2 | If-Match 필수 여부 | Trip PATCH, 장소 PATCH만 필수. 예산 PUT, 장소 DELETE, 소비 PATCH/DELETE는 선택. 장소 예산 PUT은 헤더 자체가 없음. 구현: 장소 DELETE도 필수 | 계약 문서: "If-Match 또는 body version" | NFR-REL-01, FR-EXP-05 | 버전이 있는 쓰기는 모두 `If-Match` 헤더 필수(body `version`은 쓰지 않음). trip·장소·예산은 **trip version**, 소비는 **소비 version**. 응답 `ETag`를 다음 `If-Match`에 씀. 장소 DELETE는 구현이 헤더 없는 요청을 허용하던 버그를 고쳐 누락 `428`, 불일치 `412`(이미 제거된 장소는 헤더가 있으면 204 유지) | BE, FE문서, BE구현 |
 | B3 | 403과 404 | API 초안: 403 "권한 없음", 404 "없거나 소유 아님". 계약: 타인 리소스는 404 | 같음 | 3.2 권한 원칙 | 타인 리소스는 항상 `404 RESOURCE_NOT_FOUND`. 403은 `CSRF_VALIDATION_FAILED`와 운영자 API에만 씀 | BE, FE문서 |
 | B4 | 422 사용 여부 | 정의 없음 | 정의 없음 | — | 422는 쓰지 않음. 검증 오류는 모두 400 | BE, FE문서 |
 | B5 | 필드 단위 오류 | `VALIDATION_ERROR`면 "해당 필드 오류 표시"라고 했지만 Problem에 필드 정보가 없음 | 같음 | NFR-A11Y-01(오류 안내) | Problem에 선택 확장 필드 `errors: [{ field, code, message }]` 추가 | BE, FE문서, BE구현 |
 | B6 | 오류 응답 부가 정보 | `RECEIPT_ALREADY_CONFIRMED`는 "기존 expenseId 반환", `IDEMPOTENCY_RESULT_EXPIRED`는 "resource reference 반환"이라고만 함 | 같음 | FR-REC-04, FR-EXP-05 | Problem 확장 필드 `expenseId`, `resourceId`, `resourceLocation`을 해당 코드에서만 씀 | BE, FE문서 |
 | B7 | 401 응답 명세 | openapi 보호 operation 34개에 401이 빠져 있음 | — | FR-AUTH-02 | 모든 보호 operation에 `401` 추가 | BE |
 | B8 | 페이지 범위 초과 | "기본 20/최대 100(조정 가능)". 구현: 범위 밖이면 `400 INVALID_PAGE` | "조정 가능" | NFR-PERF-02 | 보정(clamp)하지 않고 `400 INVALID_PAGE` | BE, FE문서 |
-| B9 | 목록 정렬 | 대부분 정의 없음(관광지는 "제품에서 결정") | 같음 | FR-ATT-02(페이지 이동 일관성) | 클라이언트 `sort` 파라미터는 없음. 여행 `startDate ASC, id ASC`(구현과 같음), 장소 `sortOrder ASC, id ASC`, 소비 `spentOn DESC, createdAt DESC, id DESC`, 관광지 `name ASC, id ASC`, 리포트 이력 `reportDate DESC, id DESC`, 알림 `createdAt DESC, id DESC` | BE, FE문서 |
+| B9 | 목록 정렬 | 대부분 정의 없음(관광지는 "제품에서 결정") | 같음 | FR-ATT-02(페이지 이동 일관성) | 클라이언트 `sort` 파라미터는 없음. 여행 `startDate ASC, id ASC`(구현과 같음), 장소 `sortOrder ASC, id ASC`, 소비 `spentOn DESC, createdAt DESC, id DESC`, 관광지 `name ASC, id ASC`, 리포트 이력 `reportDate DESC, id DESC`, 알림 `createdAt DESC, id DESC`, 영수증 목록 `uploadedAt DESC, id DESC`(D10) | BE, FE문서 |
 | B10 | enum 대소문자 | Trip status `PLANNING/ONGOING/COMPLETED`, category 소문자 | FE 모델: `TripStatus` 소문자, `completed: boolean` | 요구사항 6장은 `planning/ongoing/completed`(상태 이름 정의) | 요구사항 6장은 상태 정의로 보고 wire는 대문자를 유지. 상태(여행·영수증·알림)는 대문자, 분류(category, 공통비용, report kind)는 소문자. FE adapter가 변환 | BE, FE문서, FE코드 |
 | B11 | 완료 여행 쓰기 차단 | 구현: `409 TRIP_COMPLETED`. openapi에는 Trip PATCH 외에 409가 없음 | 언급 없음 | FR-TRIP-03 | 여행 수정, 장소 추가/수정/삭제, 장소 예산, 예산, 소비 생성/수정/삭제, 영수증 업로드/확정은 재개 전까지 `409 TRIP_COMPLETED` | BE, FE문서 |
 
@@ -109,7 +110,7 @@
 
 | # | 항목 | BE 문서 | FE 문서 | 요구사항 근거 | 결정안 | 수정할 쪽 |
 |---|---|---|---|---|---|---|
-| H1 | summary 하위 구조 | `today`, `byCategory`, `byPlace`, `byDay`가 구조 없는 object | 리포트 화면은 유형·장소·일자 차트와 "기간 외" 열이 필요 | FR-RPT-02, FR-TRIP-06, 6장 | `today { date, amount, count, byCategory[] }`, `byCategory[] { category, amount, count }`, `byPlace[] { tripPlaceId, commonCostType, name, amount, count }`(금액 내림차순, 제거된 장소 포함), `byDay[] { date, outsideTrip, amount, count }`(여행 기간 모든 날짜 + 기간 외 1행). 각 그룹 합 = `spentTotal`. `initialBudgetDiff = spentTotal - initialBudget` 추가 | BE, FE문서 |
+| H1 | summary 하위 구조 | `today`, `byCategory`, `byPlace`, `byDay`가 구조 없는 object | 리포트 화면은 유형·장소·일자 차트와 "기간 외" 열이 필요 | FR-RPT-02, FR-TRIP-06, 6장 | `today { date, amount, count, byCategory[] }`, `byCategory[] { category, amount, count }`, `byPlace[] { tripPlaceId, commonCostType, name, amount, count }`(금액 내림차순, 제거된 장소 포함, 공통 비용 행 `name`은 `교통`/`숙박`/`기타` 고정), `byDay[] { date, outsideTrip, amount, count }`(여행 기간 모든 날짜 + 기간 외 1행). 각 그룹 합 = `spentTotal`. `initialBudgetDiff = spentTotal - initialBudget` 추가 | BE, FE문서 |
 | H2 | 권장액 계산 | 6장 식만 있음, 남은 일수와 반올림 정의 없음 | — | 6장, FR-RPT-04 | `remainingDays` = `asOf`부터 `endDate`까지(양끝 포함, 여행 기간으로 제한). `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산이 null이거나 `remainingDays = 0`이면 null. `asOf` 기본값은 Asia/Seoul 오늘. 남은 일수에 `asOf` 당일 포함(결정 D7) | BE, FE문서 |
 | H3 | 저장 스냅샷 구조 | `numericSnapshot`이 자유 object | — | FR-RPT-05 | `numericSnapshot`은 `ReportSummary`와 같은 구조 | BE |
 | H4 | 예산 미정 표시 | null 반환 | FE 리포트/완료 화면은 `initialBudget ?? 0`으로 차이를 계산 | FR-RPT-02(미정을 0원처럼 표시 금지) | FE는 null이면 차이 대신 "미정" 표시(`initialBudgetDiff: null`) | FE코드 |
@@ -148,6 +149,15 @@
 | D7 | 권장액의 남은 일수 | (a) `asOf` 당일 포함. `remainingDays`는 `asOf`부터 `endDate`까지 양끝 포함(여행 기간으로 제한). 23:00 리포트의 당일 권장액 초과 알림(FR-RPT-04)도 당일을 포함한 권장액과 비교 | openapi `remainingDays` 설명, API 초안 |
 | D8 | 일정 변경 시 기간 밖 방문일 | 거부. 저장된 장소의 `visitedOn`이 새 기간 밖이 되는 일정 변경은 `409 TRIP_DATES_CONFLICT_WITH_VISITS`(현재 구현 유지). 방문일을 자동으로 비우지 않으며, 사용자가 방문일을 먼저 비우거나 옮긴 뒤 다시 변경 | openapi Trip PATCH 설명, API 초안(기존 문구 유지) |
 
+### 11.2 구현 단계 추가 확정 (2026-12-17)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D9 | 제거된 장소의 소비 표시 | `Expense.placeName`(nullable) 스냅샷 추가. 소비 생성 시, 그리고 수정에서 `tripPlaceId`를 바꿀 때 연결 장소 이름을 저장한다(장소를 그대로 둔 수정은 기존 스냅샷 유지). 장소가 제거돼도 응답에 남고, 장소 없는 소비는 null. 키워드 검색도 이 스냅샷을 쓴다. migration `V6__add_expense_place_name_snapshot.sql`, 기존 소비는 적용 시점의 장소 이름으로 채움. `GET /places` 설명("제거된 장소는 소비·리포트 응답의 스냅샷으로 표시")과 맞춤 | openapi `Expense`, `GET /places`, 데이터 모델 3.4 |
+| D10 | 영수증 목록 | `GET /trips/{tripId}/receipts` 추가. 소유자만(타인·삭제된 여행 `404`). `status` 필터(반복 또는 쉼표 구분, 잘못된 값 `400 VALIDATION_ERROR` field `status`), 알림과 같은 opaque `cursor` + `limit`(1~100, 기본 20) 규약, 정렬 `uploadedAt DESC, id DESC`. 응답 `ReceiptPage { items: Receipt[], nextCursor }`(기존 `Receipt` 스키마 재사용). 취소·만료 영수증도 필터하지 않으면 포함 | openapi(경로, `ReceiptPage`, 공통 cursor 규칙) |
+| D11 | final 리포트 생성 시점 | 여행 완료(`POST /trips/{tripId}/complete`) 시 같은 트랜잭션에서 만든다. `reportDate`는 완료일(Asia/Seoul), `sourceVersion`은 완료 뒤 trip version, 스냅샷은 그날 기준 `ReportSummary`. 여행마다 한 번만(반복 완료·재개 후 재완료 시 다시 만들지 않음). 시작 전 완료(`409`)는 만들지 않음. 알림은 만들지 않음 | openapi complete·reports 설명, 데이터 모델 3.5 |
+| D12 | 예산 초과 알림 기준 | `BUDGET_EXCEEDED`는 **지출 > 예산**(같으면 만들지 않음, 현재 구현 유지). 80% 알림은 지출 ≥ 예산의 80%. 예산이 null 또는 0이면 예산 알림 없음 | openapi `NotificationType`, 데이터 모델 4.2 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -179,7 +189,7 @@
 
 **반영 완료**(리포트 PR, migration 없음)
 
-- `GET /trips/{tripId}/reports/summary`, `/reports/daily`, `/reports`(H1~H3, D7): 소비 원장 실시간 집계, 기간 외 `outsideTrip` 행, 권장액(asOf 당일 포함). 23:00 Asia/Seoul 스케줄러가 삭제·완료되지 않은 기간 내 여행의 daily 스냅샷을 날짜당 한 번 저장. final 리포트 생성 시점은 문서에 없어 만들지 않음
+- `GET /trips/{tripId}/reports/summary`, `/reports/daily`, `/reports`(H1~H3, D7): 소비 원장 실시간 집계, 기간 외 `outsideTrip` 행, 권장액(asOf 당일 포함). 23:00 Asia/Seoul 스케줄러가 삭제·완료되지 않은 기간 내 여행의 daily 스냅샷을 날짜당 한 번 저장. final 리포트는 이후 결정 D11로 반영(아래)
 
 **반영 완료**(영수증 PR, migration 없음)
 
@@ -189,10 +199,19 @@
 
 - `GET /notifications`(opaque cursor), `GET /notifications/{id}`, `PATCH /notifications/{id}/read`, `GET/PUT /users/me/notification-preferences`(J1): 23:00 일일 리포트와 같은 트랜잭션에서 `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 dedupe key로 한 번만 생성. 삭제된 여행은 리포트 대상에서 빠지므로 알림도 만들지 않음
 
+**반영 완료**(결정 D9~D12 반영 PR, migration `V6__add_expense_place_name_snapshot.sql`)
+
+- `Expense.placeName` 스냅샷(D9): `expenses.place_name VARCHAR(200) NULL` 추가·백필. 소비 생성·수정·영수증 확정이 모두 같은 규칙으로 저장. 키워드 검색은 `place_name` 기준
+- `GET /trips/{tripId}/receipts`(D10): 상태 필터, opaque cursor. 알림과 cursor 형식(`TimeIdCursor`)을 공유
+- final 리포트(D11): `TripService.completeTrip` 트랜잭션 안에서 `FinalReportService.createIfAbsent`(`Propagation.MANDATORY`) 호출
+- 예산 초과 기준(D12): 구현 변경 없음, 경계(지출 = 예산) 테스트와 문서만 추가
+- 버그 수정: `DELETE /trips/{tripId}/places/{tripPlaceId}`가 `If-Match` 없이 성공하던 문제. 이제 누락 `428`, 형식 오류 `400 INVALID_IF_MATCH`, 불일치 `412`(B2)
+- 문서: 리포트 `byPlace` 공통 비용 행 이름(`교통`/`숙박`/`기타`)을 openapi에 명시(H1). 데이터 모델 문서의 Spring Batch 서술을 `@Scheduled` + 여행 행 잠금으로 수정
+
 **남은 후속**
 
 - `GET /idempotency-operations/{key}`, 운영자 `admin/batches` API: 아직 컨트롤러 없음(openapi가 계약 목표)
-- final 리포트 생성 시점, 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
+- 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록
 
@@ -219,3 +238,8 @@
 11. 여행 삭제(D1): `DELETE /trips/{tripId}` + `If-Match`, 204 후 목록·현재 선택 여행에서 제거. 삭제된 여행 ID로 받은 404는 목록 새로고침으로 처리.
 12. 여행 일정 수정(D4): 시작 후에도 수정 가능하게 UI를 열고, `409 TRIP_DATES_CONFLICT_WITH_VISITS`면 기간 밖 방문일을 가진 장소를 안내. 수정 후 기간 밖 소비는 "기간 외"로 표시.
 13. 탐색(D2): 관광지 API도 로그인 후에만 호출하고 401 처리 흐름을 그대로 적용.
+14. 소비(D9): 장소 이름은 `Expense.placeName`으로 표시한다(장소 목록에서 찾지 않음). 제거된 장소의 소비도 이름이 나오며, null이면 공통 비용으로 표시.
+15. 영수증 목록(D10): `GET /trips/{tripId}/receipts?status=...&cursor=...&limit=...`로 목록을 그리고 `nextCursor`가 null일 때까지 이어 받기. 항목은 단건 조회와 같은 `Receipt`.
+16. 완료(D11): 완료 응답 뒤 `GET /trips/{tripId}/reports?kind=final`로 최종 리포트를 읽는다. 재개 후 재완료해도 최초 완료 시점의 리포트 하나만 있다.
+17. 장소 삭제(B2): `DELETE /places/{id}`에 trip version `If-Match`를 반드시 보낸다(없으면 428, 오래된 버전은 412 → 새로 불러온 뒤 재시도).
+18. 예산 초과 표시(D12): 지출이 예산과 같으면 "초과"가 아니다(`spent > budget`일 때만 초과).

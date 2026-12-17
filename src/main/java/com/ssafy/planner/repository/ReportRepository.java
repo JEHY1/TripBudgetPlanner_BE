@@ -127,6 +127,12 @@ public class ReportRepository {
                 args.toArray());
     }
 
+    /** 이 여행에 `kind` 리포트가 하나라도 있으면 true. */
+    public boolean exists(long tripId, String kind) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM reports WHERE trip_id = ? AND kind = ?)", Boolean.class, tripId, kind));
+    }
+
     public long count(long tripId, String kind) {
         Long count = kind == null
                 ? jdbcTemplate.queryForObject("SELECT COUNT(*) FROM reports WHERE trip_id = ?", Long.class, tripId)

@@ -2,6 +2,7 @@ package com.ssafy.planner.service;
 
 import com.ssafy.planner.dto.ReceiptConfirmRequest;
 import com.ssafy.planner.dto.ReceiptConfirmResponse;
+import com.ssafy.planner.dto.ReceiptPageResponse;
 import com.ssafy.planner.dto.ReceiptResponse;
 import com.ssafy.planner.dto.ReceiptSummaryResponse;
 import com.ssafy.planner.exception.ApiException;
@@ -51,6 +52,8 @@ public class ReceiptService {
             "image/jpeg", "jpg",
             "image/png", "png",
             "image/webp", "webp");
+    static final List<String> STATUSES = List.of(
+            "UPLOADED", "PROCESSING", "REVIEW_REQUIRED", "CONFIRMED", "FAILED", "CANCELLED", "EXPIRED");
     private static final List<String> OPEN_STATES = List.of("UPLOADED", "PROCESSING", "REVIEW_REQUIRED", "FAILED");
 
     private final ReceiptRepository repository;
@@ -123,6 +126,35 @@ public class ReceiptService {
                             .header(HttpHeaders.RETRY_AFTER, Integer.toString(POLL_AFTER_SECONDS))
                             .body(toSummary(receipt));
                 });
+    }
+
+    /** 소유자의 영수증 목록(`uploadedAt DESC, id DESC`, opaque cursor). 알림 목록과 같은 cursor/limit 규약. */
+    @Transactional
+    public ReceiptPageResponse list(long userId, long tripId, List<String> statuses, String cursor, int limit) {
+        TimeIdCursor.requireLimit(limit);
+        List<String> statusFilter = statuses == null ? List.of() : statuses.stream().distinct().toList();
+        for (String status : statusFilter) {
+            if (!STATUSES.contains(status)) {
+                throw ApiException.validation(List.of(RequestValues.fieldError(
+                        "status", "INVALID_STATUS", "영수증 상태를 확인해 주세요.")));
+            }
+        }
+        TimeIdCursor after = TimeIdCursor.decodeOrNull(cursor);
+        tripAccess.read(userId, tripId);
+        List<ReceiptRecord> rows = repository.list(
+                tripId,
+                statusFilter,
+                after == null ? null : after.at(),
+                after == null ? null : after.id(),
+                limit + 1);
+        boolean hasMore = rows.size() > limit;
+        List<ReceiptRecord> page = hasMore ? rows.subList(0, limit) : rows;
+        String nextCursor = null;
+        if (hasMore) {
+            ReceiptRecord last = page.get(page.size() - 1);
+            nextCursor = new TimeIdCursor(last.uploadedAt(), last.id()).encode();
+        }
+        return new ReceiptPageResponse(page.stream().map(this::toResponse).toList(), nextCursor);
     }
 
     @Transactional

@@ -10,6 +10,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -63,6 +64,33 @@ public class ReceiptRepository {
                         receiptId)
                 .stream()
                 .findFirst();
+    }
+
+    /**
+     * 여행의 삭제되지 않은 영수증을 `uploadedAt DESC, id DESC`로 돌려준다.
+     * `statuses`가 비어 있으면 상태 조건 없음. `afterUploadedAt`/`afterId`가 있으면 그 항목 다음부터.
+     */
+    public List<ReceiptRecord> list(
+            long tripId, List<String> statuses, Instant afterUploadedAt, Long afterId, int limit) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT " + COLUMNS + " FROM receipts WHERE trip_id = ? AND deleted_at IS NULL");
+        List<Object> args = new ArrayList<>();
+        args.add(tripId);
+        if (!statuses.isEmpty()) {
+            sql.append(" AND status IN (").append(String.join(", ", java.util.Collections.nCopies(statuses.size(), "?")))
+                    .append(")");
+            args.addAll(statuses);
+        }
+        if (afterUploadedAt != null && afterId != null) {
+            sql.append(" AND (uploaded_at < ? OR (uploaded_at = ? AND id < ?))");
+            Timestamp uploadedAt = Timestamp.from(afterUploadedAt);
+            args.add(uploadedAt);
+            args.add(uploadedAt);
+            args.add(afterId);
+        }
+        sql.append(" ORDER BY uploaded_at DESC, id DESC LIMIT ?");
+        args.add(limit);
+        return jdbcTemplate.query(sql.toString(), MAPPER, args.toArray());
     }
 
     public Optional<ReceiptRecord> findById(long receiptId) {

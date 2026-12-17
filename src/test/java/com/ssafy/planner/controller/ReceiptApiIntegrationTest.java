@@ -111,6 +111,7 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
                         .andExpect(jsonPath("$.receipt.confirmedAt").isNotEmpty())
                         .andExpect(jsonPath("$.expense.amount").value(24000))
                         .andExpect(jsonPath("$.expense.tripPlaceId").value(Long.toString(placeId)))
+                        .andExpect(jsonPath("$.expense.placeName").value("Market"))
                         .andExpect(jsonPath("$.expense.memo").value("영수증 기록"))
                         .andReturn().getResponse().getContentAsString(),
                 "$.expense.id");
@@ -206,6 +207,84 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
         jdbcTemplate.update("UPDATE trips SET deleted_at = NOW(3) WHERE id = ?", tripId);
         mockMvc.perform(get(other).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listReceiptsFiltersByStatusAndPagesWithCursor() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        java.time.Instant base = java.time.Instant.parse("2026-12-01T00:00:00Z");
+        long oldest = insertReceipt(tripId, "FAILED", base, false);
+        long tiedLow = insertReceipt(tripId, "REVIEW_REQUIRED", base.plusSeconds(60), false);
+        long tiedHigh = insertReceipt(tripId, "CANCELLED", base.plusSeconds(60), false);
+        long newest = insertReceipt(tripId, "REVIEW_REQUIRED", base.plusSeconds(120), false);
+        insertReceipt(tripId, "REVIEW_REQUIRED", base.plusSeconds(180), true);
+        String path = "/api/v1/trips/" + tripId + "/receipts";
+
+        String first = mockMvc.perform(get(path).param("limit", "2").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(Long.toString(newest)))
+                .andExpect(jsonPath("$.items[0].tripId").value(Long.toString(tripId)))
+                .andExpect(jsonPath("$.items[0].status").value("REVIEW_REQUIRED"))
+                .andExpect(jsonPath("$.items[0].possibleDuplicate").isBoolean())
+                .andExpect(jsonPath("$.items[1].id").value(Long.toString(tiedHigh)))
+                .andExpect(jsonPath("$.nextCursor").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+        mockMvc.perform(get(path).param("limit", "2").param("cursor", cursor)
+                        .header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(Long.toString(tiedLow)))
+                .andExpect(jsonPath("$.items[1].id").value(Long.toString(oldest)))
+                .andExpect(jsonPath("$.nextCursor").isEmpty());
+
+        mockMvc.perform(get(path).param("status", "REVIEW_REQUIRED").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(Long.toString(newest)))
+                .andExpect(jsonPath("$.items[1].id").value(Long.toString(tiedLow)));
+        mockMvc.perform(get(path).param("status", "FAILED", "CANCELLED").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(Long.toString(tiedHigh)))
+                .andExpect(jsonPath("$.items[1].id").value(Long.toString(oldest)));
+
+        mockMvc.perform(get(path).param("status", "FAILED,CANCELLED").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items.length()").value(2));
+
+        mockMvc.perform(get(path).param("status", "DELETED").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errors[0].field").value("status"));
+        mockMvc.perform(get(path).param("limit", "101").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("limit"));
+        mockMvc.perform(get(path).param("limit", "0").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get(path).param("cursor", "!!").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].code").value("INVALID_CURSOR"));
+
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isNotFound());
+        jdbcTemplate.update("UPDATE trips SET deleted_at = NOW(3) WHERE id = ?", tripId);
+        mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNotFound());
+    }
+
+    private long insertReceipt(long tripId, String status, java.time.Instant uploadedAt, boolean deleted) {
+        String storageKey = "it/" + UUID.randomUUID();
+        byte[] sha = new byte[32];
+        new java.security.SecureRandom().nextBytes(sha);
+        java.sql.Timestamp at = java.sql.Timestamp.from(uploadedAt);
+        jdbcTemplate.update(
+                """
+                INSERT INTO receipts (user_id, trip_id, storage_key, mime_type, file_size, content_sha256, status,
+                                      uploaded_at, image_expires_at, deleted_at)
+                VALUES (?, ?, ?, 'image/png', 10, ?, ?, ?, ?, ?)
+                """,
+                userId, tripId, storageKey, sha, status, at, at, deleted ? at : null);
+        return jdbcTemplate.queryForObject("SELECT id FROM receipts WHERE storage_key = ?", Long.class, storageKey);
     }
 
     private String uploadReady(long tripId) throws Exception {

@@ -131,6 +131,50 @@ class TripContractIntegrationTest {
     }
 
     @Test
+    void removeTripPlaceRequiresIfMatch() throws Exception {
+        long tripId = insertTrip(userId, today(), today().plusDays(1));
+        long placeId = insertPlace(tripId, "Remove me");
+        long completedPlaceId = insertPlace(tripId, "Keep me");
+        String path = "/api/v1/trips/" + tripId + "/places/" + placeId;
+        long version = currentVersion(tripId);
+
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer).header(HttpHeaders.IF_MATCH, "1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IF_MATCH"));
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.IF_MATCH, "\"" + (version + 5) + "\""))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, otherBearer)
+                        .header(HttpHeaders.IF_MATCH, "\"" + version + "\""))
+                .andExpect(status().isNotFound());
+        org.junit.jupiter.api.Assertions.assertNull(jdbcTemplate.queryForObject(
+                "SELECT removed_at FROM trip_places WHERE id = ?", Timestamp.class, placeId));
+
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.IF_MATCH, "\"" + version + "\""))
+                .andExpect(status().isNoContent())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.ETAG, "\"" + (version + 1) + "\""));
+        // 이미 제거된 장소의 재시도는 204를 유지하지만 If-Match 헤더는 여전히 필요하다.
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.IF_MATCH, "\"" + version + "\""))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isPreconditionRequired());
+
+        jdbcTemplate.update("UPDATE trips SET completed_at = NOW(3) WHERE id = ?", tripId);
+        mockMvc.perform(delete("/api/v1/trips/" + tripId + "/places/" + completedPlaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.IF_MATCH, "\"" + currentVersion(tripId) + "\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRIP_COMPLETED"));
+    }
+
+    @Test
     void startedTripDatesCanBeChangedAndTripStatusIsRecomputed() throws Exception {
         long tripId = insertTrip(userId, today(), today().plusDays(2));
 
@@ -208,6 +252,22 @@ class TripContractIntegrationTest {
                 ownerId, name, Date.valueOf(startDate), Date.valueOf(endDate),
                 startDate.isAfter(today()) ? null : now, now, now);
         return jdbcTemplate.queryForObject("SELECT id FROM trips WHERE name = ?", Long.class, name);
+    }
+
+    private long insertPlace(long tripId, String name) {
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbcTemplate.update(
+                """
+                INSERT INTO trip_places (trip_id, attraction_id, name, created_at, updated_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                tripId, name, now, now);
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM trip_places WHERE trip_id = ? AND name = ?", Long.class, tripId, name);
+    }
+
+    private long currentVersion(long tripId) {
+        return jdbcTemplate.queryForObject("SELECT data_version FROM trips WHERE id = ?", Long.class, tripId);
     }
 
     private static LocalDate today() {

@@ -117,10 +117,11 @@ public class ExpenseService {
      */
     public ExpenseRecord insertValidated(TripRecord trip, ExpenseInput input) {
         requireNotFuture(input.spentOn());
-        requireActivePlace(trip.id(), input.tripPlaceId());
+        String placeName = activePlaceName(trip.id(), input.tripPlaceId());
         long id = repository.insert(
                 trip.id(),
                 input.tripPlaceId(),
+                placeName,
                 input.category(),
                 input.amount(),
                 input.spentOn(),
@@ -164,9 +165,10 @@ public class ExpenseService {
         if (request.spentOn() != null) {
             requireNotFuture(spentOn);
         }
-        if (!Objects.equals(tripPlaceId, current.tripPlaceId())) {
-            requireActivePlace(tripId, tripPlaceId);
-        }
+        // 장소를 바꿀 때만 새 장소 이름으로 스냅샷을 갱신한다. 그대로면 기존 스냅샷을 유지한다.
+        String placeName = Objects.equals(tripPlaceId, current.tripPlaceId())
+                ? current.placeName()
+                : activePlaceName(tripId, tripPlaceId);
         boolean changed = !Objects.equals(tripPlaceId, current.tripPlaceId())
                 || !category.equals(current.category())
                 || amount != current.amount()
@@ -176,7 +178,8 @@ public class ExpenseService {
             return toResponse(current);
         }
         Instant now = clock.instant();
-        if (repository.update(tripId, expenseId, expectedVersion, tripPlaceId, category, amount, spentOn, memo, now)
+        if (repository.update(
+                tripId, expenseId, expectedVersion, tripPlaceId, placeName, category, amount, spentOn, memo, now)
                 != 1) {
             throw ApiException.preconditionFailed();
         }
@@ -274,10 +277,14 @@ public class ExpenseService {
         }
     }
 
-    private void requireActivePlace(long tripId, Long tripPlaceId) {
-        if (tripPlaceId != null && !repository.isActivePlace(tripId, tripPlaceId)) {
-            throw ApiException.badRequest("INVALID_TRIP_PLACE", "이 여행에 저장된 장소를 선택해 주세요.");
+    /** 장소 없는 소비면 null. 이 여행의 제거되지 않은 장소가 아니면 400 `INVALID_TRIP_PLACE`. */
+    private String activePlaceName(long tripId, Long tripPlaceId) {
+        if (tripPlaceId == null) {
+            return null;
         }
+        return repository.findActivePlaceName(tripId, tripPlaceId)
+                .orElseThrow(() -> ApiException.badRequest(
+                        "INVALID_TRIP_PLACE", "이 여행에 저장된 장소를 선택해 주세요."));
     }
 
     private static LocalDate optionalDateParam(
@@ -299,6 +306,7 @@ public class ExpenseService {
                 Long.toString(expense.id()),
                 Long.toString(expense.tripId()),
                 expense.tripPlaceId() == null ? null : Long.toString(expense.tripPlaceId()),
+                expense.placeName(),
                 expense.receiptId() == null ? null : Long.toString(expense.receiptId()),
                 expense.category(),
                 expense.amount(),

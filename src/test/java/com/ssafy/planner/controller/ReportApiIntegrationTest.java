@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -157,6 +158,52 @@ class ReportApiIntegrationTest extends ApiIntegrationTestSupport {
         mockMvc.perform(get(base).param("page", "-1").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_PAGE"));
+    }
+
+    @Test
+    void completingTripCreatesFinalReportOnce() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(2), today());
+        insertExpense(tripId, null, "food", 7_000, today().minusDays(1));
+        String trip = "/api/v1/trips/" + tripId;
+        String reports = trip + "/reports";
+
+        mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        long completedVersion = tripVersion(tripId);
+        mockMvc.perform(get(reports).param("kind", "final").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].kind").value("final"))
+                .andExpect(jsonPath("$.items[0].reportDate").value(today().toString()))
+                .andExpect(jsonPath("$.items[0].sourceVersion").value(completedVersion))
+                .andExpect(jsonPath("$.items[0].numericSnapshot.asOf").value(today().toString()))
+                .andExpect(jsonPath("$.items[0].numericSnapshot.spentTotal").value(7000));
+
+        // 반복 완료, 재개 뒤 다시 완료해도 final 리포트는 하나뿐이다.
+        mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(trip + "/reopen").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        insertExpense(tripId, null, "food", 1_000, today());
+        mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM reports WHERE trip_id = ? AND kind = 'final'", Long.class, tripId));
+        mockMvc.perform(get(reports).param("kind", "final").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items[0].numericSnapshot.spentTotal").value(7000));
+    }
+
+    @Test
+    void rejectedCompletionCreatesNoFinalReport() throws Exception {
+        long tripId = insertTrip(userId, today().plusDays(1), today().plusDays(2));
+
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRIP_NOT_STARTED"));
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/complete").header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isNotFound());
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM reports WHERE trip_id = ?", Long.class, tripId));
     }
 
     @Test

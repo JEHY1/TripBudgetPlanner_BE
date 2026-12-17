@@ -215,6 +215,50 @@ class ExpenseApiIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     @Test
+    void expenseKeepsPlaceNameSnapshotAfterPlaceRemoval() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long gyeongbok = insertPlace(tripId, "Gyeongbokgung", null);
+        long namsan = insertPlace(tripId, "Namsan Tower", null);
+        String path = "/api/v1/trips/" + tripId + "/expenses";
+
+        String created = mockMvc.perform(postJson(path, bearer, newKey(),
+                        "{\"tripPlaceId\":\"" + gyeongbok + "\",\"category\":\"admission\",\"amount\":3000,"
+                                + "\"spentOn\":\"" + today() + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.placeName").value("Gyeongbokgung"))
+                .andReturn().getResponse().getHeader(HttpHeaders.LOCATION);
+        mockMvc.perform(postJson(path, bearer, newKey(),
+                        "{\"tripPlaceId\":null,\"category\":\"transport\",\"amount\":1500,"
+                                + "\"spentOn\":\"" + today() + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.placeName").isEmpty());
+
+        // 장소를 제거해도 소비 응답과 키워드 검색에 이름이 남는다.
+        mockMvc.perform(delete("/api/v1/trips/" + tripId + "/places/" + gyeongbok)
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.IF_MATCH, quoted(tripVersion(tripId))))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(created).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.tripPlaceId").value(Long.toString(gyeongbok)))
+                .andExpect(jsonPath("$.placeName").value("Gyeongbokgung"));
+        mockMvc.perform(get(path).param("keyword", "gyeongbok").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].placeName").value("Gyeongbokgung"));
+
+        // 장소 없이 바꾸지 않은 수정은 스냅샷을 유지하고, 장소를 바꾸면 새 이름, null이면 null.
+        mockMvc.perform(patchJson(created, bearer, "\"0\"", "{\"amount\":3500}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placeName").value("Gyeongbokgung"));
+        mockMvc.perform(patchJson(created, bearer, "\"1\"", "{\"tripPlaceId\":\"" + namsan + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placeName").value("Namsan Tower"));
+        mockMvc.perform(patchJson(created, bearer, "\"2\"", "{\"tripPlaceId\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tripPlaceId").isEmpty())
+                .andExpect(jsonPath("$.placeName").isEmpty());
+    }
+
+    @Test
     void deletedTripHidesExpenses() throws Exception {
         long tripId = insertTrip(userId, today().minusDays(1), today());
         long expenseId = insertExpense(tripId, null, "food", 1_000, today());
