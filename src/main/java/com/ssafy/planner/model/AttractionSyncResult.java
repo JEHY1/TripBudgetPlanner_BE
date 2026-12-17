@@ -37,7 +37,11 @@ public record AttractionSyncResult(
             int readCount,
             int writeCount,
             int skipCount,
+            int deactivatedCount,
             String errorCode) {
+        public ScopeResult(String scopeKey, ScopeStatus status, int readCount, int writeCount, int skipCount, String errorCode) {
+            this(scopeKey, status, readCount, writeCount, skipCount, 0, errorCode);
+        }
     }
 
     public int readCount() {
@@ -46,6 +50,10 @@ public record AttractionSyncResult(
 
     public int writeCount() {
         return scopes.stream().mapToInt(ScopeResult::writeCount).sum();
+    }
+
+    public int deactivatedCount() {
+        return scopes.stream().mapToInt(ScopeResult::deactivatedCount).sum();
     }
 
     public int skipCount() {

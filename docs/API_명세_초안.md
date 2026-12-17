@@ -164,10 +164,8 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | GET | `/attractions/{attractionId}` | 필요 | 관광지 상세 |
 | GET | `/regions` | 공개 | 지역 선택 목록 |
 | GET | `/attraction-types` | 공개 | 카테고리 목록 |
-| GET | `/admin/batches/attractions/latest` | 운영자 | 마지막 동기화 상태 확인 |
-| POST | `/admin/batches/attractions` | 운영자 | 수동 동기화 실행 요청 |
 
-외부 TourAPI 호출은 서버 내부 Batch/서비스만 수행한다. 관광지 응답은 `id`, `externalContentId`, `name`, `description`(소개, 없으면 null), `regionId`, `typeId`(nullable), `address`, `imageUrl`을 포함한다. 검색은 `isActive=true` 데이터에 한정하고 `page` 0부터, `size` 기본 20/최대 100이다. 정렬은 `name ASC, id ASC`로 고정한다. `keyword`는 앞뒤 공백을 제거한 뒤 이름 부분 일치(대소문자 무시)로 검색하며 빈 값은 무시한다. 장소 유형 필터 값은 `GET /attraction-types`의 `id`를 쓴다.
+외부 TourAPI 호출은 서버 내부 스케줄러/서비스만 수행한다. 비활성 관광지(원본 비표출·삭제)는 검색에서 빠지고 상세·담기는 404이며, 저장된 여행 장소는 스냅샷을 유지한다. 관광정보·이미지를 보여 주는 화면에는 `관광정보 출처: 한국관광공사(TourAPI)`를 표시한다(데이터 모델 4.1, 결정 D14·D15). 관광지 응답은 `id`, `externalContentId`, `name`, `description`(소개, 없으면 null), `regionId`, `typeId`(nullable), `address`, `imageUrl`을 포함한다. 검색은 `isActive=true` 데이터에 한정하고 `page` 0부터, `size` 기본 20/최대 100이다. 정렬은 `name ASC, id ASC`로 고정한다. `keyword`는 앞뒤 공백을 제거한 뒤 이름 부분 일치(대소문자 무시)로 검색하며 빈 값은 무시한다. 장소 유형 필터 값은 `GET /attraction-types`의 `id`를 쓴다.
 
 ## 5. 소비 및 리포트
 
@@ -246,7 +244,7 @@ MVP 알림 채널은 인앱이다. 웹 푸시는 구독·동의 및 구독 저�
 
 ## 7. Batch/운영 API
 
-정기 작업은 공개 API로 실행하지 않는다. 관리자 API는 운영자 권한과 감사 로그가 필수이며, 제품 배포에서 외부로 노출하지 않는 것을 권장한다.
+정기 작업은 공개 API로 실행하지 않는다. **관리자 배치 API(관광 동기화 상태 조회·수동 실행)는 MVP 범위 밖이다**(결정 D13). 관광정보 동기화는 02:00 스케줄러로만 실행하고 상태는 로그와 `attraction_sync_state`로 확인한다. 아래는 범위 밖 항목을 다시 다룰 때의 참고 기준이다.
 
 - Spring Batch 메타데이터: Job/Step 실행 ID, 시작/종료, 상태, read/write/skip 수, 오류 요약
 - 관광 동기화 수동 재실행: 날짜/지역 파라미터 검증 후 별도 JobInstance로 실행

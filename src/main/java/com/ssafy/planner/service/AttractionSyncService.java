@@ -42,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>관광지: 관광타입마다 범위(scope) 하나. 커서가 없으면 `areaBasedSyncList2`(showflag=1)로 최초 전체 적재,
  *       끝나면 적재 시작일부터 수정일(modifiedtime) 하루 단위 증분으로 오늘까지 따라잡는다.
  *       showflag=0(비표출)은 물리 삭제 대신 비활성으로 바꾼다.</li>
+ *   <li>원본 삭제: `full-rescan-interval-days`마다 전체 스캔을 다시 하고, 스캔에서 보이지 않은 활성 관광지를 비활성화한다.</li>
  *   <li>페이지마다 트랜잭션 하나: 범위 상태 행을 `FOR UPDATE`로 잠그고 커서가 읽은 값 그대로인지 확인한 뒤
  *       upsert와 커서 이동을 같이 커밋한다. 다른 인스턴스가 먼저 커서를 옮겼으면 이 범위를 멈춘다.</li>
  *   <li>timeout·429·5xx·일시 오류 코드는 지수 backoff로 제한 횟수만 재시도한다. 인증 실패·일일 한도 초과는
@@ -100,18 +101,19 @@ public class AttractionSyncService {
             Map<String, Long> regionIds = repository.regionIdsByLdongCode();
             Map<String, Long> typeIds = repository.placeTypeIdsByCode();
             List<ScopeResult> scopes = new ArrayList<>();
-            for (String contentTypeId : properties.getContentTypeIds()) {
+            for (String contentTypeId : scopeOrder()) {
                 String scopeKey = scopeKey(contentTypeId);
                 if (run.abortCode != null) {
                     scopes.add(new ScopeResult(scopeKey, ScopeStatus.FAILED, 0, 0, 0, run.abortCode));
                     continue;
                 }
-                ScopeResult scope = syncScope(run, contentTypeId.strip(), regionIds, typeIds);
+                ScopeResult scope = syncScope(run, contentTypeId, regionIds, typeIds);
                 scopes.add(scope);
                 SyncState state = repository.findState(properties.getSource(), scopeKey).orElse(null);
-                LOGGER.info("Attraction sync {} scope={} status={} read={} write={} skip={} error={} lastSuccessAt={}",
+                LOGGER.info("Attraction sync {} scope={} status={} read={} write={} skip={} deactivated={} error={}"
+                                + " lastSuccessAt={}",
                         runId, scopeKey, scope.status(), scope.readCount(), scope.writeCount(), scope.skipCount(),
-                        scope.errorCode(), state == null ? null : state.lastSuccessAt());
+                        scope.deactivatedCount(), scope.errorCode(), state == null ? null : state.lastSuccessAt());
             }
             AttractionSyncResult.Status status = run.abortCode != null
                     ? AttractionSyncResult.Status.FAILED
@@ -126,6 +128,21 @@ public class AttractionSyncService {
         } finally {
             running.set(false);
         }
+    }
+
+    /** 증분 상태인 범위를 먼저, 전체 스캔 중이거나 처음인 범위를 뒤에 처리해 긴 전체 스캔이 다른 범위의 증분을 막지 않게 한다. */
+    private List<String> scopeOrder() {
+        List<String> incremental = new ArrayList<>();
+        List<String> full = new ArrayList<>();
+        for (String contentTypeId : properties.getContentTypeIds()) {
+            String id = contentTypeId.strip();
+            Cursor cursor = repository.findState(properties.getSource(), scopeKey(id))
+                    .map(state -> Cursor.parse(state.cursor()))
+                    .orElse(null);
+            (cursor != null && cursor.mode == Mode.INCR ? incremental : full).add(id);
+        }
+        incremental.addAll(full);
+        return incremental;
     }
 
     private void syncPlaceTypes() {
@@ -181,10 +198,11 @@ public class AttractionSyncService {
         int read = 0;
         int written = 0;
         int skipped = 0;
+        int deactivated = 0;
         int pageSize = Math.max(1, properties.getPageSize());
         while (true) {
             if (cursor.mode == Mode.INCR && cursor.date.isAfter(today)) {
-                cursor = Cursor.incr(today, 1);
+                cursor = Cursor.incr(today, 1, cursor.fullStart);
             }
             Cursor current = cursor;
             SyncPageQuery query = current.mode == Mode.FULL
@@ -194,11 +212,12 @@ public class AttractionSyncService {
             try {
                 page = callWithRetry(run, () -> client.fetchSyncPage(query));
             } catch (CallBudgetExhausted exception) {
-                return new ScopeResult(scopeKey, ScopeStatus.INCOMPLETE, read, written, skipped, "CALL_BUDGET_EXHAUSTED");
+                return new ScopeResult(scopeKey, ScopeStatus.INCOMPLETE, read, written, skipped, deactivated,
+                        "CALL_BUDGET_EXHAUSTED");
             } catch (TourApiException exception) {
                 LOGGER.error("Attraction sync {} scope={} page failed at cursor {}: {}",
                         run.id, scopeKey, current.format(), exception.code());
-                return new ScopeResult(scopeKey, ScopeStatus.FAILED, read, written, skipped, exception.code());
+                return new ScopeResult(scopeKey, ScopeStatus.FAILED, read, written, skipped, deactivated, exception.code());
             }
             read += page.items().size();
             List<AttractionUpsert> rows = new ArrayList<>();
@@ -219,37 +238,67 @@ public class AttractionSyncService {
                 next = current.withPage(current.page + 1);
             } else if (current.mode == Mode.FULL) {
                 // 적재하는 동안 바뀐 콘텐츠를 놓치지 않도록 적재 시작일부터 증분으로 따라잡는다.
-                next = Cursor.incr(current.date, 1);
+                next = Cursor.incr(current.date, 1, current.date);
             } else if (current.date.isBefore(today)) {
-                next = Cursor.incr(current.date.plusDays(1), 1);
+                next = Cursor.incr(current.date.plusDays(1), 1, current.fullStart);
+            } else if (!today.isBefore(current.fullStart.plusDays(Math.max(1, properties.getFullRescanIntervalDays())))) {
+                // 원본에서 사라진 콘텐츠를 찾으려고 주기마다 전체 스캔을 다시 한다(다음 실행부터, 호출 한도 안에서 나눠 진행).
+                next = Cursor.full(today, 1);
+                caughtUp = true;
             } else {
                 // 오늘 이후 수정분을 다음 실행에서 다시 보도록 커서는 오늘 1페이지에 둔다.
-                next = Cursor.incr(today, 1);
+                next = Cursor.incr(today, 1, current.fullStart);
                 caughtUp = true;
             }
+            boolean fullScanDone = lastPage && current.mode == Mode.FULL;
             Instant successAt = caughtUp ? clock.instant() : null;
-            Boolean committed = transactions.execute(status -> {
+            Integer committed = transactions.execute(status -> {
                 SyncState state = repository.lockState(source, scopeKey).orElseThrow();
                 if (!Objects.equals(state.cursor(), current.format())) {
-                    return false;
+                    return null;
                 }
                 Instant now = clock.instant();
                 for (AttractionUpsert row : rows) {
                     repository.upsertAttraction(row, now);
                 }
+                int removed = fullScanDone ? deactivateMissing(run, scopeKey, contentTypeId, current.date) : 0;
                 repository.updateState(source, scopeKey, next.format(), successAt, run.id, now);
-                return true;
+                return removed;
             });
-            if (!Boolean.TRUE.equals(committed)) {
+            if (committed == null) {
                 LOGGER.warn("Attraction sync {} scope={} cursor moved by another run; stopping this scope", run.id, scopeKey);
-                return new ScopeResult(scopeKey, ScopeStatus.CONFLICT, read, written, skipped, "CURSOR_CONFLICT");
+                return new ScopeResult(scopeKey, ScopeStatus.CONFLICT, read, written, skipped, deactivated, "CURSOR_CONFLICT");
             }
             written += rows.size();
+            deactivated += committed;
             if (caughtUp) {
-                return new ScopeResult(scopeKey, ScopeStatus.COMPLETED, read, written, skipped, null);
+                return new ScopeResult(scopeKey, ScopeStatus.COMPLETED, read, written, skipped, deactivated, null);
             }
             cursor = next;
         }
+    }
+
+    /**
+     * 전체 스캔(showflag=1)을 끝낸 트랜잭션 안에서, 스캔 시작일 0시 이후 한 번도 동기화되지 않은 같은 관광타입의 활성 관광지를
+     * 원본에서 사라졌거나 비표출된 것으로 보고 비활성화한다(물리 삭제하지 않음). 스캔 동안 본 행과 증분으로 받은 행은
+     * `synced_at`이 기준 이후라 제외된다. 대상이 활성 행의 `deactivation-max-ratio`를 넘으면 잘린 응답 등으로 보고
+     * 비활성화를 보류하고 오류 로그만 남긴다(다음 전체 스캔에서 다시 판단).
+     */
+    private int deactivateMissing(Run run, String scopeKey, String contentTypeId, LocalDate scanStartDate) {
+        Instant cutoff = scanStartDate.atStartOfDay(clock.getZone()).toInstant();
+        long candidates = repository.countActiveNotSyncedSince(contentTypeId, cutoff);
+        if (candidates == 0) {
+            return 0;
+        }
+        long active = repository.countActive(contentTypeId);
+        if (candidates > properties.getDeactivationMaxRatio() * active) {
+            LOGGER.error("Attraction sync {} scope={} deactivation held: {} of {} active attractions were not seen in the"
+                    + " full scan (limit ratio {})", run.id, scopeKey, candidates, active, properties.getDeactivationMaxRatio());
+            return 0;
+        }
+        int removed = repository.deactivateNotSyncedSince(contentTypeId, cutoff, clock.instant());
+        LOGGER.info("Attraction sync {} scope={} deactivated {} attractions missing from the source", run.id, scopeKey, removed);
+        return removed;
     }
 
     private AttractionUpsert toRow(
@@ -355,24 +404,25 @@ public class AttractionSyncService {
     private enum Mode { FULL, INCR }
 
     /**
-     * `attraction_sync_state.last_modified_cursor` 형식: `FULL:<적재 시작일 yyyyMMdd>:<다음 페이지>` 또는
-     * `INCR:<수정일 yyyyMMdd>:<다음 페이지>`.
+     * `attraction_sync_state.last_modified_cursor` 형식: `FULL:<스캔 시작일 yyyyMMdd>:<다음 페이지>` 또는
+     * `INCR:<수정일 yyyyMMdd>:<다음 페이지>:<마지막 전체 스캔 시작일>`. 전체 스캔의 fullStart는 date와 같다.
      */
-    record Cursor(Mode mode, LocalDate date, int page) {
+    record Cursor(Mode mode, LocalDate date, int page, LocalDate fullStart) {
         static Cursor full(LocalDate startDate, int page) {
-            return new Cursor(Mode.FULL, startDate, page);
+            return new Cursor(Mode.FULL, startDate, page, startDate);
         }
 
-        static Cursor incr(LocalDate date, int page) {
-            return new Cursor(Mode.INCR, date, page);
+        static Cursor incr(LocalDate date, int page, LocalDate fullStart) {
+            return new Cursor(Mode.INCR, date, page, fullStart);
         }
 
         Cursor withPage(int nextPage) {
-            return new Cursor(mode, date, nextPage);
+            return new Cursor(mode, date, nextPage, fullStart);
         }
 
         String format() {
-            return mode + ":" + date.format(DATE) + ":" + page;
+            String base = mode + ":" + date.format(DATE) + ":" + page;
+            return mode == Mode.INCR ? base + ":" + fullStart.format(DATE) : base;
         }
 
         static Cursor parse(String value) {
@@ -380,12 +430,15 @@ public class AttractionSyncService {
                 return null;
             }
             String[] parts = value.split(":");
-            if (parts.length != 3) {
-                return null;
-            }
             try {
+                Mode mode = Mode.valueOf(parts[0]);
+                if (parts.length != (mode == Mode.INCR ? 4 : 3)) {
+                    return null;
+                }
+                LocalDate date = LocalDate.parse(parts[1], DATE);
                 int page = Integer.parseInt(parts[2]);
-                return page < 1 ? null : new Cursor(Mode.valueOf(parts[0]), LocalDate.parse(parts[1], DATE), page);
+                LocalDate fullStart = mode == Mode.INCR ? LocalDate.parse(parts[3], DATE) : date;
+                return page < 1 ? null : new Cursor(mode, date, page, fullStart);
             } catch (IllegalArgumentException | DateTimeParseException exception) {
                 return null;
             }
