@@ -1819,7 +1819,8 @@ components:
           type: integer
           minimum: 0
           description: |
-            Trip days from `asOf` through `endDate` inclusive, clamped to the
+            Trip days from `asOf` through `endDate`, both inclusive (the `asOf`
+            day itself counts), clamped to the
             trip period (whole trip length before the start date, 0 after the end date).
         dailyRecommendedAmount:
           description: |

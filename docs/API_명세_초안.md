@@ -97,7 +97,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | GET | `/trips/{tripId}` | 여행 상세 |
 | PATCH | `/trips/{tripId}` | 이름·지역·기간 수정 (`If-Match` 필수; 예산은 예산 API에서 수정) |
 | DELETE | `/trips/{tripId}` | 여행 소프트 삭제 (`If-Match` 필수, `204`) |
-| POST | `/trips/{tripId}/complete` | 여행 완료 |
+| POST | `/trips/{tripId}/complete` | 여행 완료 (시작일 전이면 `409 TRIP_NOT_STARTED`, 반복 호출은 `200`) |
 | POST | `/trips/{tripId}/reopen` | 완료 여행 재개 |
 | GET | `/trips/{tripId}/budget` | 예산·배분·집계 조회 |
 | PUT | `/trips/{tripId}/budget` | 전체 예산 및 공통 비용 배분 저장 (`If-Match` 필수) |
@@ -200,7 +200,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 장소가 아닌 공통 비용은 `tripPlaceId: null`로 보내며(필드 생략 불가) category와 분류는 서버 검증한다. 새 소비의 `amount`는 0보다 커야 한다. `memo`는 선택이며 생략/null은 빈 문자열로 저장된다. `spentOn`은 Asia/Seoul 오늘 이후면 `400 EXPENSE_DATE_IN_FUTURE`, 여행 기간 밖 날짜는 허용한다. 서버 응답에는 `id`, `tripId`, `tripPlaceId`, `receiptId`, `category`, `amount`, `spentOn`, `memo`, `createdAt`, `updatedAt`, `version`을 포함한다. `keyword`는 메모와 장소 스냅샷 이름을 부분 일치로 검색한다.
 
-리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`, `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
+리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`(`asOf` 당일부터 `endDate`까지 양끝 포함), `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
 
 MVP 알림 채널은 인앱이다. 웹 푸시는 구독·동의 및 구독 저장소/API를 준비한 뒤 선택 기능으로 추가한다. notification type, dedupe key, 읽음 처리, push delivery 재시도, cursor 목록 규칙은 상세 계약 문서를 따른다.
 

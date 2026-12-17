@@ -17,7 +17,7 @@
 ## 요약
 
 - 불일치·모호 항목: **54건** (인증 5, 공통 규약 11, 여행 7, 장소 5, 예산 5, 소비 5, 관광정보 5, 리포트 4, 영수증 4, 알림 1, 기타 2)
-- "결정 필요"(요구사항에 근거가 없는 정책): **7건**. 2026-12-17에 5건 확정(D1, D2, D3, D4, D6), 2건 결정 대기(D5, D7)
+- "결정 필요"(요구사항에 근거가 없는 정책): **7건**. 2026-12-17에 7건 모두 확정
 - 주요 항목
   1. 버전 충돌 응답이 문서마다 409/412로 달랐음. 구현대로 `412 VERSION_CONFLICT`, If-Match 누락은 `428 PRECONDITION_REQUIRED`로 통일하고, 버전 기반 쓰기는 모두 If-Match 필수로 정함.
   2. 예산 조회·저장 스키마(`initialAllocation`/`currentAllocation`, 자유 형식 `allocations`)가 너무 모호해 FE 예산 화면을 그릴 수 없었음. 장소별·공통비용별 행 구조로 구체화함.
@@ -63,7 +63,7 @@
 | C4 | 지역 표현 | `regionId`(문자열 ID) | FE 모델 `region: string`(이름) | FR-TRIP-01 | wire는 `regionId`. 이름은 `GET /regions`로 FE가 변환 | FE코드 |
 | C5 | 상태 계산·삭제 정책 | `completedAt`이 있으면 COMPLETED, 아니면 Asia/Seoul 오늘 기준 시작 전 PLANNING, 시작일부터 ONGOING. 여행 삭제 API 없음 | 없음 | 6장, FR-TRIP-02 | BE 기준. 삭제는 `DELETE /trips/{tripId}` 소프트 삭제(결정 D1) | BE, FE문서, BE구현 |
 | C6 | 여행 이름 검증 | openapi `maxLength: 100`만. 구현: trim 후 1~100자, 위반 시 `400 INVALID_TRIP_NAME` | 없음 | FR-TRIP-01 | openapi에 `minLength: 1`과 trim 규칙을 적음 | BE |
-| C7 | 일정 잠금·완료 조건 | 구현에만 있음: 시작일 이후 일정 변경 `409 TRIP_DATES_LOCKED`, 방문일 충돌 `409 TRIP_DATES_CONFLICT_WITH_VISITS`, 시작 전 완료 `409 TRIP_NOT_STARTED`, complete/reopen 반복 호출은 200 | 없음 | 요구사항 8.6 미결정 | 일정은 시작 후에도 자유 변경(결정 D4, `TRIP_DATES_LOCKED` 문서에서 제거). 방문일 충돌 409와 complete/reopen 동작은 문서화. 시작 전 완료 금지는 결정 대기(D5) | BE, FE문서, BE구현 |
+| C7 | 일정 잠금·완료 조건 | 구현에만 있음: 시작일 이후 일정 변경 `409 TRIP_DATES_LOCKED`, 방문일 충돌 `409 TRIP_DATES_CONFLICT_WITH_VISITS`, 시작 전 완료 `409 TRIP_NOT_STARTED`, complete/reopen 반복 호출은 200 | 없음 | 요구사항 8.6 미결정 | 일정은 시작 후에도 자유 변경(결정 D4, `TRIP_DATES_LOCKED` 문서에서 제거). 방문일 충돌 409와 complete/reopen 동작은 문서화. 시작 전 완료는 금지 유지(결정 D5) | BE, FE문서, BE구현 |
 
 ## 4. 여행 장소
 
@@ -110,7 +110,7 @@
 | # | 항목 | BE 문서 | FE 문서 | 요구사항 근거 | 결정안 | 수정할 쪽 |
 |---|---|---|---|---|---|---|
 | H1 | summary 하위 구조 | `today`, `byCategory`, `byPlace`, `byDay`가 구조 없는 object | 리포트 화면은 유형·장소·일자 차트와 "기간 외" 열이 필요 | FR-RPT-02, FR-TRIP-06, 6장 | `today { date, amount, count, byCategory[] }`, `byCategory[] { category, amount, count }`, `byPlace[] { tripPlaceId, commonCostType, name, amount, count }`(금액 내림차순, 제거된 장소 포함), `byDay[] { date, outsideTrip, amount, count }`(여행 기간 모든 날짜 + 기간 외 1행). 각 그룹 합 = `spentTotal`. `initialBudgetDiff = spentTotal - initialBudget` 추가 | BE, FE문서 |
-| H2 | 권장액 계산 | 6장 식만 있음, 남은 일수와 반올림 정의 없음 | — | 6장, FR-RPT-04 | `remainingDays` = `asOf`부터 `endDate`까지(양끝 포함, 여행 기간으로 제한). `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산이 null이거나 `remainingDays = 0`이면 null. `asOf` 기본값은 Asia/Seoul 오늘. 당일 포함 여부는 D7에서 확인 | BE, FE문서 |
+| H2 | 권장액 계산 | 6장 식만 있음, 남은 일수와 반올림 정의 없음 | — | 6장, FR-RPT-04 | `remainingDays` = `asOf`부터 `endDate`까지(양끝 포함, 여행 기간으로 제한). `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산이 null이거나 `remainingDays = 0`이면 null. `asOf` 기본값은 Asia/Seoul 오늘. 남은 일수에 `asOf` 당일 포함(결정 D7) | BE, FE문서 |
 | H3 | 저장 스냅샷 구조 | `numericSnapshot`이 자유 object | — | FR-RPT-05 | `numericSnapshot`은 `ReportSummary`와 같은 구조 | BE |
 | H4 | 예산 미정 표시 | null 반환 | FE 리포트/완료 화면은 `initialBudget ?? 0`으로 차이를 계산 | FR-RPT-02(미정을 0원처럼 표시 금지) | FE는 null이면 차이 대신 "미정" 표시(`initialBudgetDiff: null`) | FE코드 |
 
@@ -135,7 +135,7 @@
 
 요구사항에서 근거를 찾을 수 없어 제품 소유자가 정해야 하는 항목이다. 결정 번호(D1~D7)는 4장 장소 표의 항목 번호와 별개다.
 
-### 11.1 확정 (2026-12-17)
+### 11.1 확정 결과 (2026-12-17)
 
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
@@ -143,7 +143,9 @@
 | D2 | 관광지 조회 인증 | (b) 인증 필수. `GET /attractions`, `GET /attractions/{id}`에 토큰이 없으면 `401` | openapi(공개 허용 제거, 401 명시), API 초안 |
 | D3 | 여행 대표 이미지 | (b) `Trip`에 `heroImageUrl`을 추가하지 않음. FE는 첫 저장 장소(`sortOrder ASC, id ASC` 첫 항목)의 `imageUrl`을 쓰고, 없으면 기본 이미지 | openapi 변경 없음(필드 없음 유지) |
 | D4 | 시작 후 일정 변경 | (c) 자유 변경. `409 TRIP_DATES_LOCKED`는 문서에서 제거. 아래 "일정 변경 시 동작" 참고 | openapi Trip PATCH, API 초안, 계약 문서 오류표, 데이터 모델 |
+| D5 | 시작 전 여행 완료 | (a) 금지 유지. 시작일이 Asia/Seoul 오늘보다 뒤인 여행의 완료 요청은 `409 TRIP_NOT_STARTED`. 잘못 만든 여행은 삭제(D1)로 정리 | 기존 문서 그대로(openapi complete 설명) |
 | D6 | 소비 미래 날짜 | (a) 금지 유지. Asia/Seoul 오늘 이후 `spentOn`은 `400 EXPENSE_DATE_IN_FUTURE` | 기존 문서 그대로 |
+| D7 | 권장액의 남은 일수 | (a) `asOf` 당일 포함. `remainingDays`는 `asOf`부터 `endDate`까지 양끝 포함(여행 기간으로 제한). 23:00 리포트의 당일 권장액 초과 알림(FR-RPT-04)도 당일을 포함한 권장액과 비교 | openapi `remainingDays` 설명, API 초안 |
 
 **일정 변경 시 동작(D4)**
 
@@ -155,13 +157,6 @@
 6. 저장된 장소의 `visitedOn`이 새 기간 밖이면 현재 구현대로 `409 TRIP_DATES_CONFLICT_WITH_VISITS`를 유지한다. 사용자가 방문일을 먼저 비우거나 옮긴다.
 
 근거 메모: 2~4는 요구사항 FR-BUD-03, FR-TRIP-06, FR-RPT-05에서 끌어낸 결정이다. 6(방문일 충돌 시 거부할지, 방문일을 자동으로 비울지)은 요구사항에 근거가 없어 현재 구현을 유지했다. 바꾸려면 별도 결정이 필요하다.
-
-### 11.2 결정 대기
-
-| # | 항목 | 현재 문서 상태 | 선택지 | 추천 |
-|---|---|---|---|---|
-| D5 | 시작 전 여행 완료 금지 | 구현됨(`409 TRIP_NOT_STARTED`) | (a) 유지 (b) 허용(사실상 취소) | (a). 잘못 만든 여행은 이제 삭제(D1)로 정리할 수 있음 |
-| D7 | 권장액의 남은 일수 | `asOf` 당일 포함 | (a) 당일 포함 (b) 다음 날부터 | (a). 23:00 리포트의 "당일 지출 > 권장액" 알림(FR-RPT-04)이 당일을 포함한 권장액과 비교해야 의미가 맞음 |
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
 
