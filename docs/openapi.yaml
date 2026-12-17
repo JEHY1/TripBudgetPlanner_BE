@@ -929,7 +929,11 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
-        description: JPEG, PNG, or WebP; maximum file size is 10 MiB.
+        description: >-
+          JPEG, PNG, or WebP; maximum file size is 10 MiB. The original file is stored as uploaded.
+          OCR providers do not accept WebP, so the server converts it to JPEG in memory just before OCR;
+          if that conversion fails the receipt becomes FAILED with `ocrErrorCode` OCR_IMAGE_CONVERSION_FAILED
+          (retry or manual entry).
         required: true
         content:
           multipart/form-data:
@@ -1786,7 +1790,10 @@ components:
           anyOf:
             - { type: string }
             - { type: 'null' }
-          description: Stable non-sensitive provider/application error code.
+          description: >-
+            Stable non-sensitive provider/application error code. Current values: OCR_TIMEOUT, OCR_RATE_LIMITED,
+            OCR_PROVIDER_AUTH_FAILED, OCR_PROVIDER_ERROR, OCR_UNREADABLE, OCR_IMAGE_CONVERSION_FAILED, OCR_UNSUPPORTED_IMAGE,
+            IMAGE_NOT_AVAILABLE, OCR_INTERNAL_ERROR.
         confidence:
           anyOf:
             - type: object

@@ -1,0 +1,19 @@
+{
+  "status": "succeeded",
+  "createdDateTime": "2026-12-18T01:00:00Z",
+  "lastUpdatedDateTime": "2026-12-18T01:00:02Z",
+  "analyzeResult": {
+    "apiVersion": "2024-11-30",
+    "modelId": "prebuilt-receipt",
+    "documents": [
+      {
+        "docType": "receipt.retailMeal",
+        "confidence": 0.97,
+        "fields": {
+          "MerchantName": { "type": "string", "content": "Contoso", "confidence": 0.62 },
+          "Total": { "type": "currency", "valueCurrency": { "currencySymbol": "$", "amount": 14.5, "currencyCode": "USD" }, "content": "$14.50", "confidence": 0.958 }
+        }
+      }
+    ]
+  }
+}

@@ -172,14 +172,20 @@
 |---|---|---|---|
 | D16 | 멱등 키 조회 rate limit | 구현한다. 계약 문서에 한도 값이 없어 보수적으로 정함: 인증 사용자당 고정 창 1분 60회(FE의 2초 간격 재조회 분당 30회를 수용). 기준 단위는 사용자(키는 사용자 범위 안에서만 의미가 있어 키별 한도는 두지 않음). 키 검사에 도달한 모든 조회(키 형식 400·404 포함)를 세고 429는 세지 않음. 초과 시 `429 RATE_LIMITED` + `Retry-After`(창 종료까지 초, 최소 1). 저장소는 로그인 제한과 같은 DB 버킷 테이블이라 다중 인스턴스에서도 한도가 공유되고 migration은 없음 | openapi `/idempotency-operations/{key}`, 계약 문서 7.6 |
 
-### 11.5 웹 푸시 확정 (2026-12-18)
+### 11.5 영수증 WebP OCR 처리 확정 (2026-12-18)
 
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
-| D17 | 웹 푸시 방식 | 표준 Web Push(VAPID)를 서버가 직접 보낸다(FCM·SaaS SDK 없음, 외부 서비스 추천 보고서 4장). 암호화(RFC 8291)와 VAPID JWT(RFC 8292)는 JDK 표준 암호 API로 구현하고 `WebPushSender` 인터페이스 뒤에 둔다(BouncyCastle·`web-push` 라이브러리 미사용, RFC 8291 부록 A 테스트 벡터로 검증) | openapi, 계약 문서 6.3~6.5 |
-| D18 | 구독 API | `GET /push/vapid-public-key`(인증 필수, 키 없으면 `503 WEB_PUSH_UNAVAILABLE`), `PUT /users/me/push-subscriptions`(endpoint 기준 upsert: 새 201, 같은 endpoint 200·같은 `id`, 다른 사용자가 같은 브라우저에서 등록하면 그 사용자로 이전), `DELETE /users/me/push-subscriptions/{subscriptionId}`(204, 없거나 타인·이미 해제 404). 구독 목록 API는 두지 않는다(endpoint·키 비노출). endpoint는 https + 허용 푸시 서비스 호스트만(`UNSUPPORTED_PUSH_SERVICE`) | openapi |
-| D19 | 설정 | `NotificationPreferences.webPushEnabled`(기본 false) 추가. PUT에서 다른 boolean과 같이 **필수**. 유형별 플래그로 만들어진 알림만 푸시로도 보낸다 | openapi `NotificationPreferences` |
-| D20 | 발송·재시도 | 알림 insert 트랜잭션 커밋 뒤 비동기 발송. 2xx `SENT`, 404/410 `SUBSCRIPTION_GONE` + 구독 삭제, 429·5xx·네트워크 오류는 1분/5분/15분/1시간 백오프(Retry-After가 더 길면 그 값)로 최초 포함 5회, 그 밖의 4xx·TTL(12시간) 초과는 `FAILED_PERMANENT`. 발송 실패는 알림·리포트를 롤백하지 않는다. 전달은 at-least-once | 계약 문서 6.5, 데이터 모델 3.5 |
+| D17 | WebP 영수증 OCR | 업로드 형식(JPEG·PNG·WebP)은 그대로 둔다. OCR 제공자(CLOVA 영수증, Azure prebuilt-receipt)가 WebP를 받지 않으므로 서버가 **OCR 호출 직전에 메모리에서 JPEG로 변환**해 보낸다(제공자가 받지 않는 다른 형식도 같은 경로). 저장된 원본 이미지·`mimeType`·보관 기간은 바뀌지 않고 변환본은 저장하지 않는다. 변환 실패(손상·잘린 파일, 한 변 10,000px 또는 4천만 화소 초과)는 제공자를 부르지 않고 기존 실패 흐름(`FAILED`, `ocrErrorCode=OCR_IMAGE_CONVERSION_FAILED`, 재시도·직접 입력)으로 처리한다. 디코더는 TwelveMonkeys `imageio-webp`(BSD-3-Clause, 순수 Java)를 쓴다. API 스키마·DB 변경 없음 | openapi 업로드 설명·`Receipt.ocrErrorCode`, 영수증 OCR PoC 가이드 |
+
+### 11.6 웹 푸시 확정 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D18 | 웹 푸시 방식 | 표준 Web Push(VAPID)를 서버가 직접 보낸다(FCM·SaaS SDK 없음, 외부 서비스 추천 보고서 4장). 암호화(RFC 8291)와 VAPID JWT(RFC 8292)는 JDK 표준 암호 API로 구현하고 `WebPushSender` 인터페이스 뒤에 둔다(BouncyCastle·`web-push` 라이브러리 미사용, RFC 8291 부록 A 테스트 벡터로 검증) | openapi, 계약 문서 6.3~6.5 |
+| D19 | 구독 API | `GET /push/vapid-public-key`(인증 필수, 키 없으면 `503 WEB_PUSH_UNAVAILABLE`), `PUT /users/me/push-subscriptions`(endpoint 기준 upsert: 새 201, 같은 endpoint 200·같은 `id`, 다른 사용자가 같은 브라우저에서 등록하면 그 사용자로 이전), `DELETE /users/me/push-subscriptions/{subscriptionId}`(204, 없거나 타인·이미 해제 404). 구독 목록 API는 두지 않는다(endpoint·키 비노출). endpoint는 https + 허용 푸시 서비스 호스트만(`UNSUPPORTED_PUSH_SERVICE`) | openapi |
+| D20 | 설정 | `NotificationPreferences.webPushEnabled`(기본 false) 추가. PUT에서 다른 boolean과 같이 **필수**. 유형별 플래그로 만들어진 알림만 푸시로도 보낸다 | openapi `NotificationPreferences` |
+| D21 | 발송·재시도 | 알림 insert 트랜잭션 커밋 뒤 비동기 발송. 2xx `SENT`, 404/410 `SUBSCRIPTION_GONE` + 구독 삭제, 429·5xx·네트워크 오류는 1분/5분/15분/1시간 백오프(Retry-After가 더 길면 그 값)로 최초 포함 5회, 그 밖의 4xx·TTL(12시간) 초과는 `FAILED_PERMANENT`. 발송 실패는 알림·리포트를 롤백하지 않는다. 전달은 at-least-once | 계약 문서 6.5, 데이터 모델 3.5 |
 
 **일정 변경 시 동작(D4)**
 
@@ -216,7 +222,7 @@
 
 **반영 완료**(영수증 PR, migration 없음)
 
-- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR·이미지 저장소는 인터페이스와 로컬 구현만 있음(외부 공급자 미정)
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스와 로컬 구현만 있음(외부 공급자 미정). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
 
 **반영 완료**(알림 PR, migration 없음)
 
@@ -238,9 +244,9 @@
 
 **반영 완료**(웹 푸시 PR, migration `V8__add_web_push.sql`)
 
-- `GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`, `NotificationPreferences.webPushEnabled`(D17~D19)
+- `GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`, `NotificationPreferences.webPushEnabled`(D18~D20)
 - `push_subscriptions`(endpoint HMAC 해시 unique, endpoint·키 AES-GCM 암호화), `notification_deliveries`(알림 x 구독, unique), `notification_preferences.web_push_enabled`
-- 23:00 리포트 알림 생성 트랜잭션 커밋 뒤 발송, 1분 주기 재시도 워커(D20). VAPID 키(`WEB_PUSH_VAPID_*`)가 없으면 발송을 건너뛰고 기동 시 경고만 남긴다
+- 23:00 리포트 알림 생성 트랜잭션 커밋 뒤 발송, 1분 주기 재시도 워커(D21). VAPID 키(`WEB_PUSH_VAPID_*`)가 없으면 발송을 건너뛰고 기동 시 경고만 남긴다
 
 **남은 후속**
 
@@ -280,8 +286,8 @@
 18. 예산 초과 표시(D12): 지출이 예산과 같으면 "초과"가 아니다(`spent > budget`일 때만 초과).
 19. 관광정보 출처(D15): 탐색 목록·관광지 상세·저장 장소 카드처럼 관광정보나 관광 이미지(`Attraction`, `TripPlace.imageUrl`)를 보여 주는 화면에 `관광정보 출처: 한국관광공사(TourAPI)`를 표시한다. 이미지는 잘라내거나 덧씌우지 않고 비율을 유지해 보여 준다.
 20. 비활성 관광지(D14): 상세·담기에서 `404`를 받으면 "더 이상 제공되지 않는 관광지"로 안내하고 목록을 새로 불러온다. 이미 저장한 장소는 스냅샷 그대로 표시한다.
-21. 알림 설정(D19): `NotificationPreferences`에 `webPushEnabled`를 추가하고 PUT 본문에 **항상** 넣는다(빠지면 `400 VALIDATION_ERROR`, field `webPushEnabled`, code `REQUIRED`). 기본값은 false.
-22. 서비스 워커·manifest(D17): `push` 이벤트에서 `event.data.json()`(`WebPushMessage`)으로 `showNotification(title, { body, tag: notificationId, data })`, `notificationclick`에서 `type`·`tripId`로 화면 이동(알림함·리포트). manifest는 `display: standalone`과 아이콘을 둔다. 푸시 본문에는 ID와 제목·본문만 있으므로 상세는 로그인한 API로 다시 읽는다.
-23. 구독 흐름(D18): 설정 화면의 웹 푸시 토글을 켜는 **사용자 클릭 안에서** `Notification.requestPermission()` → `GET /push/vapid-public-key` → `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })` → `PUT /users/me/push-subscriptions`(`subscription.toJSON()`) → 응답 `id` 보관 → `PUT /notification-preferences`에 `webPushEnabled: true`. 권한 거부·`503 WEB_PUSH_UNAVAILABLE`·Push API 미지원이면 토글을 끄고 사유를 표시한다(인앱 알림은 계속 동작).
-24. 끄기·로그아웃(D18): 토글을 끄면 `webPushEnabled: false` 저장. 로그아웃 시 `subscription.unsubscribe()` 후 `DELETE /users/me/push-subscriptions/{id}`(404는 이미 해제된 것으로 처리). 앱 시작·로그인·`pushsubscriptionchange` 때 현재 구독을 다시 PUT한다(서버가 404/410 구독을 지웠을 수 있음).
-25. iOS 안내(D17): iOS/iPadOS 16.4 이상에서 **홈 화면에 추가한 웹 앱**에서만 웹 푸시가 된다. Safari 탭에서는 토글 대신 "공유 → 홈 화면에 추가" 안내를 보여 준다(`navigator.standalone` 또는 `display-mode: standalone`으로 판별).
+21. 알림 설정(D20): `NotificationPreferences`에 `webPushEnabled`를 추가하고 PUT 본문에 **항상** 넣는다(빠지면 `400 VALIDATION_ERROR`, field `webPushEnabled`, code `REQUIRED`). 기본값은 false.
+22. 서비스 워커·manifest(D18): `push` 이벤트에서 `event.data.json()`(`WebPushMessage`)으로 `showNotification(title, { body, tag: notificationId, data })`, `notificationclick`에서 `type`·`tripId`로 화면 이동(알림함·리포트). manifest는 `display: standalone`과 아이콘을 둔다. 푸시 본문에는 ID와 제목·본문만 있으므로 상세는 로그인한 API로 다시 읽는다.
+23. 구독 흐름(D19): 설정 화면의 웹 푸시 토글을 켜는 **사용자 클릭 안에서** `Notification.requestPermission()` → `GET /push/vapid-public-key` → `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })` → `PUT /users/me/push-subscriptions`(`subscription.toJSON()`) → 응답 `id` 보관 → `PUT /notification-preferences`에 `webPushEnabled: true`. 권한 거부·`503 WEB_PUSH_UNAVAILABLE`·Push API 미지원이면 토글을 끄고 사유를 표시한다(인앱 알림은 계속 동작).
+24. 끄기·로그아웃(D19): 토글을 끄면 `webPushEnabled: false` 저장. 로그아웃 시 `subscription.unsubscribe()` 후 `DELETE /users/me/push-subscriptions/{id}`(404는 이미 해제된 것으로 처리). 앱 시작·로그인·`pushsubscriptionchange` 때 현재 구독을 다시 PUT한다(서버가 404/410 구독을 지웠을 수 있음).
+25. iOS 안내(D18): iOS/iPadOS 16.4 이상에서 **홈 화면에 추가한 웹 앱**에서만 웹 푸시가 된다. Safari 탭에서는 토글 대신 "공유 → 홈 화면에 추가" 안내를 보여 준다(`navigator.standalone` 또는 `display-mode: standalone`으로 판별).

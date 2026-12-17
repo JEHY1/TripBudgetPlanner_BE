@@ -7,6 +7,7 @@ import com.ssafy.planner.repository.ReceiptRepository;
 
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -27,9 +28,13 @@ import tools.jackson.databind.ObjectMapper;
 public class ReceiptOcrProcessor {
     private static final Logger LOGGER = LoggerFactory.getLogger(ReceiptOcrProcessor.class);
 
+    /** receipts.merchant_name VARCHAR(200). 공급자가 긴 문자열을 주어도 저장이 실패하지 않게 자른다. */
+    private static final int MERCHANT_NAME_MAX_LENGTH = 200;
+
     private final ReceiptRepository repository;
     private final ReceiptImageStorage storage;
     private final ReceiptOcrClient ocrClient;
+    private final ReceiptOcrImageConverter imageConverter;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
@@ -42,11 +47,13 @@ public class ReceiptOcrProcessor {
             ReceiptRepository repository,
             ReceiptImageStorage storage,
             ReceiptOcrClient ocrClient,
+            ReceiptOcrImageConverter imageConverter,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
         this.storage = storage;
         this.ocrClient = ocrClient;
+        this.imageConverter = imageConverter;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -80,16 +87,25 @@ public class ReceiptOcrProcessor {
                 repository.failOcr(receiptId, ocrClient.providerName(), "IMAGE_NOT_AVAILABLE", clock.instant());
                 return;
             }
-            ReceiptOcrClient.OcrResult result = ocrClient.recognize(image.get(), receipt.get().mimeType());
+            // 저장 원본은 그대로 두고 OCR 입력만 바꾼다. 변환 실패는 아래 ReceiptOcrException 처리로 FAILED가 된다.
+            ReceiptOcrImageConverter.OcrImage ocrImage =
+                    imageConverter.prepare(image.get(), receipt.get().mimeType(), ocrClient::accepts);
+            ReceiptOcrClient.OcrResult result = ocrClient.recognize(ocrImage.bytes(), ocrImage.mimeType());
             Map<String, Double> confidence = result.confidence() == null ? Map.of() : result.confidence();
+            // 원시 응답은 저장하지 않고 정규화한 항목만 남긴다(데이터 모델 3.6). 계약 응답에는 아직 노출하지 않는다.
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("provider", ocrClient.providerName());
+            if (result.items() != null && !result.items().isEmpty()) {
+                payload.put("items", result.items());
+            }
             repository.completeOcr(
                     receiptId,
                     ocrClient.providerName(),
-                    result.merchantName(),
+                    truncate(result.merchantName(), MERCHANT_NAME_MAX_LENGTH),
                     result.transactionDate(),
                     result.currency(),
                     result.totalAmount(),
-                    toJson(Map.of("provider", ocrClient.providerName())),
+                    toJson(payload),
                     confidence.isEmpty() ? null : toJson(confidence),
                     clock.instant());
         } catch (ReceiptOcrClient.ReceiptOcrException exception) {
@@ -98,6 +114,13 @@ public class ReceiptOcrProcessor {
             LOGGER.error("Receipt OCR failed for receipt {}: {}", receiptId, exception.getClass().getName());
             repository.failOcr(receiptId, ocrClient.providerName(), "OCR_INTERNAL_ERROR", clock.instant());
         }
+    }
+
+    private static String truncate(String value, int maxCodePoints) {
+        if (value == null || value.codePointCount(0, value.length()) <= maxCodePoints) {
+            return value;
+        }
+        return value.substring(0, value.offsetByCodePoints(0, maxCodePoints));
     }
 
     private String toJson(Object value) {

@@ -105,8 +105,8 @@ public class ReceiptService {
                 requestPath,
                 () -> {
                     tripAccess.lockWritable(userId, tripId);
-                    String storageKey = "receipts/" + userId + "/" + tripId + "/" + UUID.randomUUID() + "."
-                            + EXTENSIONS.get(image.mimeType());
+                    // 객체 키에는 사용자·여행 식별자를 넣지 않는다(소유 관계는 DB가 관리).
+                    String storageKey = "receipts/" + UUID.randomUUID() + "." + EXTENSIONS.get(image.mimeType());
                     storage.store(storageKey, image.bytes());
                     deleteImageOnRollback(storageKey);
                     Instant now = clock.instant();

@@ -1,0 +1,27 @@
+{
+  "version": "V2",
+  "requestId": "partial-1",
+  "timestamp": 1734480000000,
+  "images": [
+    {
+      "uid": "a1",
+      "name": "receipt",
+      "inferResult": "SUCCESS",
+      "message": "SUCCESS",
+      "receipt": {
+        "meta": { "estimatedLanguage": "ko" },
+        "result": {
+          "storeInfo": {
+            "name": { "text": "(주)예시마트", "keyText": "", "boundingPolys": [] }
+          },
+          "paymentInfo": {
+            "date": { "text": "26.13.40", "formatted": { "year": "2026", "month": "13", "day": "40" }, "keyText": "", "confidenceScore": 0.4, "boundingPolys": [] }
+          },
+          "totalPrice": {
+            "price": { "text": "합계 12,300원", "keyText": "합계", "confidenceScore": 0.71, "boundingPolys": [] }
+          }
+        }
+      }
+    }
+  ]
+}
