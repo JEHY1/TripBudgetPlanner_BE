@@ -1,0 +1,73 @@
+{
+  "status": "succeeded",
+  "createdDateTime": "2026-12-18T01:00:00Z",
+  "lastUpdatedDateTime": "2026-12-18T01:00:03Z",
+  "analyzeResult": {
+    "apiVersion": "2024-11-30",
+    "modelId": "prebuilt-receipt",
+    "stringIndexType": "textElements",
+    "content": "예시커피 강남점\n2026-12-17 13:05\n아메리카노 2 9,000\n치즈케이크 1 6,500\n합계 15,500",
+    "pages": [ { "pageNumber": 1, "angle": 0, "width": 1000, "height": 2000, "unit": "pixel", "words": [], "lines": [], "spans": [] } ],
+    "documents": [
+      {
+        "docType": "receipt.retailMeal",
+        "boundingRegions": [ { "pageNumber": 1, "polygon": [0, 0, 1000, 0, 1000, 2000, 0, 2000] } ],
+        "spans": [ { "offset": 0, "length": 70 } ],
+        "confidence": 0.98,
+        "fields": {
+          "CountryRegion": { "type": "countryRegion", "valueCountryRegion": "KOR", "confidence": 0.99 },
+          "MerchantName": {
+            "type": "string",
+            "valueString": "예시커피 강남점",
+            "content": "예시커피 강남점",
+            "boundingRegions": [ { "pageNumber": 1, "polygon": [120, 40, 380, 40, 380, 80, 120, 80] } ],
+            "confidence": 0.951,
+            "spans": [ { "offset": 0, "length": 8 } ]
+          },
+          "TransactionDate": {
+            "type": "date",
+            "valueDate": "2026-12-17",
+            "content": "2026-12-17",
+            "confidence": 0.989,
+            "spans": [ { "offset": 9, "length": 10 } ]
+          },
+          "TransactionTime": { "type": "time", "valueTime": "13:05:00", "content": "13:05", "confidence": 0.985 },
+          "Items": {
+            "type": "array",
+            "valueArray": [
+              {
+                "type": "object",
+                "valueObject": {
+                  "Description": { "type": "string", "valueString": "아메리카노", "content": "아메리카노", "confidence": 0.93 },
+                  "Quantity": { "type": "number", "valueNumber": 2, "content": "2", "confidence": 0.95 },
+                  "TotalPrice": { "type": "currency", "valueCurrency": { "currencySymbol": "₩", "amount": 9000, "currencyCode": "KRW" }, "content": "9,000", "confidence": 0.96 }
+                },
+                "content": "아메리카노 2 9,000",
+                "confidence": 0.92
+              },
+              {
+                "type": "object",
+                "valueObject": {
+                  "Description": { "type": "string", "valueString": "치즈케이크", "content": "치즈케이크", "confidence": 0.9 },
+                  "Quantity": { "type": "number", "valueNumber": 1, "content": "1", "confidence": 0.95 },
+                  "Price": { "type": "currency", "valueCurrency": { "currencySymbol": "₩", "amount": 6500, "currencyCode": "KRW" }, "content": "6,500", "confidence": 0.9 }
+                },
+                "content": "치즈케이크 1 6,500",
+                "confidence": 0.87
+              }
+            ]
+          },
+          "Total": {
+            "type": "currency",
+            "valueCurrency": { "currencySymbol": "₩", "amount": 15500, "currencyCode": "KRW" },
+            "content": "15,500",
+            "confidence": 0.972,
+            "spans": [ { "offset": 60, "length": 6 } ]
+          },
+          "TotalTax": { "type": "currency", "valueCurrency": { "amount": 1409, "currencyCode": "KRW" }, "content": "1,409", "confidence": 0.9 }
+        }
+      }
+    ],
+    "contentFormat": "text"
+  }
+}

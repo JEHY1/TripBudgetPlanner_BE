@@ -1,0 +1,14 @@
+{
+  "version": "V2",
+  "requestId": "failure-1",
+  "timestamp": 1734480000000,
+  "images": [
+    {
+      "uid": "b2",
+      "name": "receipt_test2",
+      "inferResult": "ERROR",
+      "message": "Read page:0 error.",
+      "validationResult": { "result": "NO_REQUESTED" }
+    }
+  ]
+}

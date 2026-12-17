@@ -1,0 +1,89 @@
+{
+  "version": "V2",
+  "requestId": "6e9a1c52-0f3b-4a8e-9c1d-2b7f5e8a4d10",
+  "timestamp": 1734480000000,
+  "images": [
+    {
+      "uid": "9f1c2e7a8b0d4c3e",
+      "name": "receipt",
+      "inferResult": "SUCCESS",
+      "message": "SUCCESS",
+      "validationResult": { "result": "NO_REQUESTED" },
+      "receipt": {
+        "meta": { "estimatedLanguage": "ko" },
+        "result": {
+          "storeInfo": {
+            "name": {
+              "text": "예시커피 강남점",
+              "formatted": { "value": "예시커피 강남점" },
+              "keyText": "",
+              "confidenceScore": 0.93,
+              "boundingPolys": [ { "vertices": [ { "x": 120.0, "y": 40.0 }, { "x": 380.0, "y": 40.0 }, { "x": 380.0, "y": 80.0 }, { "x": 120.0, "y": 80.0 } ] } ],
+              "maskingPolys": []
+            },
+            "subName": { "text": "강남점", "keyText": "", "confidenceScore": 0.88, "boundingPolys": [], "maskingPolys": [] },
+            "bizNum": { "text": "123-45-*****", "formatted": { "value": "12345*****" }, "keyText": "사업자번호", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] },
+            "addresses": [ { "text": "서울특별시 ***", "formatted": { "value": "서울특별시 ***" }, "keyText": "", "confidenceScore": 0.8, "boundingPolys": [], "maskingPolys": [] } ],
+            "tel": [ { "text": "02-***-****", "formatted": { "value": "02*******" }, "keyText": "TEL", "confidenceScore": 0.85, "boundingPolys": [], "maskingPolys": [] } ]
+          },
+          "paymentInfo": {
+            "date": {
+              "text": "2026/12/17",
+              "formatted": { "year": "2026", "month": "12", "day": "17" },
+              "keyText": "",
+              "confidenceScore": 0.97,
+              "boundingPolys": [],
+              "maskingPolys": []
+            },
+            "time": {
+              "text": "13:05:21",
+              "formatted": { "hour": "13", "minute": "05", "second": "21" },
+              "keyText": "",
+              "confidenceScore": 0.95,
+              "boundingPolys": [],
+              "maskingPolys": []
+            },
+            "cardInfo": {
+              "company": { "text": "예시카드", "formatted": { "value": "예시카드" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] },
+              "number": { "text": "1234-****-****-5678", "formatted": { "value": "1234********5678" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] }
+            },
+            "confirmNum": { "text": "12345678", "keyText": "승인번호", "confidenceScore": 0.92, "boundingPolys": [], "maskingPolys": [] }
+          },
+          "subResults": [
+            {
+              "items": [
+                {
+                  "name": { "text": "아메리카노", "formatted": { "value": "아메리카노" }, "keyText": "", "confidenceScore": 0.91, "boundingPolys": [], "maskingPolys": [] },
+                  "count": { "text": "2", "formatted": { "value": "2" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] },
+                  "price": {
+                    "price": { "text": "9,000", "formatted": { "value": "9000" }, "keyText": "", "confidenceScore": 0.94, "boundingPolys": [], "maskingPolys": [] },
+                    "unitPrice": { "text": "4,500", "formatted": { "value": "4500" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [] }
+                  }
+                },
+                {
+                  "name": { "text": "치즈케이크", "formatted": { "value": "치즈케이크" }, "keyText": "", "confidenceScore": 0.84, "boundingPolys": [], "maskingPolys": [] },
+                  "count": { "text": "1", "formatted": { "value": "1" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] },
+                  "price": {
+                    "price": { "text": "6,500", "formatted": { "value": "6500" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] },
+                    "unitPrice": { "text": "6,500", "formatted": { "value": "6500" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [] }
+                  }
+                }
+              ]
+            }
+          ],
+          "totalPrice": {
+            "price": { "text": "15,500", "formatted": { "value": "15500" }, "keyText": "합계", "confidenceScore": 0.96, "boundingPolys": [], "maskingPolys": [] },
+            "creditCardPrice": { "text": "15,500", "formatted": { "value": "15500" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] }
+          },
+          "subTotal": [
+            {
+              "taxPrice": [ { "text": "1,409", "formatted": { "value": "1409" }, "keyText": "부가세", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] } ],
+              "discountPrice": [],
+              "subTotalPrice": [ { "text": "14,091", "formatted": { "value": "14091" }, "keyText": "", "confidenceScore": 0.9, "boundingPolys": [], "maskingPolys": [] } ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1703,7 +1703,10 @@ components:
           anyOf:
             - { type: string }
             - { type: 'null' }
-          description: Stable non-sensitive provider/application error code.
+          description: >-
+            Stable non-sensitive provider/application error code. Current values: OCR_TIMEOUT, OCR_RATE_LIMITED,
+            OCR_PROVIDER_AUTH_FAILED, OCR_PROVIDER_ERROR, OCR_UNREADABLE, OCR_UNSUPPORTED_IMAGE,
+            IMAGE_NOT_AVAILABLE, OCR_INTERNAL_ERROR.
         confidence:
           anyOf:
             - type: object
