@@ -100,13 +100,17 @@ public final class TourApiMockServer implements AutoCloseable {
     }
 
     public static String item(String contentId, String title, String lDongRegnCd, String showflag) {
+        return item(contentId, "12", title, lDongRegnCd, showflag);
+    }
+
+    public static String item(String contentId, String contentTypeId, String title, String lDongRegnCd, String showflag) {
         return """
-                {"addr1": "서울특별시 중구 세종대로 99", "addr2": "(정동)", "contentid": "%s", "contenttypeid": "12",
+                {"addr1": "서울특별시 중구 세종대로 99", "addr2": "(정동)", "contentid": "%s", "contenttypeid": "%s",
                  "createdtime": "20071106103018", "firstimage": "http://tong.visitkorea.or.kr/cms/resource/53/%s_image2_1.jpg",
                  "firstimage2": "", "cpyrhtDivCd": "Type1", "mapx": "126.97", "mapy": "37.56", "mlevel": "6",
                  "modifiedtime": "20250415091813", "tel": "", "title": "%s", "zipcode": "04519", "showflag": "%s",
                  "lDongRegnCd": "%s", "lDongSignguCd": "140", "lclsSystm1": "HS", "lclsSystm2": "HS01", "lclsSystm3": "HS010100"}
-                """.formatted(contentId, contentId, title, showflag, lDongRegnCd);
+                """.formatted(contentId, contentTypeId, contentId, title, showflag, lDongRegnCd);
     }
 
     public static String gatewayError(String reasonCode, String authMsg) {

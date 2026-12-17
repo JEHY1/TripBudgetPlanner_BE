@@ -129,7 +129,7 @@
 | # | 항목 | BE 문서 | FE 문서 | 요구사항 근거 | 결정안 | 수정할 쪽 |
 |---|---|---|---|---|---|---|
 | J1 | 알림 설정 PUT의 `timeZone` | 스키마는 필수인데 `readOnly` | 같음 | FR-RPT-04 | 요청에서 생략 가능. `Asia/Seoul`이 아닌 값은 `400 VALIDATION_ERROR` | BE |
-| K1 | 운영 API 태그 | admin batch API가 `Trips` 태그 | — | 3.2(운영 권한 분리) | `Admin` 태그로 분리. 리포트 API도 `Reports` 태그로 분리 | BE |
+| K1 | 운영 API 태그 | admin batch API가 `Trips` 태그 | — | 3.2(운영 권한 분리) | 리포트 API는 `Reports` 태그로 분리. admin batch API는 이후 MVP 범위 밖으로 정리해 제거(D13) | BE |
 | K2 | 구현 범위 안내 | openapi 설명: "REST controller 없음" | — | — | 인증·사용자·지역·여행·장소는 구현됨, 나머지는 계약 목표라고 고침 | BE |
 
 ## 11. 결정 필요
@@ -157,6 +157,14 @@
 | D10 | 영수증 목록 | `GET /trips/{tripId}/receipts` 추가. 소유자만(타인·삭제된 여행 `404`). `status` 필터(반복 또는 쉼표 구분, 잘못된 값 `400 VALIDATION_ERROR` field `status`), 알림과 같은 opaque `cursor` + `limit`(1~100, 기본 20) 규약, 정렬 `uploadedAt DESC, id DESC`. 응답 `ReceiptPage { items: Receipt[], nextCursor }`(기존 `Receipt` 스키마 재사용). 취소·만료 영수증도 필터하지 않으면 포함 | openapi(경로, `ReceiptPage`, 공통 cursor 규칙) |
 | D11 | final 리포트 생성 시점 | 여행 완료(`POST /trips/{tripId}/complete`) 시 같은 트랜잭션에서 만든다. `reportDate`는 완료일(Asia/Seoul), `sourceVersion`은 완료 뒤 trip version, 스냅샷은 그날 기준 `ReportSummary`. 여행마다 한 번만(반복 완료·재개 후 재완료 시 다시 만들지 않음). 시작 전 완료(`409`)는 만들지 않음. 알림은 만들지 않음 | openapi complete·reports 설명, 데이터 모델 3.5 |
 | D12 | 예산 초과 알림 기준 | `BUDGET_EXCEEDED`는 **지출 > 예산**(같으면 만들지 않음, 현재 구현 유지). 80% 알림은 지출 ≥ 예산의 80%. 예산이 null 또는 0이면 예산 알림 없음 | openapi `NotificationType`, 데이터 모델 4.2 |
+
+### 11.3 관광정보 동기화 확정 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D13 | 관리자 배치 API | 만들지 않는다(MVP 범위 밖). TourAPI 동기화는 매일 02:00 Asia/Seoul 스케줄러로만 실행한다. `/admin/batches/attractions`, `/admin/batches/attractions/latest`, `BatchExecution`, `Admin` 태그를 openapi에서 제거 | openapi, API 초안 7장, 데이터 모델 4.1 |
+| D14 | 원본에서 사라진 관광지 | 물리 삭제 없이 비활성화. 주기적(기본 7일) 전체 재스캔에서 보이지 않은 활성 관광지를 비활성화하고(한 번에 활성 행의 20% 초과면 보류), `showflag=0`은 증분에서 바로 비활성화. 비활성 관광지는 검색에서 빠지고 상세·담기는 `404`. 저장된 여행 장소는 스냅샷 유지 | openapi `/attractions`, `/attractions/{id}`, 데이터 모델 4.1 |
+| D15 | 이미지·출처 표시 | 이미지는 URL만 저장. 관광정보·관광 이미지를 보여 주는 화면에 고정 문구 `관광정보 출처: 한국관광공사(TourAPI)` 표시. 이미지는 변형(잘라내기·덧씌우기·필터) 없이 비율 유지. 고정 문구라 응답 필드는 추가하지 않음 | openapi info·`Attraction.imageUrl`·`TripPlace.imageUrl`, 데이터 모델 4.1 |
 
 **일정 변경 시 동작(D4)**
 
@@ -210,7 +218,7 @@
 
 **남은 후속**
 
-- `GET /idempotency-operations/{key}`, 운영자 `admin/batches` API: 아직 컨트롤러 없음(openapi가 계약 목표)
+- `GET /idempotency-operations/{key}`: 아직 컨트롤러 없음(openapi가 계약 목표). 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
 - 웹 푸시 전달(`notification_deliveries`), 실제 OCR 공급자·객체 저장소 구현
 
 ## 13. FE 쪽에 적용할 변경 목록
@@ -243,3 +251,5 @@
 16. 완료(D11): 완료 응답 뒤 `GET /trips/{tripId}/reports?kind=final`로 최종 리포트를 읽는다. 재개 후 재완료해도 최초 완료 시점의 리포트 하나만 있다.
 17. 장소 삭제(B2): `DELETE /places/{id}`에 trip version `If-Match`를 반드시 보낸다(없으면 428, 오래된 버전은 412 → 새로 불러온 뒤 재시도).
 18. 예산 초과 표시(D12): 지출이 예산과 같으면 "초과"가 아니다(`spent > budget`일 때만 초과).
+19. 관광정보 출처(D15): 탐색 목록·관광지 상세·저장 장소 카드처럼 관광정보나 관광 이미지(`Attraction`, `TripPlace.imageUrl`)를 보여 주는 화면에 `관광정보 출처: 한국관광공사(TourAPI)`를 표시한다. 이미지는 잘라내거나 덧씌우지 않고 비율을 유지해 보여 준다.
+20. 비활성 관광지(D14): 상세·담기에서 `404`를 받으면 "더 이상 제공되지 않는 관광지"로 안내하고 목록을 새로 불러온다. 이미 저장한 장소는 스냅샷 그대로 표시한다.

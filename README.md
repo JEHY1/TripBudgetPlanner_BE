@@ -30,6 +30,7 @@ Copy-Item .env.example .env
 | `TOUR_API_SERVICE_KEY` | 한국관광공사 TourAPI(KorService2) 서비스 키(공공데이터포털 발급, Encoding/Decoding 키 모두 가능) | 비우면 매일 02:00 관광정보 동기화를 건너뛰고 경고만 남김 |
 | `TOUR_API_SYNC_ENABLED` | 02:00 관광정보 동기화 스케줄 사용 여부 | `true` |
 | `TOUR_API_MAX_CALLS_PER_RUN` | 동기화 한 번에 쓸 최대 TourAPI 호출 수(재시도 포함) | `800` (개발 계정 일 1,000건 한도 아래) |
+| `TOUR_API_FULL_RESCAN_INTERVAL_DAYS` | 원본에서 사라진 관광지를 찾는 전체 재스캔 주기(일). 스캔에서 보이지 않은 관광지는 비활성화(삭제 아님) | `7` |
 
 `JWT_SECRET`은 반드시 지정해야 합니다. OpenAI 또는 Gemini 연동을 사용하지 않는다면 해당 API 키는 비워둘 수 있습니다. DB URL은 실제 MySQL 서버 주소와 데이터베이스명에 맞춰 수정하고, MySQL 서버와 데이터베이스가 실행 중인지 확인하세요. URL은 `jdbc:mysql://` 형식이어야 합니다.
 
