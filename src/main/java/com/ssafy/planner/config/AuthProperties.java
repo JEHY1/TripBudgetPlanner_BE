@@ -10,6 +10,8 @@ public class AuthProperties {
     private boolean refreshCookieSecure = true;
     private String refreshCookieSameSite = "Strict";
     private List<String> allowedOrigins = List.of();
+    private List<String> allowedOriginPatterns = List.of();
+    private Duration corsMaxAge = Duration.ofHours(1);
     private int loginMaxAttempts = 5;
     private Duration loginWindow = Duration.ofMinutes(15);
 
@@ -43,6 +45,22 @@ public class AuthProperties {
 
     public void setAllowedOrigins(List<String> allowedOrigins) {
         this.allowedOrigins = allowedOrigins;
+    }
+
+    public List<String> getAllowedOriginPatterns() {
+        return allowedOriginPatterns;
+    }
+
+    public void setAllowedOriginPatterns(List<String> allowedOriginPatterns) {
+        this.allowedOriginPatterns = allowedOriginPatterns;
+    }
+
+    public Duration getCorsMaxAge() {
+        return corsMaxAge;
+    }
+
+    public void setCorsMaxAge(Duration corsMaxAge) {
+        this.corsMaxAge = corsMaxAge;
     }
 
     public int getLoginMaxAttempts() {

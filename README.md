@@ -22,7 +22,9 @@ Copy-Item .env.example .env
 | `IDEMPOTENCY_MASTER_KEY` | Idempotency-Key digest와 응답 암호화 키 | JWT 키와 다른 안정적인 32바이트 이상 무작위 값 |
 | `JWT_ACCESS_EXPIRY_MINUTES` | access token 만료 시간(분) | `15` |
 | `JWT_REFRESH_EXPIRY_MINUTES` | refresh token 만료 시간(분) | `43200` (30일) |
-| `AUTH_ALLOWED_ORIGINS` | 쿠키 인증·CORS를 허용할 브라우저 origin 목록(쉼표 구분) | `http://localhost:5173` (local 프로필은 `127.0.0.1:5173`도 포함) |
+| `AUTH_ALLOWED_ORIGINS` | 쿠키 인증·CORS를 허용할 브라우저 origin 목록(쉼표 구분, `scheme://host[:port]` 정확히, `*` 불가) | 기본 프로필은 **기본값 없음**(비우면 교차 출처 요청 전부 403 + 기동 경고). local 프로필은 `http://localhost:5173,http://127.0.0.1:5173` |
+| `AUTH_ALLOWED_ORIGIN_PATTERNS` | 선택: 하위 도메인 origin 패턴(쉼표 구분, 예: `https://*.preview.example.com`) | 비어 있음. `*`, `https://*`, `https://*.com`처럼 너무 넓은 값은 기동 실패 |
+| `CORS_MAX_AGE` | preflight 결과 캐시 시간(`Access-Control-Max-Age`, ISO-8601) | `PT1H` |
 | `REFRESH_COOKIE_SECURE` | refresh 쿠키의 Secure 속성 | `true` (로컬 HTTP 개발에서만 `false`) |
 | `REFRESH_COOKIE_SAME_SITE` | refresh 쿠키의 SameSite 정책 | `Strict` (`Strict`, `Lax`, `None`) |
 | `OPENAI_API_KEY` | OpenAI 모델 연동 키 | OpenAI 기능을 사용할 때 입력 |
@@ -42,7 +44,7 @@ Copy-Item .env.example .env
 
 `.env`에는 비밀번호와 API 키가 들어가므로 커밋하지 마세요. Git은 `.env`를 무시하고 `.env.example`은 추적하도록 설정되어 있습니다. 예시 파일에는 실제 비밀값을 넣지 마세요.
 
-운영에서는 `JWT_SECRET`에 32바이트 이상의 무작위 비밀값을 설정하고, `AUTH_ALLOWED_ORIGINS`에는 실제 프론트엔드 origin만 지정하세요. refresh token은 Secure/HttpOnly 쿠키로 전달되며 refresh/logout 요청에는 허용된 `Origin`과 `X-Refresh-Request: 1` 헤더가 필요합니다. 서로 다른 사이트 간 쿠키 전달이 필요한 배포는 HTTPS를 전제로 `REFRESH_COOKIE_SAME_SITE=None`을 설정하세요.
+운영에서는 `JWT_SECRET`에 32바이트 이상의 무작위 비밀값을 설정하고, `AUTH_ALLOWED_ORIGINS`에는 실제 프론트엔드 origin만 지정하세요(아래 [배포 CORS 설정](#배포-cors-설정) 참고). refresh token은 Secure/HttpOnly 쿠키로 전달되며 refresh/logout 요청에는 허용된 `Origin`과 `X-Refresh-Request: 1` 헤더가 필요합니다. 서로 다른 사이트 간 쿠키 전달이 필요한 배포는 HTTPS를 전제로 `REFRESH_COOKIE_SAME_SITE=None`을 설정하세요.
 
 ## 실행
 
@@ -72,7 +74,7 @@ local 프로필(`src/main/resources/application-local.yml`)의 기본값:
 
 | 항목 | local 기본값 | 프로필 없음(기본) |
 | --- | --- | --- |
-| `AUTH_ALLOWED_ORIGINS` (CORS·쿠키 인증 허용 origin) | `http://localhost:5173,http://127.0.0.1:5173` | `http://localhost:5173` |
+| `AUTH_ALLOWED_ORIGINS` (CORS·쿠키 인증 허용 origin) | `http://localhost:5173,http://127.0.0.1:5173` | 없음(비우면 교차 출처 요청 거부 + 기동 경고) |
 | `REFRESH_COOKIE_SECURE` | `false` (로컬 HTTP) | `true` |
 | `REFRESH_COOKIE_SAME_SITE` | `Lax` | `Strict` |
 | `LOCAL_SEED_ENABLED` | `true` | 해당 없음(시드 로더가 등록되지 않음) |
@@ -82,3 +84,37 @@ local 프로필(`src/main/resources/application-local.yml`)의 기본값:
 **관광지 시드**: local 프로필로 시작할 때 `attractions` 테이블이 비어 있으면 `db/local-seed/local_attractions.sql`의 테스트용 관광지 6건, 관광지 유형 4건(`place_types`), 하위 지역 2건을 넣습니다. 이미 관광지가 있으면 건너뜁니다. Flyway migration이 아니므로 기본/운영 DB 이력에는 남지 않습니다. 끄려면 `LOCAL_SEED_ENABLED=false`를 지정하세요. 값은 모두 테스트용이며 실제 TourAPI 데이터가 아닙니다.
 
 **테스트**: `./mvnw test`는 `.env`의 `DB_URL`이 가리키는 로컬 MySQL을 사용합니다. 테스트가 만든 데이터는 끝나면 지웁니다.
+
+## 배포 CORS 설정
+
+CORS는 Spring Security 필터 한 곳(`CorsPolicy` → `AuthSecurityConfiguration`)에서만 처리합니다. `WebMvcConfigurer#addCorsMappings`나 `@CrossOrigin`은 쓰지 않습니다(`CorsIntegrationTest`가 막습니다). refresh/logout의 `Origin` 검증도 같은 허용 목록을 씁니다.
+
+1. 배포 FE origin을 정합니다. scheme과 port까지 브라우저 주소창의 origin과 정확히 같아야 합니다(끝 `/`와 경로 없음).
+2. 서버 환경변수(또는 배포 환경의 secret/config)에 설정합니다. 코드나 `application.properties`에 도메인을 넣지 않습니다.
+   ```bash
+   AUTH_ALLOWED_ORIGINS=https://app.example.com,https://www.example.com
+   # 선택: 미리보기 배포처럼 하위 도메인이 바뀌는 경우
+   AUTH_ALLOWED_ORIGIN_PATTERNS=https://*.preview.example.com
+   ```
+3. FE와 BE가 다른 사이트(registrable domain이 다름)라면 refresh 쿠키가 전달되도록 `REFRESH_COOKIE_SECURE=true`, `REFRESH_COOKIE_SAME_SITE=None`을 함께 설정합니다. 같은 사이트의 하위 도메인끼리면 `Strict`/`Lax`로 충분합니다.
+4. 기동 로그에서 `CORS 허용 origin=[...]`을 확인합니다. `CORS 허용 origin이 비어 있습니다` 경고가 보이면 설정이 빠진 것입니다.
+5. 확인:
+   ```bash
+   curl -i -X OPTIONS https://api.example.com/api/v1/trips \
+     -H "Origin: https://app.example.com" \
+     -H "Access-Control-Request-Method: POST" \
+     -H "Access-Control-Request-Headers: authorization,content-type,idempotency-key"
+   # 200 + Access-Control-Allow-Origin: https://app.example.com + Access-Control-Allow-Credentials: true
+   ```
+
+정책 요약:
+
+| 항목 | 값 |
+| --- | --- |
+| 허용 메서드 | `GET, POST, PUT, PATCH, DELETE, OPTIONS` |
+| 허용 요청 헤더 | `Authorization, Content-Type, If-Match, Idempotency-Key, X-Refresh-Request` |
+| 노출 응답 헤더 | `ETag, Location, Retry-After, Idempotency-Replayed` |
+| credentials | 허용(`Access-Control-Allow-Credentials: true`). 그래서 `*` origin은 기동 시 거부 |
+| preflight 캐시 | `CORS_MAX_AGE`(기본 `PT1H`, 브라우저 상한이 더 짧으면 그 값) |
+
+허용 origin이 비어 있으면 기동은 하지만 교차 출처 요청은 모두 403입니다. 같은 origin(리버스 프록시로 FE와 API를 한 도메인에서 제공)이면 CORS 설정 없이도 동작합니다. 값 형식이 잘못되었거나(`app.example.com`, `https://app.example.com/path`) 와일드카드를 쓰면 기동이 실패합니다.

@@ -148,7 +148,7 @@ const response = await fetch(`${apiBaseUrl}/auth/login`, {
 
 Refresh/logout 요청에는 추가로 `X-Refresh-Request: 1`을 넣는다. 로그인 응답의 `Set-Cookie`는 브라우저 전용 헤더이므로 FE에서 읽거나 직접 저장하지 않는다.
 
-백엔드 CORS는 credential 요청에 대해 명시된 origin만 허용한다. `AUTH_ALLOWED_ORIGINS`에는 scheme과 port를 포함한 FE origin을 정확히 등록해야 하며 `*`는 사용할 수 없다. 기본값은 `http://localhost:5173`이다. 기본 refresh cookie는 Secure이므로 HTTP 로컬 개발에서만 `REFRESH_COOKIE_SECURE=false`를 설정한다. 서로 다른 사이트 간 쿠키가 필요한 HTTPS 배포에서는 `REFRESH_COOKIE_SAME_SITE=None`과 Secure을 함께 사용하고, 정확한 FE origin을 allowlist에 등록한다.
+백엔드 CORS는 credential 요청에 대해 명시된 origin만 허용한다. `AUTH_ALLOWED_ORIGINS`에는 scheme과 port를 포함한 FE origin을 정확히 등록해야 하며 `*`는 사용할 수 없다(하위 도메인이 바뀌는 미리보기 배포는 `AUTH_ALLOWED_ORIGIN_PATTERNS`에 `https://*.preview.example.com` 형식으로 등록). local 프로필 기본값은 `http://localhost:5173,http://127.0.0.1:5173`이고, 프로필 없는 배포에는 기본값이 없어 설정하지 않으면 교차 출처 요청이 모두 403이다. 기본 refresh cookie는 Secure이므로 HTTP 로컬 개발에서만 `REFRESH_COOKIE_SECURE=false`를 설정한다. 서로 다른 사이트 간 쿠키가 필요한 HTTPS 배포에서는 `REFRESH_COOKIE_SAME_SITE=None`과 Secure을 함께 사용하고, 정확한 FE origin을 allowlist에 등록한다.
 
 ## 4. FE 상태 및 오류 처리 권장사항
 
