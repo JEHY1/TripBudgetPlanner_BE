@@ -122,6 +122,12 @@ public class ApiException extends RuntimeException {
                 retryAfterSeconds);
     }
 
+    /** 일반 API 요청 제한 초과(429 RATE_LIMITED + Retry-After). */
+    public static ApiException rateLimited(long retryAfterSeconds, String detail) {
+        return new ApiException(
+                HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many requests", detail, retryAfterSeconds);
+    }
+
     public HttpStatus status() {
         return status;
     }

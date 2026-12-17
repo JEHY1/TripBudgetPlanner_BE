@@ -1174,7 +1174,16 @@ paths:
         Errors: 400 `IDEMPOTENCY_KEY_INVALID` (key is not a lowercase UUID v4),
         `VALIDATION_ERROR` (missing or non-canonical `operationScope`, with
         `errors[].field = operationScope`); 404
-        `IDEMPOTENCY_OPERATION_NOT_FOUND`.
+        `IDEMPOTENCY_OPERATION_NOT_FOUND`; 429 `RATE_LIMITED`.
+
+        Rate limit: per authenticated user, fixed window of 60 lookups per
+        1 minute (server settings `ssafy.idempotency.lookup-max-requests`,
+        `ssafy.idempotency.lookup-window`). Every lookup that reaches the
+        key check counts, including 400 `IDEMPOTENCY_KEY_INVALID` and 404;
+        rejected 429 requests do not count. When exceeded the response is 429
+        `RATE_LIMITED` with `Retry-After` (seconds until the window ends,
+        minimum 1). The counter is stored in the database, so it is shared
+        across instances.
       parameters:
         - name: key
           in: path
@@ -1211,6 +1220,13 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429':
+          description: Lookup rate limit exceeded (`RATE_LIMITED`)
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 components:
   securitySchemes:
     bearerAuth:

@@ -7,12 +7,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ssafy.planner.security.SecretDigests;
 import com.ssafy.planner.service.TripIdempotencyCrypto;
 
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -22,8 +26,83 @@ import org.springframework.test.web.servlet.ResultActions;
 class IdempotencyOperationApiIntegrationTest extends ApiIntegrationTestSupport {
     private static final String PATH = "/api/v1/idempotency-operations/";
 
+    /** application.properties 기본값과 같다(ssafy.idempotency.lookup-max-requests, lookup-window). */
+    private static final int LOOKUP_LIMIT = 60;
+    private static final String RATE_LIMIT_SCOPE = "idempotency-lookup:user";
+
     @Autowired
     private TripIdempotencyCrypto crypto;
+
+    @Autowired
+    private SecretDigests digests;
+
+    @AfterEach
+    void removeRateLimitBuckets() {
+        for (long id : new long[] {userId, otherUserId}) {
+            jdbcTemplate.update("DELETE FROM auth_login_rate_limits WHERE scope_hash = ?", bucketKey(id));
+        }
+    }
+
+    @Test
+    void lookupsWithinLimitPassAndExcessReturns429WithRetryAfter() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        String scope = "expense.create:trip:" + tripId;
+        for (int i = 0; i < LOOKUP_LIMIT; i++) {
+            // 404와 키 형식 400도 한도에 포함된다.
+            lookup(bearer, i % 2 == 0 ? newKey() : "bad-key", scope)
+                    .andExpect(status().is4xxClientError())
+                    .andExpect(jsonPath("$.code").value(i % 2 == 0
+                            ? "IDEMPOTENCY_OPERATION_NOT_FOUND"
+                            : "IDEMPOTENCY_KEY_INVALID"));
+        }
+        String retryAfter = lookup(bearer, newKey(), scope)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                .andReturn().getResponse().getHeader(HttpHeaders.RETRY_AFTER);
+        long seconds = Long.parseLong(retryAfter);
+        assertTrue(seconds >= 1 && seconds <= 60, "Retry-After=" + retryAfter);
+        // 거부된 요청은 횟수에 더하지 않고, 계속 429다.
+        lookup(bearer, newKey(), scope).andExpect(status().isTooManyRequests());
+        assertTrue(jdbcTemplate.queryForObject(
+                "SELECT attempts FROM auth_login_rate_limits WHERE scope_hash = ?", Integer.class, bucketKey(userId))
+                == LOOKUP_LIMIT);
+    }
+
+    @Test
+    void rateLimitIsPerUserAndRecoversAfterWindow() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        long otherTrip = insertTrip(otherUserId, today(), today());
+        String scope = "expense.create:trip:" + tripId;
+        for (int i = 0; i < LOOKUP_LIMIT; i++) {
+            lookup(bearer, newKey(), scope).andExpect(status().isNotFound());
+        }
+        lookup(bearer, newKey(), scope).andExpect(status().isTooManyRequests());
+
+        // 다른 사용자는 영향을 받지 않는다.
+        lookup(otherBearer, newKey(), "expense.create:trip:" + otherTrip)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_OPERATION_NOT_FOUND"));
+
+        // 창(1분)이 지나면 회복한다.
+        jdbcTemplate.update(
+                """
+                UPDATE auth_login_rate_limits
+                SET window_started_at = window_started_at - INTERVAL 61 SECOND
+                WHERE scope_hash = ?
+                """,
+                bucketKey(userId));
+        lookup(bearer, newKey(), scope)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_OPERATION_NOT_FOUND"));
+        assertTrue(jdbcTemplate.queryForObject(
+                "SELECT attempts FROM auth_login_rate_limits WHERE scope_hash = ?", Integer.class, bucketKey(userId))
+                == 1);
+    }
+
+    private byte[] bucketKey(long ownerId) {
+        return digests.rateLimitScopeHash(RATE_LIMIT_SCOPE, Long.toString(ownerId));
+    }
 
     @Test
     void completedOperationReturnsResourceReference() throws Exception {

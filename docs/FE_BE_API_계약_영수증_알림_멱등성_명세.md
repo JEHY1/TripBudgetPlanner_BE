@@ -413,7 +413,8 @@ Authorization: Bearer ...
 - 최초 요청이 4xx로 끝난 경우: `200` `state: FAILED`, resource 필드는 null. 같은 key/body 재요청은 저장된 오류를 replay한다. 입력을 고쳐 다시 시도할 때는 새 key를 만든다.
 - `replayAvailableUntil`은 같은 key/body POST로 원 응답을 replay할 수 있는 동안만 값이 있고, 그 밖에는 null이다. 응답 필드는 값이 없어도 생략하지 않고 null로 보낸다.
 - 키 형식 오류 `400 IDEMPOTENCY_KEY_INVALID`, `operationScope` 누락·허용 목록 밖 `400 VALIDATION_ERROR`.
-- API는 같은 사용자 소유 key만 조회하게 하고 key 조회를 rate limit 한다(rate limit은 후속). key 자체는 권한 증명이 아니다.
+- API는 같은 사용자 소유 key만 조회하게 하고 key 조회를 rate limit 한다. key 자체는 권한 증명이 아니다.
+- Rate limit: 인증 사용자당 고정 창 **1분 60회**(서버 설정 `ssafy.idempotency.lookup-max-requests`, `ssafy.idempotency.lookup-window`). 키 검사에 도달한 조회는 결과(200/202/400 `IDEMPOTENCY_KEY_INVALID`/404)와 관계없이 모두 세고, 거부된 429는 세지 않는다. 초과하면 `429 RATE_LIMITED`와 `Retry-After`(창이 끝날 때까지 초, 최소 1)를 반환한다. 카운터는 DB에 있어 인스턴스가 여러 개여도 공유된다. FE의 `202` 재조회 간격(`Retry-After: 2`, 분당 30회)은 한도 안에 들어간다. FE는 429면 `Retry-After` 뒤 재조회하고 새 키로 POST를 다시 보내지 않는다.
 
 ## 8. 주요 오류 코드 계약
 
