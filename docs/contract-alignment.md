@@ -181,9 +181,13 @@
 
 - `GET /trips/{tripId}/reports/summary`, `/reports/daily`, `/reports`(H1~H3, D7): 소비 원장 실시간 집계, 기간 외 `outsideTrip` 행, 권장액(asOf 당일 포함). 23:00 Asia/Seoul 스케줄러가 삭제·완료되지 않은 기간 내 여행의 daily 스냅샷을 날짜당 한 번 저장. final 리포트 생성 시점은 문서에 없어 만들지 않음
 
+**반영 완료**(영수증 PR, migration 없음)
+
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR·이미지 저장소는 인터페이스와 로컬 구현만 있음(외부 공급자 미정)
+
 **남은 후속**
 
-- 영수증, 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
+- 알림 API: 아직 컨트롤러 없음(openapi가 계약 목표). 이 API를 구현할 때 삭제된 여행 제외(D1)를 각 조회·Batch·알림 생성에 함께 적용한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 

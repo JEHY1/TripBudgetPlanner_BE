@@ -114,7 +114,8 @@ public class TripIdempotencyStore {
                             exception.title(),
                             exception.getMessage(),
                             requestPath,
-                            exception.code());
+                            exception.code(),
+                            exception.extensions());
                     response = ResponseEntity.status(exception.status())
                             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                             .body(problem);
@@ -200,6 +201,7 @@ public class TripIdempotencyStore {
         Map<String, String> headers = new LinkedHashMap<>();
         copyHeader(response, headers, HttpHeaders.LOCATION);
         copyHeader(response, headers, HttpHeaders.ETAG);
+        copyHeader(response, headers, HttpHeaders.RETRY_AFTER);
         byte[] envelope;
         try {
             envelope = objectMapper.writeValueAsBytes(new StoredResponse(

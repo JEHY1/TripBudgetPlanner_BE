@@ -48,6 +48,24 @@ public class ApiException extends RuntimeException {
                 ProblemExtensions.fieldErrors(errors));
     }
 
+    public static ApiException fileTooLarge() {
+        return new ApiException(
+                HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "Content too large", "파일은 10MiB 이하여야 합니다.", 0);
+    }
+
+    public static ApiException unsupportedMediaType() {
+        return new ApiException(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "UNSUPPORTED_MEDIA_TYPE",
+                "Unsupported media type",
+                "JPEG, PNG, WebP 이미지만 올릴 수 있습니다.",
+                0);
+    }
+
+    public static ApiException gone(String code, String detail) {
+        return new ApiException(HttpStatus.GONE, code, "Gone", detail, 0);
+    }
+
     public static ApiException tripCompleted() {
         return conflict("TRIP_COMPLETED", "완료한 여행은 재개한 뒤 수정할 수 있습니다.");
     }
