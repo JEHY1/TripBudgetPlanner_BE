@@ -98,6 +98,14 @@ public class TripRepository {
                 userId);
     }
 
+    /** Batch용: 소유자와 관계없이 삭제되지 않은 여행 행을 잠근다. */
+    public Optional<TripRecord> lockActiveTripById(long tripId) {
+        return queryOne(
+                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+                TRIP_MAPPER,
+                tripId);
+    }
+
     Optional<TripRecord> findTripById(long tripId) {
         return queryOne(
                 "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ?",

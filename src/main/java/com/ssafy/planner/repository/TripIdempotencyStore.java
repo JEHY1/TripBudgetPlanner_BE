@@ -114,7 +114,8 @@ public class TripIdempotencyStore {
                             exception.title(),
                             exception.getMessage(),
                             requestPath,
-                            exception.code());
+                            exception.code(),
+                            exception.extensions());
                     response = ResponseEntity.status(exception.status())
                             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                             .body(problem);
@@ -200,6 +201,7 @@ public class TripIdempotencyStore {
         Map<String, String> headers = new LinkedHashMap<>();
         copyHeader(response, headers, HttpHeaders.LOCATION);
         copyHeader(response, headers, HttpHeaders.ETAG);
+        copyHeader(response, headers, HttpHeaders.RETRY_AFTER);
         byte[] envelope;
         try {
             envelope = objectMapper.writeValueAsBytes(new StoredResponse(
@@ -214,9 +216,14 @@ public class TripIdempotencyStore {
         boolean success = response.getStatusCode().is2xxSuccessful();
         String resourceType = null;
         String resourceId = null;
-        if (success && body != null && body.hasNonNull("id")) {
-            resourceType = scope.startsWith("trip.create:") ? "trip" : "trip_place";
-            resourceId = body.get("id").asString();
+        if (success && body != null) {
+            resourceType = resourceTypeOf(scope);
+            JsonNode resource = "expense".equals(resourceType) && body.has("expense") ? body.get("expense") : body;
+            if (resourceType != null && resource.hasNonNull("id")) {
+                resourceId = resource.get("id").asString();
+            } else {
+                resourceType = null;
+            }
         }
         Instant completedAt = clock.instant();
         jdbcTemplate.update(
@@ -277,6 +284,23 @@ public class TripIdempotencyStore {
             String resourceId) {
     }
 
+    /** 멱등성 범위(operation scope)의 결과 리소스 종류. 알 수 없으면 null. */
+    static String resourceTypeOf(String scope) {
+        if (scope.startsWith("trip.create:")) {
+            return "trip";
+        }
+        if (scope.startsWith("trip.place.add:")) {
+            return "trip_place";
+        }
+        if (scope.startsWith("expense.create:") || scope.startsWith("receipt.confirm:")) {
+            return "expense";
+        }
+        if (scope.startsWith("receipt.upload:") || scope.startsWith("receipt.ocr.retry:")) {
+            return "receipt";
+        }
+        return null;
+    }
+
     /** 멱등성 범위와 결과 리소스 종류로 기존 리소스의 경로를 만든다. 알 수 없으면 null. */
     static String resourceLocation(String scope, String resourceType, String resourceId) {
         if (resourceType == null || resourceId == null) {
@@ -289,7 +313,23 @@ public class TripIdempotencyStore {
         if ("trip_place".equals(resourceType) && scope.startsWith(tripPlacePrefix)) {
             return "/api/v1/trips/" + scope.substring(tripPlacePrefix.length()) + "/places/" + resourceId;
         }
+        String tripId = tripIdOf(scope);
+        if (tripId == null) {
+            return null;
+        }
+        if ("expense".equals(resourceType)) {
+            return "/api/v1/trips/" + tripId + "/expenses/" + resourceId;
+        }
+        if ("receipt".equals(resourceType)) {
+            return "/api/v1/trips/" + tripId + "/receipts/" + resourceId;
+        }
         return null;
+    }
+
+    /** `...:trip:{tripId}` 또는 `...:trip:{tripId}:receipt:{receiptId}` 범위에서 tripId를 꺼낸다. */
+    private static String tripIdOf(String scope) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(":trip:([0-9]+)(?::|$)").matcher(scope);
+        return matcher.find() ? matcher.group(1) : null;
     }
 
     private record StoredResponse(Map<String, String> headers, String contentType, JsonNode body) {
