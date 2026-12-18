@@ -58,3 +58,9 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x deploy/*.sh deploy/test/*.sh
       - run: deploy/test/smoke.sh
+      - run: |
+          sudo apt-get install -y -qq pipx jq >/dev/null
+          sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install oci-cli
+          /usr/local/bin/oci --version
+          systemd-analyze verify deploy/systemd/tbp-db-backup.timer || true
+          systemd-analyze calendar '*-*-* 04:30:00 Asia/Seoul'

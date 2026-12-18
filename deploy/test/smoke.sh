@@ -213,6 +213,33 @@ docker tag smoke-be:next "$be:$next"
 SSH_ORIGINAL_COMMAND="fe $next" deploy/deploy.sh --ssh fe
 SSH_ORIGINAL_COMMAND="deploy/deploy.sh be $next" deploy/deploy.sh --ssh be
 expect "영수증 이미지 보존" "$(code "${auth[@]}" "$base/api/v1/trips/$trip/receipts/$receipt/image")" 200
+
+section "SSH 배포"
+# release.yml과 같은 옵션으로, 안내서의 authorized_keys 줄을 거쳐 실제 sshd에 접속한다
+ssh_dir=$work/ssh
+mkdir -m 700 "$ssh_dir"
+ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/host"
+ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/client"
+echo "command=\"$PWD/deploy/deploy.sh --ssh fe\",restrict $(cat "$ssh_dir/client.pub")" >"$ssh_dir/authorized_keys"
+sed "s/AllowUsers deploy/AllowUsers $USER/; s/^Port 22$/Port 2200/" deploy/sshd/60-tbp-deploy.conf >"$ssh_dir/sshd_config"
+sudo mkdir -p /run/sshd
+# StrictModes: 임시 폴더(/tmp)는 소유자 검사를 통과하지 못한다
+sudo /usr/sbin/sshd -f "$ssh_dir/sshd_config" -h "$ssh_dir/host" \
+    -o UsePAM=yes -o StrictModes=no -o "AuthorizedKeysFile=$ssh_dir/authorized_keys" -o PidFile=none
+echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$ssh_dir/host.pub")" >"$ssh_dir/known_hosts"
+echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$ssh_dir/client.pub")" >"$ssh_dir/wrong_hosts"
+remote() {
+    local hosts=$1
+    shift
+    ssh -i "$ssh_dir/client" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+        -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/$hosts" "$USER@127.0.0.1" "$@"
+}
+remote known_hosts "fe $next"
+refuses "SSH로 다른 명령" remote known_hosts "cat $PWD/deploy/.env"
+refuses "SSH로 셸 열기" remote known_hosts
+refuses "호스트 키가 다른 서버" remote wrong_hosts "fe $next"
+
+section "깨진 이미지와 되돌리기"
 docker tag smoke-be:broken "$be:$broken"
 docker tag smoke-fe:broken "$fe:$broken"
 refuses "깨진 백엔드" deploy/deploy.sh be "$broken"
