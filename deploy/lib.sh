@@ -46,7 +46,6 @@ parse_db_url() {
     DB_HOST=${BASH_REMATCH[1]}
     DB_PORT=${BASH_REMATCH[3]:-3306}
     # shellcheck disable=SC2034 # 이 파일을 읽는 스크립트들이 쓴다
-    # shellcheck disable=SC2034 # 이 파일을 읽는 스크립트들이 쓴다
     DB_NAME=${BASH_REMATCH[4]}
 }
 
