@@ -207,6 +207,8 @@ MVP 알림 채널은 인앱이다. 웹 푸시는 보조 채널로, 사용자가 
 
 ## 6. 영수증 업로드/OCR
 
+운영 OCR 공급자는 Azure AI Document Intelligence `prebuilt-receipt`다(결정 D24). 공급자는 서버 설정이며 요청·응답 형식에는 영향이 없다.
+
 | Method | Path | 목적 |
 |---|---|---|
 | GET | `/trips/{tripId}/receipts` | 영수증 목록(`status` 필터, `cursor`/`limit`, `uploadedAt DESC, id DESC`) |

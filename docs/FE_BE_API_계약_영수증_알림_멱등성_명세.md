@@ -164,6 +164,7 @@ UPLOADED -> PROCESSING -> REVIEW_REQUIRED -> CONFIRMED
 UPLOADED/PROCESSING/REVIEW_REQUIRED/FAILED -> CANCELLED or EXPIRED
 ```
 
+- 운영 OCR 공급자는 Azure AI Document Intelligence `prebuilt-receipt`다(`contract-alignment.md` 결정 D24). 공급자는 서버 설정이며 이 계약의 요청·응답은 바뀌지 않는다.
 - OCR 결과는 후보값이다. `REVIEW_REQUIRED` 상태에서 사용자 확인 전에는 expense를 만들지 않는다.
 - 미확정 영수증은 업로드 후 7일에 `EXPIRED` 처리하고 원본 이미지 및 미확정 OCR 필드를 삭제한다.
 - 확정된 영수증 이미지의 기본 만료는 `confirmedAt + 30일`이다. 만료/사용자 이미지 삭제 후에는 receipt/expense 연결과 사용자가 확정한 소비 데이터는 보존한다.
@@ -475,7 +476,7 @@ Authorization: Bearer ...
 
 - 배포 도메인/프론트 방식에서 HttpOnly refresh cookie와 CSRF 방어가 가능한지
 - OTP/email 계정 복구와 계정 삭제 시 idempotency tombstone/receipt metadata 보존 의무
-- OCR 공급자, 비용, 보안 계약, 비-KRW 영수증 환산 UX
+- OCR 비용, 보안 계약, 비-KRW 영수증 환산 UX (공급자는 Azure로 확정, 결정 D24. 운영 전 개인정보 처리방침에 Microsoft 처리 위탁과 최대 24시간 보관을 반영)
 - 웹 푸시 제공자, 지원 브라우저와 provider retry 보장
 - 90일 full replay/365일 tombstone을 넘어서는 법무·회계 보존 요구
 - 알림 timeZone 변경 허용 여부(초기 기본 Asia/Seoul)
