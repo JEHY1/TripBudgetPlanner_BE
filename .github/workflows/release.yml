@@ -1,0 +1,96 @@
+name: Release
+
+# master에 들어온 커밋을 시험하고, arm64 이미지를 GHCR에 올린 뒤 운영 VM에 배포한다.
+# 배포 비밀값(docs/배포_안내서.md "GitHub secrets")이 없으면 배포만 건너뛴다.
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["docs/**", "*.md"]
+
+permissions: {}
+
+# 커밋 순서대로 하나씩 배포한다. 진행 중인 배포를 끊지 않는다
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Push image
+    needs: ci
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/jehy1/tripbudgetplanner-be:$GITHUB_SHA
+          docker build --platform linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$image" .
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GHCR_TOKEN"
+          docker push "$image"
+          docker logout ghcr.io
+
+  deploy-configured:
+    name: Check deploy secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          ready=true
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::notice::DEPLOY_$name 비밀값이 없어 배포를 건너뜁니다."
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >>"$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to VM
+    needs: [image, deploy-configured]
+    if: needs.deploy-configured.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Run deploy.sh over SSH
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          key=$RUNNER_TEMP/deploy_key
+          known_hosts=$RUNNER_TEMP/known_hosts
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" >"$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" >"$known_hosts"
+          # VM의 강제 명령이 이 문자열을 인자로만 읽는다. 헬스체크와 되돌리기는 VM의 deploy.sh가 한다
+          ssh -i "$key" -p "${SSH_PORT:-22}" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
+            "$SSH_USER@$SSH_HOST" "be $GITHUB_SHA"

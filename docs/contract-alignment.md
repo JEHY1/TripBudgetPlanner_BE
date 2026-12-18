@@ -215,6 +215,13 @@
 | D28 | 소비의 상호 | `Expense.merchantName`(nullable, 응답 전용) 추가. 영수증 확정 때 사용자가 확인한 상호를 `expenses.merchant_name`에 스냅샷으로 저장한다. 목록·상세·생성·수정·영수증 확정 응답에 모두 나온다. 영수증 없이 만든 소비와 상호를 비워 확정한 소비는 null이다. 확정 요청에서 `merchantName`을 생략하면 영수증에 남는 값(OCR 후보)과 같다. 소비 수정은 상호를 바꾸지 않고, 영수증이나 이미지가 지워져도 남는다(`receipts.merchant_name`을 읽는 방식은 영수증이 지워지면 사라져서 택하지 않음). 키워드 검색 대상에 상호를 더한다. migration `V9__add_expense_merchant_name_snapshot.sql`, 이미 확정된 영수증의 소비는 영수증에 저장된 상호로 채움(소비 version·`updatedAt`은 그대로) | openapi `Expense`·`ReceiptConfirm`·소비 목록, API 초안, 계약 문서 5장, 데이터 모델 3.4 |
 | D29 | 미래 방문일 | BE는 방문 장소 수나 목록을 만들지 않는다. 리포트(summary·daily·final)의 `byPlace`는 방문일이 아니라 소비로 집계하고, 여행 응답에도 방문 집계가 없다. 그래서 BE 집계는 바꾸지 않는다. 방문 여부는 FE가 `TripPlace.visitedOn`으로 정한다: **Asia/Seoul 오늘 이전이거나 오늘이면 방문, 오늘보다 뒤면 방문 예정**. 완료한 여행은 시간이 지나도 결과가 바뀌지 않게 오늘 대신 완료일(`completedAt`의 Asia/Seoul 날짜)과 비교한다. 미래 방문일 저장은 계속 허용한다(계획). 저장된 리포트에는 방문 정보가 없으므로 고쳐 쓰지 않는다. API·DB 변경 없음 | openapi 장소 PATCH·`TripPlace.visitedOn`, 데이터 모델 3.4 |
 
+### 11.11 배포 구성 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D30 | 배포 구성 | Oracle Cloud Always Free(서울, A1 VM 1대 2 OCPU/12GB)에서 Docker Compose로 Caddy와 Spring Boot를 띄우고, DB는 같은 VCN의 MySQL HeatWave Always Free를 쓴다(소유자 결정). HeatWave를 못 쓰면 compose `mysql` profile로 대체한다. FE와 API는 **같은 주소**다(FE `VITE_API_BASE_URL=/api/v1`, 쿠키 Secure·Strict 유지). Caddy는 `/api/v1`만 접두어 그대로 백엔드에 넘기고, ETag가 바뀌지 않게 API 응답은 압축하지 않는다. 이미지는 GHCR에 전체 commit SHA 태그로만 올린다(`latest` 없음). 배포는 VM의 `deploy/deploy.sh be|fe <SHA>`가 잠금, 헬스체크, 이전 이미지로 되돌리기를 맡고, GitHub Actions는 이 스크립트만 실행할 수 있는 SSH 키로 부른다. DB 구조는 되돌리지 않으므로 migration은 추가만 하는 것을 원칙으로 한다. 백업은 매일 1회, 14일 보관이다. 영수증 저장소 기준은 AWS S3 그대로이고 처음에는 VM 볼륨도 허용한다. `/actuator/health`만 인증 없이 열고 UP/DOWN만 보여 주며 밖에서는 404다 | `docs/배포_안내서.md`, `deploy/`, `.github/workflows/` |
+| D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다 | `application.properties` |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -288,9 +295,13 @@
 
 - `Expense.merchantName` 스냅샷과 상호 키워드 검색(D28). 미래 방문일(D29)은 BE 집계가 없어 코드 변경 없이 테스트와 문서만 추가
 
+**반영 완료**(배포 구성 PR, migration 없음)
+
+- 이미지, Compose, Caddy, 백업·복원, CI/CD와 배포 안내서(D30). 신뢰 프록시(D25)는 `deploy/compose.yaml`이 Caddy의 고정 주소로 설정한다. AI 키 없이 기동(D31)
+
 **남은 후속**
 
-- 리버스 프록시 뒤에 배포할 때 `AUTH_TRUSTED_PROXIES`를 설정한다(D25, README "리버스 프록시 뒤 배포"). 설정하지 않으면 모든 사용자가 IP 한도 하나를 함께 쓴다
+- 소유자가 Oracle Cloud 계정, VM, DB, GitHub secrets를 만들고 `docs/배포_안내서.md` 순서대로 첫 배포를 한다. 실제 Oracle Cloud에서는 아직 확인하지 않았다
 
 - 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
 - 영수증 OCR 운영 전 할 일(D24, 구현은 완료)

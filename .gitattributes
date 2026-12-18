@@ -1,2 +1,8 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# Linux에서 실행하는 배포 파일은 Windows에서 받아도 LF를 유지한다
+*.sh text eol=lf
+/Dockerfile text eol=lf
+/.dockerignore text eol=lf
+/deploy/** text eol=lf
+/.github/** text eol=lf

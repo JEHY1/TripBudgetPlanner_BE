@@ -2,6 +2,8 @@
 
 Spring Boot 여행 예산 관리 프로젝트입니다.
 
+운영 서버를 만들고 배포하는 방법은 [배포 안내서](docs/배포_안내서.md)를 보세요(Oracle Cloud 무료 VM, Caddy, MySQL HeatWave, GitHub Actions).
+
 ## 환경변수 설정
 
 프로젝트 루트에서 `.env.example`을 복사해 `.env`를 만들고, 로컬 환경에 맞게 값을 입력합니다.
@@ -139,6 +141,8 @@ CORS는 Spring Security 필터 한 곳(`CorsPolicy` → `AuthSecurityConfigurati
 허용 origin이 비어 있으면 기동은 하지만 교차 출처 요청은 모두 403입니다. 같은 origin(리버스 프록시로 FE와 API를 한 도메인에서 제공)이면 CORS 설정 없이도 동작합니다. 값 형식이 잘못되었거나(`app.example.com`, `https://app.example.com/path`) 와일드카드를 쓰면 기동이 실패합니다.
 
 ## 리버스 프록시 뒤 배포
+
+`deploy/`의 운영 구성(Caddy)은 아래 설정을 이미 포함합니다. 다른 프록시를 쓸 때만 직접 설정하세요.
 
 로그인 실패는 아이디별(기본 5회)과 클라이언트 IP별(기본 100회)로 따로 셉니다(결정 D25). 서버는 기본으로 직접 연결한 주소를 클라이언트 IP로 쓰므로, Nginx나 로드밸런서 뒤에 두고 아무 설정도 하지 않으면 **모든 사용자가 프록시 IP 하나의 한도를 함께 씁니다**. 이 상태에서 `X-Forwarded-For`가 들어오면 경고 로그를 한 번 남깁니다.
 
