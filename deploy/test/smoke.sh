@@ -78,7 +78,7 @@ def chunk(kind, data):
 for name, width, height in (("12mp", 4000, 3000), ("40mp", 7900, 5000)):
     rows = [bytes(random.choices(range(200, 216), k=width * 3)) for _ in range(61)]
     with open(f"{sys.argv[1]}/{name}.ppm", "wb") as out:
-        out.write(b"P6 %d %d 255\n" % (width, height))
+        out.write(b"P6\n%d %d\n255\n" % (width, height))
         for y in range(height):
             out.write(rows[y % 61])
 row = b"\0" + b"\xff" * (7900 * 3)
