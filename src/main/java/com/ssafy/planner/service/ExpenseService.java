@@ -104,7 +104,7 @@ public class ExpenseService {
                 requestPath,
                 () -> {
                     TripRecord trip = tripAccess.lockWritable(userId, tripId);
-                    ExpenseRecord created = insertValidated(trip, input);
+                    ExpenseRecord created = insertValidated(trip, input, null);
                     return ResponseEntity.created(URI.create(requestPath + "/" + created.id()))
                             .eTag(RequestValues.etag(created.version()))
                             .body(toResponse(created));
@@ -113,15 +113,17 @@ public class ExpenseService {
 
     /**
      * 이미 잠근 쓰기 가능한 여행에 소비를 만든다. 미래 날짜와 장소 소속을 검사한다.
-     * 영수증 확정도 같은 규칙으로 소비를 만든다.
+     * 영수증 확정도 같은 규칙으로 소비를 만들고 확인한 상호를 `merchantName`으로 넘긴다(직접 만든 소비는 null).
+     * 빈 상호는 null로 저장한다.
      */
-    public ExpenseRecord insertValidated(TripRecord trip, ExpenseInput input) {
+    public ExpenseRecord insertValidated(TripRecord trip, ExpenseInput input, String merchantName) {
         requireNotFuture(input.spentOn());
         String placeName = activePlaceName(trip.id(), input.tripPlaceId());
         long id = repository.insert(
                 trip.id(),
                 input.tripPlaceId(),
                 placeName,
+                merchantName == null || merchantName.isBlank() ? null : merchantName,
                 input.category(),
                 input.amount(),
                 input.spentOn(),
@@ -307,6 +309,7 @@ public class ExpenseService {
                 Long.toString(expense.tripId()),
                 expense.tripPlaceId() == null ? null : Long.toString(expense.tripPlaceId()),
                 expense.placeName(),
+                expense.merchantName(),
                 expense.receiptId() == null ? null : Long.toString(expense.receiptId()),
                 expense.category(),
                 expense.amount(),

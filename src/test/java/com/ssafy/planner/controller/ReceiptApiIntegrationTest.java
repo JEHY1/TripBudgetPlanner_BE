@@ -1,11 +1,14 @@
 package com.ssafy.planner.controller;
 
+import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -14,9 +17,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
@@ -139,6 +144,95 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
         mockMvc.perform(post(location + "/retry").header(HttpHeaders.AUTHORIZATION, bearer).header("Idempotency-Key", newKey()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("RECEIPT_NOT_RETRYABLE"));
+    }
+
+    @Test
+    void confirmedMerchantNameStaysOnExpenseAfterUpdateAndReceiptRemoval() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long placeId = insertPlace(tripId, "Market", null);
+        String location = uploadReady(tripId);
+        String expenses = "/api/v1/trips/" + tripId + "/expenses";
+        String expense = expenses + "/" + confirm(location, ",\"merchantName\":\"가상식당 Cafe\"", "가상식당 Cafe");
+        insertExpense(tripId, null, "food", 1_000, today());
+
+        mockMvc.perform(get(expense).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.merchantName").value("가상식당 Cafe"));
+        for (String keyword : new String[] {"상식", "CAFE"}) {
+            mockMvc.perform(get(expenses).param("keyword", keyword).header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(jsonPath("$.totalElements").value(1))
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].merchantName").value("가상식당 Cafe"));
+        }
+
+        // 다른 값이나 장소를 바꿔도 상호는 그대로다.
+        mockMvc.perform(patchExpense(expense, bearer, 0, "{\"amount\":2000,\"memo\":\"수정\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(2000))
+                .andExpect(jsonPath("$.merchantName").value("가상식당 Cafe"));
+        mockMvc.perform(patchExpense(expense, bearer, 1, "{\"tripPlaceId\":\"" + placeId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placeName").value("Market"))
+                .andExpect(jsonPath("$.merchantName").value("가상식당 Cafe"));
+
+        // 이미지 삭제, 영수증 소프트 삭제, 영수증 행 삭제 뒤에도 남는다.
+        mockMvc.perform(delete(location + "/image").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNoContent());
+        assertMerchantName(expense, "가상식당 Cafe");
+        jdbcTemplate.update("UPDATE receipts SET deleted_at = NOW(3) WHERE trip_id = ?", tripId);
+        assertMerchantName(expense, "가상식당 Cafe");
+        jdbcTemplate.update("DELETE FROM receipts WHERE trip_id = ?", tripId);
+        assertMerchantName(expense, "가상식당 Cafe");
+
+        // 다른 사용자는 조회·목록·검색·수정 어디서도 볼 수 없다.
+        long otherTrip = insertTrip(otherUserId, today(), today());
+        mockMvc.perform(get(expense).header(HttpHeaders.AUTHORIZATION, otherBearer)).andExpect(status().isNotFound());
+        mockMvc.perform(get(expenses).param("keyword", "가상식당").header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(patchExpense(expense, otherBearer, 2, "{\"amount\":1}")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/trips/" + otherTrip + "/expenses").param("keyword", "가상식당")
+                        .header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    @Test
+    void merchantNameFollowsConfirmedValueNotOcrCandidate() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        String[][] cases = {
+                {",\"merchantName\":\"고친 상호\"", "고친 상호"},
+                {",\"merchantName\":null", null},
+                {",\"merchantName\":\"  \"", null},
+                {"", "OCR 상호"}, // 생략하면 영수증에 남는 값(OCR 후보)과 같다.
+        };
+        for (String[] each : cases) {
+            String location = uploadReady(tripId);
+            jdbcTemplate.update("UPDATE receipts SET merchant_name = 'OCR 상호' WHERE id = ?", idOf(location));
+            confirm(location, each[0], each[1]);
+        }
+    }
+
+    @Test
+    void migrationBackfillsMerchantNameOfExistingReceiptExpenses() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long named = insertExpense(tripId, null, "food", 1_000, today());
+        long blank = insertExpense(tripId, null, "food", 1_000, today());
+        long missing = insertExpense(tripId, null, "food", 1_000, today());
+        long manual = insertExpense(tripId, null, "food", 1_000, today());
+        linkConfirmedReceipt(tripId, named, "기존 상점");
+        linkConfirmedReceipt(tripId, blank, " ");
+        linkConfirmedReceipt(tripId, missing, null);
+
+        String migration = new ClassPathResource("db/migration/V9__add_expense_merchant_name_snapshot.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        jdbcTemplate.update(migration.substring(migration.indexOf("UPDATE expenses")).replace(";", "")
+                + " AND e.trip_id = " + tripId);
+
+        assertEquals("기존 상점", merchantNameOf(named));
+        assertNull(merchantNameOf(blank));
+        assertNull(merchantNameOf(missing));
+        assertNull(merchantNameOf(manual));
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT version FROM expenses WHERE id = ?", Long.class, named));
     }
 
     @Test
@@ -274,6 +368,46 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
         jdbcTemplate.update("UPDATE trips SET deleted_at = NOW(3) WHERE id = ?", tripId);
         mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isNotFound());
+    }
+
+    /** 공통 비용으로 확정하고 만들어진 소비 ID를 돌려준다. `merchantField`는 본문에 덧붙일 JSON 조각. */
+    private String confirm(String location, String merchantField, String expectedMerchantName) throws Exception {
+        String body = "{\"amount\":1000,\"spentOn\":\"" + today() + "\",\"category\":\"food\",\"tripPlaceId\":null"
+                + merchantField + "}";
+        return com.jayway.jsonpath.JsonPath.read(
+                mockMvc.perform(postJson(location + "/confirm", bearer, newKey(), body))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.expense", hasEntry("merchantName", expectedMerchantName)))
+                        .andReturn().getResponse().getContentAsString(),
+                "$.expense.id");
+    }
+
+    private void assertMerchantName(String expensePath, String expected) throws Exception {
+        mockMvc.perform(get(expensePath).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.merchantName").value(expected));
+    }
+
+    private void linkConfirmedReceipt(long tripId, long expenseId, String merchantName) {
+        long receiptId = insertReceipt(tripId, "REVIEW_REQUIRED", java.time.Instant.now(), false);
+        jdbcTemplate.update("UPDATE receipts SET status = 'CONFIRMED', confirmed_at = NOW(3), expense_id = ?, merchant_name = ? WHERE id = ?",
+                expenseId, merchantName, receiptId);
+    }
+
+    private String merchantNameOf(long expenseId) {
+        return jdbcTemplate.queryForObject("SELECT merchant_name FROM expenses WHERE id = ?", String.class, expenseId);
+    }
+
+    private static long idOf(String location) {
+        return Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+    }
+
+    private static MockHttpServletRequestBuilder patchExpense(String path, String auth, long version, String body) {
+        return patch(path)
+                .header(HttpHeaders.AUTHORIZATION, auth)
+                .header(HttpHeaders.IF_MATCH, quoted(version))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
     }
 
     private long insertReceipt(long tripId, String status, java.time.Instant uploadedAt, boolean deleted) {

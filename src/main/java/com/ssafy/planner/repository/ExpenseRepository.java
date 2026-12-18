@@ -23,8 +23,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ExpenseRepository {
     private static final String COLUMNS =
-            "e.id, e.trip_id, e.trip_place_id, e.place_name, r.id AS receipt_id, e.category, e.amount, e.spent_on, e.memo, "
-                    + "e.created_at, e.updated_at, e.version";
+            "e.id, e.trip_id, e.trip_place_id, e.place_name, e.merchant_name, r.id AS receipt_id, e.category, e.amount, "
+                    + "e.spent_on, e.memo, e.created_at, e.updated_at, e.version";
     private static final String FROM =
             " FROM expenses e LEFT JOIN receipts r ON r.expense_id = e.id";
 
@@ -33,6 +33,7 @@ public class ExpenseRepository {
             rs.getLong("trip_id"),
             nullableLong(rs, "trip_place_id"),
             rs.getString("place_name"),
+            rs.getString("merchant_name"),
             nullableLong(rs, "receipt_id"),
             rs.getString("category"),
             rs.getLong("amount"),
@@ -77,6 +78,7 @@ public class ExpenseRepository {
             long tripId,
             Long tripPlaceId,
             String placeName,
+            String merchantName,
             String category,
             long amount,
             LocalDate spentOn,
@@ -87,9 +89,9 @@ public class ExpenseRepository {
             PreparedStatement statement = connection.prepareStatement(
                     """
                     INSERT INTO expenses
-                        (trip_id, trip_place_id, place_name, category, amount, spent_on, memo,
+                        (trip_id, trip_place_id, place_name, merchant_name, category, amount, spent_on, memo,
                          created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, tripId);
@@ -99,12 +101,13 @@ public class ExpenseRepository {
                 statement.setLong(2, tripPlaceId);
             }
             statement.setString(3, placeName);
-            statement.setString(4, category);
-            statement.setLong(5, amount);
-            statement.setDate(6, Date.valueOf(spentOn));
-            statement.setString(7, memo);
-            statement.setTimestamp(8, Timestamp.from(now));
+            statement.setString(4, merchantName);
+            statement.setString(5, category);
+            statement.setLong(6, amount);
+            statement.setDate(7, Date.valueOf(spentOn));
+            statement.setString(8, memo);
             statement.setTimestamp(9, Timestamp.from(now));
+            statement.setTimestamp(10, Timestamp.from(now));
             return statement;
         }, keyHolder);
         return Optional.ofNullable(keyHolder.getKey())
@@ -112,6 +115,7 @@ public class ExpenseRepository {
                 .longValue();
     }
 
+    /** 상호 스냅샷(`merchant_name`)은 바꾸지 않는다. */
     public int update(
             long tripId,
             long expenseId,
@@ -184,7 +188,9 @@ public class ExpenseRepository {
         }
         if (filter.keyword() != null) {
             String pattern = "%" + escapeLike(filter.keyword().toLowerCase(java.util.Locale.ROOT)) + "%";
-            where.append(" AND (LOWER(e.memo) LIKE ? OR LOWER(e.place_name) LIKE ?)");
+            where.append(" AND (LOWER(e.memo) LIKE ? OR LOWER(e.place_name) LIKE ?"
+                    + " OR LOWER(e.merchant_name) LIKE ?)");
+            args.add(pattern);
             args.add(pattern);
             args.add(pattern);
         }

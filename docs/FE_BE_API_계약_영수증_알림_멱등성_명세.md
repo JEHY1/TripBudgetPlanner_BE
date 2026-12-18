@@ -242,6 +242,7 @@ Content-Type: application/json
 
 - `amount`는 확인·수정된 KRW 정수다. 초기 MVP는 expense 원장에 KRW만 저장한다. OCR이 외화를 감지하면 FE는 환산/정정 안내 후 사용자가 원화 금액을 확인하도록 한다. 원 통화·환율을 재무 원장처럼 저장하지 않는다.
 - 성공은 `201 Created`와 `{ "receipt": ReceiptDto, "expense": ExpenseDto }`를 반환하고 expense의 `receiptId`와 receipt의 `expenseId`가 같은 연결을 나타낸다.
+- 확인한 상호는 receipt와 expense의 `merchantName`에 함께 저장한다. expense의 값은 스냅샷이라 소비를 수정하거나 영수증이 지워져도 남는다(결정 D28).
 - 상태가 `REVIEW_REQUIRED`가 아니면 `409 RECEIPT_NOT_READY`; 이미 다른 키로 확정된 receipt면 `409 RECEIPT_ALREADY_CONFIRMED`와 기존 `expenseId`를 반환하며 두 번째 expense를 만들지 않는다.
 - 동일 키/동일 body의 재요청은 원래 생성 결과를 replay한다. 같은 receipt에 다른 key가 들어와도 receipt의 unique expense 연결이 최종 중복 생성을 막는다.
 - 같은 image byte로 새 key를 써서 별도 upload하는 것은 duplicate warning일 뿐, 시스템이 임의로 하나를 제거하지 않는다.

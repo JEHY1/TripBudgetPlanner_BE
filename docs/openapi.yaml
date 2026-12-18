@@ -536,7 +536,8 @@ paths:
       summary: Update a saved trip place
       description: |
         `If-Match` carries the parent trip version. `visitedOn` must be inside
-        the trip period or null (400 `VISIT_DATE_OUTSIDE_TRIP`). Errors: 400
+        the trip period or null (400 `VISIT_DATE_OUTSIDE_TRIP`). A future date
+        is allowed and means a plan, not a visit (decision D29). Errors: 400
         `EMPTY_PLACE_UPDATE`, `INVALID_IF_MATCH`; 409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
@@ -722,8 +723,9 @@ paths:
       description: |
         Soft-deleted expenses are excluded. Sorted by `spentOn DESC,
         createdAt DESC, id DESC`. `from`/`to` are inclusive. `keyword` is
-        trimmed and matched (partial, case-insensitive) against the memo and
-        the saved place name snapshot. Expenses outside the trip period are
+        trimmed and matched (partial, case-insensitive) against the memo, the
+        saved place name snapshot and the receipt merchant name snapshot
+        (`Expense.merchantName`). Expenses outside the trip period are
         included; clients mark them with `outsideTrip`.
       parameters:
         - { $ref: '#/components/parameters/Page' }
@@ -1660,7 +1662,16 @@ components:
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
-        visitedOn: { $ref: '#/components/schemas/NullableDate' }
+        visitedOn:
+          description: |
+            Visit date or planned visit date. The server stores it as is and does
+            not count visited places in any report or trip response. Clients treat
+            the place as visited only when `visitedOn` is not after the Asia/Seoul
+            current date (today counts as visited); for a completed trip compare
+            with the Asia/Seoul date of `completedAt` instead (decision D29).
+          anyOf:
+            - { $ref: '#/components/schemas/Date' }
+            - { type: 'null' }
         sortOrder: { type: integer }
         removedAt: { $ref: '#/components/schemas/NullableTimestamp' }
     Attraction:
@@ -1756,7 +1767,7 @@ components:
             - { type: 'null' }
     Expense:
       type: object
-      required: [id, tripId, tripPlaceId, placeName, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
+      required: [id, tripId, tripPlaceId, placeName, merchantName, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tripId: { $ref: '#/components/schemas/Id' }
@@ -1767,6 +1778,16 @@ components:
             or its `tripPlaceId` is changed (an update that keeps the place keeps
             the snapshot). Still returned after the place is removed. Null when
             `tripPlaceId` is null.
+          anyOf:
+            - { type: string, maxLength: 200 }
+            - { type: 'null' }
+        merchantName:
+          description: |
+            Merchant name the user confirmed in `POST .../receipts/{receiptId}/confirm`,
+            saved on the expense as a snapshot (decision D28). Null for expenses
+            created without a receipt and when the confirmed name is null or blank.
+            Read-only: expense create/update requests do not accept it, an
+            update keeps it, and it stays after the receipt or its image is deleted.
           anyOf:
             - { type: string, maxLength: 200 }
             - { type: 'null' }
@@ -1871,6 +1892,9 @@ components:
             - { type: string, maxLength: 500 }
             - { type: 'null' }
         merchantName:
+          description: |
+            Optional. Saved on the receipt and as `Expense.merchantName`. Omitted
+            keeps the OCR value of the receipt; null clears it.
           anyOf:
             - { type: string, maxLength: 200 }
             - { type: 'null' }

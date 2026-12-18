@@ -90,7 +90,7 @@
 
 | # | 항목 | BE 문서 | FE 문서 | 요구사항 근거 | 결정안 | 수정할 쪽 |
 |---|---|---|---|---|---|---|
-| F1 | 검색 `keyword` | API 초안에 있음, openapi에 없음 | 초안에 있음 | FR-EXP-03 | openapi에 `keyword` 추가(메모와 장소 스냅샷 이름, 부분 일치, 대소문자 무시) | BE |
+| F1 | 검색 `keyword` | API 초안에 있음, openapi에 없음 | 초안에 있음 | FR-EXP-03 | openapi에 `keyword` 추가(메모와 장소 스냅샷 이름, 부분 일치, 대소문자 무시). 이후 결정 D28로 상호 추가 | BE |
 | F2 | `memo` 필수 여부 | openapi `ExpenseCreate`, `ReceiptConfirm`에서 필수 | 예시에 항상 있음 | FR-EXP-01("선택 메모") | 요청에서는 선택(생략/null이면 빈 문자열 저장), 응답은 항상 문자열. `tripPlaceId`는 생략하지 않고 null을 명시 | BE, FE문서 |
 | F3 | 미래 날짜 오류 코드 | "미래일 불허"만 있고 코드 없음 | 같음 | 결정 D6(금지 유지) | Asia/Seoul 오늘보다 뒤면 `400 EXPENSE_DATE_IN_FUTURE`. 다른 여행/제거된 장소는 `400 INVALID_TRIP_PLACE` | BE, FE문서 |
 | F4 | FE 소비 모델 | `Expense { tripPlaceId, receiptId, spentOn, createdAt: ISO, updatedAt, version }` | FE `Expense { attractionId, date, createdAt: number }` | FR-EXP-01 | FE는 DTO↔화면 모델 adapter를 둠. `tripPlaceId`(≠ attractionId), `spentOn`, ISO 시각, `version` 보관 | FE코드 |
@@ -208,6 +208,13 @@
 | D26 | OCR 실패 원인 | 코드 이름과 응답 형식은 그대로 두고 분류를 바로잡는다. Azure 400 중 이미지가 원인인 것(`InvalidContent`, `InvalidContentDimensions`, `InvalidContentLength`, `UnsupportedContent`)은 `OCR_UNREADABLE`(전에는 `OCR_PROVIDER_ERROR`), 분석이 공급자 내부 오류로 끝난 것은 `OCR_PROVIDER_ERROR`(전에는 `OCR_UNREADABLE`), 403 사용량 소진은 `OCR_RATE_LIMITED`(전에는 `OCR_PROVIDER_AUTH_FAILED`). **사진을 다시 찍으면 되는 코드**: `OCR_UNREADABLE`, `OCR_IMAGE_CONVERSION_FAILED`, `OCR_UNSUPPORTED_IMAGE`. **서버 쪽 문제인 코드**: `OCR_PROVIDER_AUTH_FAILED`, `OCR_RATE_LIMITED`, `OCR_PROVIDER_ERROR`, `OCR_TIMEOUT`, `OCR_INTERNAL_ERROR`, `IMAGE_NOT_AVAILABLE`. 모르는 코드는 서버 쪽으로 본다. 실패마다 코드·공급자 이름·HTTP 상태·영수증 ID를 한 줄 로그로 남긴다(인증 실패 ERROR, 한도·공급자 오류·시간 초과·이미지 없음 WARN, 사진 문제 INFO). 키·엔드포인트·이미지·응답 본문은 남기지 않는다 | openapi `Receipt.ocrErrorCode`, 계약 문서 5.2, OCR PoC 가이드 |
 | D27 | 로그아웃과 액세스 토큰 | 액세스 토큰에 로그인 세션 ID(`sid` = `refresh_sessions.family_id`)를 넣고, 인증된 요청마다 그 세션이 살아 있는지 확인한다. 로그아웃하면 그 세션의 모든 액세스 토큰이 바로 `401 UNAUTHORIZED`다. refresh 쿠키가 없어도 로그아웃된다. 다른 기기 세션은 유지한다. 비밀번호 변경과 refresh 재사용 감지로 폐기된 세션의 토큰도 바로 거절된다. `sid`가 없는 이전 토큰은 401이며 FE의 기존 refresh 흐름으로 이어진다. 비용은 인증된 요청마다 `idx_refresh_sessions_family`로 한 행을 읽는 SELECT 1회다. 세션 확인 중 DB 오류는 401이 아니라 `500 INTERNAL_ERROR`다. API 응답은 모두 `Cache-Control: no-store`(Spring Security 기본값, 테스트로 고정)이고 `ETag`/`If-Match` 계약은 그대로다. DB 변경 없음 | openapi 공통 규칙·로그아웃·비밀번호 변경, 인증 가이드, 데이터 모델 |
 
+### 11.10 사용성 평가 후속: 지출 상호, 미래 방문일 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D28 | 소비의 상호 | `Expense.merchantName`(nullable, 응답 전용) 추가. 영수증 확정 때 사용자가 확인한 상호를 `expenses.merchant_name`에 스냅샷으로 저장한다. 목록·상세·생성·수정·영수증 확정 응답에 모두 나온다. 영수증 없이 만든 소비와 상호를 비워 확정한 소비는 null이다. 확정 요청에서 `merchantName`을 생략하면 영수증에 남는 값(OCR 후보)과 같다. 소비 수정은 상호를 바꾸지 않고, 영수증이나 이미지가 지워져도 남는다(`receipts.merchant_name`을 읽는 방식은 영수증이 지워지면 사라져서 택하지 않음). 키워드 검색 대상에 상호를 더한다. migration `V9__add_expense_merchant_name_snapshot.sql`, 이미 확정된 영수증의 소비는 영수증에 저장된 상호로 채움(소비 version·`updatedAt`은 그대로) | openapi `Expense`·`ReceiptConfirm`·소비 목록, API 초안, 계약 문서 5장, 데이터 모델 3.4 |
+| D29 | 미래 방문일 | BE는 방문 장소 수나 목록을 만들지 않는다. 리포트(summary·daily·final)의 `byPlace`는 방문일이 아니라 소비로 집계하고, 여행 응답에도 방문 집계가 없다. 그래서 BE 집계는 바꾸지 않는다. 방문 여부는 FE가 `TripPlace.visitedOn`으로 정한다: **Asia/Seoul 오늘 이전이거나 오늘이면 방문, 오늘보다 뒤면 방문 예정**. 완료한 여행은 시간이 지나도 결과가 바뀌지 않게 오늘 대신 완료일(`completedAt`의 Asia/Seoul 날짜)과 비교한다. 미래 방문일 저장은 계속 허용한다(계획). 저장된 리포트에는 방문 정보가 없으므로 고쳐 쓰지 않는다. API·DB 변경 없음 | openapi 장소 PATCH·`TripPlace.visitedOn`, 데이터 모델 3.4 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -277,6 +284,10 @@
 
 - 로그인 아이디·IP 한도 분리와 신뢰 프록시(D25), OCR 실패 분류·운영 로그(D26), 로그아웃한 세션의 액세스 토큰 즉시 거절(D27)
 
+**반영 완료**(지출 상호 PR, migration `V9__add_expense_merchant_name_snapshot.sql`)
+
+- `Expense.merchantName` 스냅샷과 상호 키워드 검색(D28). 미래 방문일(D29)은 BE 집계가 없어 코드 변경 없이 테스트와 문서만 추가
+
 **남은 후속**
 
 - 리버스 프록시 뒤에 배포할 때 `AUTH_TRUSTED_PROXIES`를 설정한다(D25, README "리버스 프록시 뒤 배포"). 설정하지 않으면 모든 사용자가 IP 한도 하나를 함께 쓴다
@@ -329,3 +340,5 @@
 26. 로그아웃·세션 폐기(D27): `/auth/logout`이 `401`이면 토큰 만료이거나 이미 끝난 세션이다. 다른 API처럼 refresh를 한 번 하고 새 토큰으로 다시 로그아웃하며, refresh도 `401`이면 끝난 세션으로 보고 로컬 상태만 비운다. 비밀번호 변경 `204` 뒤에는 쓰던 토큰도 바로 `401`이므로 추가 요청 없이 로그인 화면으로 보낸다. 배포 직후 이전 토큰은 한 번 `401`이 되고 기존 single-flight refresh로 이어진다.
 27. OCR 실패 안내(D26): `ocrErrorCode`가 `OCR_UNREADABLE`, `OCR_IMAGE_CONVERSION_FAILED`, `OCR_UNSUPPORTED_IMAGE`면 다시 찍기를 안내하고, 그 밖의 코드(모르는 코드 포함)면 "지금은 자동 읽기를 쓸 수 없어요"와 직접 입력을 안내한다. `IMAGE_NOT_AVAILABLE`은 재시도로 풀리지 않으므로 다시 올리게 한다.
 28. 로그인 한도(D25): `429`는 아이디와 IP 중 어느 한도인지 알려 주지 않는다. `Retry-After`로만 안내한다.
+29. 소비 상호(D28): 내역·검색·수정 화면은 `Expense.merchantName`을 보여 준다(null이면 지금처럼 장소 이름이나 유형). 수정 요청에는 넣지 않는다. 배포 전에 저장된 멱등 replay 응답에는 이 키가 없을 수 있으므로 없으면 null로 본다.
+30. 방문 여부(D29): `visitedOn`이 있다고 방문으로 보지 않는다. Asia/Seoul 오늘(완료한 여행은 `completedAt`의 Asia/Seoul 날짜)보다 뒤면 "방문 예정"으로 표시하고 리포트의 방문 장소에서 뺀다.
