@@ -1,0 +1,60 @@
+# 운영 리버스 프록시. ghcr.io/jehy1/tripbudgetplanner-fe 이미지의 /etc/caddy/Caddyfile에 마운트된다.
+{
+	servers {
+		# 443/udp를 열지 않으므로 HTTP/3을 알리지 않는다
+		protocols h1 h2
+	}
+}
+
+# 도메인을 주소로 쓰면 인증서 발급·갱신과 HTTP → HTTPS 이동은 Caddy가 알아서 한다
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	# defer: 백엔드가 보낸 같은 이름의 헤더를 덮어써 중복을 막는다
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+		-Server
+		defer
+	}
+
+	handle /api/v1/* {
+		# 파일 10MB 제한과 413 JSON 응답은 백엔드가 맡는다. 여기서는 그보다 큰 본문만 일찍 끊는다
+		request_body {
+			max_size 12MiB
+		}
+		# trusted_proxies를 두지 않았으므로 Caddy가 사용자가 보낸 X-Forwarded-For를 버리고 실제 접속 주소로 새로 쓴다
+		reverse_proxy 172.30.250.20:8080
+	}
+
+	# 백엔드의 나머지 경로는 밖에 없는 것으로 보인다
+	@private path /api /api/* /actuator /actuator/* /v3/api-docs /v3/api-docs/* /swagger-ui.html /swagger-ui/*
+	handle @private {
+		respond 404
+	}
+
+	handle {
+		root * /srv
+
+		# Vite가 이름에 해시를 넣는 파일만 오래 캐시한다. index.html, sw.js, manifest 등 나머지는 매번 확인한다
+		@hashed {
+			path /assets/*
+			file
+		}
+		@revalidate not {
+			path /assets/*
+			file
+		}
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @revalidate Cache-Control "no-cache"
+
+		# 없는 asset은 index.html로 바꾸지 않고 404를 준다(새 배포 뒤 옛 화면이 HTML을 스크립트로 읽는 것을 막는다)
+		@page not path /assets/*
+		try_files @page {path} /index.html
+		file_server
+	}
+}

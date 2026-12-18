@@ -1,0 +1,137 @@
+# 운영 구성: Caddy(FE 정적 파일 + 리버스 프록시) + Spring Boot. 설명은 docs/배포_안내서.md.
+# 직접 실행할 때는 태그 파일까지 함께 읽는 deploy/dc.sh를 쓴다(예: deploy/dc.sh ps).
+name: tripbudgetplanner
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  web:
+    image: ghcr.io/jehy1/tripbudgetplanner-fe:${FE_TAG:-none}
+    restart: unless-stopped
+    # IPv4만 연다. IPv6로 받으면 Docker가 주소를 게이트웨이로 바꿔 모든 사용자가 로그인 IP 한도 하나를 나눠 쓴다.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN이 필요합니다}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.250.10
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
+  backend:
+    image: ghcr.io/jehy1/tripbudgetplanner-be:${BE_TAG:-none}
+    restart: unless-stopped
+    environment:
+      # ---- 바꾸지 않는 값 ----
+      SPRING_PROFILES_ACTIVE: prod
+      REFRESH_COOKIE_SECURE: "true"
+      REFRESH_COOKIE_SAME_SITE: Strict
+      AUTH_ALLOWED_ORIGINS: https://${APP_DOMAIN:?APP_DOMAIN이 필요합니다}
+      # X-Forwarded-For를 믿을 상대는 아래 고정 주소의 Caddy 하나뿐이다
+      AUTH_TRUSTED_PROXIES: 172.30.250.10
+      RECEIPT_STORAGE_DIR: /data/receipts
+      # ---- 필수(.env) ----
+      DB_URL: ${DB_URL:?DB_URL이 필요합니다}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME이 필요합니다}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD가 필요합니다}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET이 필요합니다}
+      IDEMPOTENCY_MASTER_KEY: ${IDEMPOTENCY_MASTER_KEY:?IDEMPOTENCY_MASTER_KEY가 필요합니다}
+      PUSH_SUBSCRIPTION_ENC_KEY: ${PUSH_SUBSCRIPTION_ENC_KEY:?PUSH_SUBSCRIPTION_ENC_KEY가 필요합니다}
+      # ---- 선택(.env에 있을 때만 전달. 값이 없는 키는 컨테이너에 들어가지 않아 앱 기본값을 쓴다) ----
+      JWT_ACCESS_EXPIRY_MINUTES:
+      JWT_REFRESH_EXPIRY_MINUTES:
+      IDEMPOTENCY_LOOKUP_MAX_REQUESTS:
+      IDEMPOTENCY_LOOKUP_WINDOW:
+      AUTH_LOGIN_MAX_ATTEMPTS:
+      AUTH_LOGIN_IP_MAX_ATTEMPTS:
+      TOUR_API_SERVICE_KEY:
+      TOUR_API_SYNC_ENABLED:
+      TOUR_API_INITIAL_LOAD_ENABLED:
+      TOUR_API_MAX_CALLS_PER_RUN:
+      TOUR_API_FULL_RESCAN_INTERVAL_DAYS:
+      RECEIPT_STORAGE_TYPE:
+      RECEIPT_S3_BUCKET:
+      RECEIPT_S3_REGION:
+      RECEIPT_S3_ENDPOINT:
+      RECEIPT_S3_PATH_STYLE:
+      RECEIPT_S3_SSE:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      RECEIPT_OCR_PROVIDER:
+      RECEIPT_OCR_TIMEOUT:
+      AZURE_DOCINTEL_ENDPOINT:
+      AZURE_DOCINTEL_KEY:
+      CLOVA_OCR_INVOKE_URL:
+      CLOVA_OCR_SECRET:
+      WEB_PUSH_ENABLED:
+      WEB_PUSH_VAPID_PUBLIC_KEY:
+      WEB_PUSH_VAPID_PRIVATE_KEY:
+      WEB_PUSH_VAPID_SUBJECT:
+      WEB_PUSH_TTL:
+      OPENAI_API_KEY:
+      GOOGLE_API_KEY:
+    volumes:
+      - receipts:/data/receipts
+    networks:
+      edge:
+        ipv4_address: 172.30.250.20
+      db: {}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    stop_grace_period: 40s
+    logging: *logging
+
+  # HeatWave를 쓸 수 없을 때만 켜는 대체 DB(기본 꺼짐): deploy/dc.sh --profile mysql up -d mysql
+  mysql:
+    image: mysql:9.7
+    profiles: [mysql]
+    restart: unless-stopped
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--innodb-buffer-pool-size=1G"]
+    environment:
+      # 앱 계정은 deploy/init-db.sh가 만든다
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      db: {}
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    stop_grace_period: 60s
+    healthcheck:
+      # TCP로 확인한다. 초기화 중의 임시 서버는 소켓만 열어 healthy로 잘못 보이지 않는다
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
+    logging: *logging
+
+networks:
+  edge:
+    ipam:
+      config:
+        # VCN(10.0.0.0/16)과 겹치지 않는 고정 대역
+        - subnet: 172.30.250.0/27
+  db:
+    # 백업 스크립트가 이 이름으로 붙는다
+    name: tripbudgetplanner_db
+
+volumes:
+  caddy_data:
+  caddy_config:
+  receipts:
+  mysql_data:

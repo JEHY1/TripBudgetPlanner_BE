@@ -51,3 +51,9 @@ application-secrets.properties
 ocr-poc/
 ocr-poc-*/
 receipts-poc/
+
+# 운영 VM에서 배포 스크립트가 만드는 상태 파일
+deploy/.tags.env*
+deploy/.deploy.lock
+deploy/.backup.lock
+deploy/.deploy.log

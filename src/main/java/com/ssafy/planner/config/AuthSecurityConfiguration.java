@@ -79,6 +79,8 @@ public class AuthSecurityConfiguration {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // 관광지 검색·상세(/api/v1/attractions/**)는 인증 필수(결정 D2)라 permitAll에 넣지 않는다.
                         .requestMatchers(HttpMethod.GET, "/api/v1/regions", "/api/v1/attraction-types").permitAll()
+                        // 컨테이너 헬스체크용. 이 경로만 열고(하위 경로·다른 actuator는 인증 필요) 응답은 status만 준다(결정 D30).
+                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",

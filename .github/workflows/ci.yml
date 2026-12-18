@@ -1,0 +1,60 @@
+name: CI
+
+# fork PR도 실행한다. 비밀값을 쓰지 않으며 pull_request_target은 쓰지 않는다.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Maven test and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: tripbudgetplanner
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # 이 실행에서만 쓰는 임시 DB와 값. 운영 비밀값이 아니다
+      DB_URL: jdbc:mysql://127.0.0.1:3306/tripbudgetplanner?serverTimezone=UTC
+      DB_USERNAME: root
+      DB_PASSWORD: ci-only
+      JWT_SECRET: ci-only-not-a-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./mvnw -B -ntp clean test
+      - run: ./mvnw -B -ntp -DskipTests package
+
+  deploy-smoke:
+    name: Deploy smoke (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck -x deploy/*.sh deploy/test/*.sh
+      - run: deploy/test/smoke.sh

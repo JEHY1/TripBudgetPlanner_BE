@@ -1,0 +1,37 @@
+# ===============================================================
+# prod 프로필: deploy/compose.yaml로 띄우는 운영 설정(결정 D30)
+# 비밀값은 여기에 두지 않는다. 환경변수 목록은 deploy/.env.example 참고.
+# ===============================================================
+spring:
+  datasource:
+    hikari:
+      # 기본 설정은 10분이라 DB가 끊기면 요청과 헬스체크가 10분씩 매달린다
+      connection-timeout: 10000
+  ai:
+    chat:
+      memory:
+        repository:
+          jdbc:
+            # 쓰지 않는 대화 기록 테이블을 Flyway 밖에서 만들지 않는다
+            initialize-schema: never
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  # 수집기가 없는데 기본 주소(localhost:4318)로 계속 보내려다 실패 로그를 남기는 것을 막는다
+  otlp:
+    metrics:
+      export:
+        enabled: false
+
+logging:
+  pattern:
+    # 컨테이너 시계는 UTC이고 파일 로그가 없으므로 날짜와 오프셋을 함께 남긴다
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} [%level] %c{36} %m%n"
+  level:
+    org.springframework.orm.jpa.JpaTransactionManager: info
+    org.springframework.ai: info
