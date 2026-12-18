@@ -1,5 +1,6 @@
 package com.ssafy.planner.controller;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,10 +18,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import java.util.zip.CRC32;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -28,6 +39,52 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
+    @Value("${ssafy.receipt.storage-dir}")
+    private Path storageDir;
+
+    @Test
+    void rejectedLargeImageLeavesNothingBehind() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        String path = "/api/v1/trips/" + tripId + "/receipts";
+        Set<Path> before = storedFiles();
+        byte[] png = image("png", 7);
+        // 8,001 x 5,000이라고 적은 PNG(CRC까지 맞춤)와 WebP
+        ByteBuffer.wrap(png).putInt(16, 8001).putInt(20, 5000);
+        CRC32 crc = new CRC32();
+        crc.update(png, 12, 17);
+        ByteBuffer.wrap(png).putInt(29, (int) crc.getValue());
+        byte[] webp = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".getBytes()).putInt(22).put("WEBPVP8L".getBytes()).putInt(10)
+                .put((byte) 0x2F).putInt(8000 | 4999 << 14).array();
+
+        String key = newKey();
+        for (MockMultipartFile file : new MockMultipartFile[] {file("image/png", png), file("image/webp", webp)}) {
+            mockMvc.perform(upload(path, bearer, key, file))
+                    .andExpect(status().isPayloadTooLarge())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("IMAGE_DIMENSIONS_TOO_LARGE"))
+                    .andExpect(jsonPath("$.detail", containsString("4,000만 화소")));
+        }
+
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM receipts WHERE user_id = ?", Long.class, userId));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_operations WHERE user_id = ?", Long.class, userId));
+        Set<Path> added = storedFiles();
+        added.removeAll(before);
+        assertEquals(Set.of(), added);
+        // 거절된 키는 쓰이지 않았으므로 줄인 사진을 같은 키로 올려도 된다.
+        mockMvc.perform(upload(path, bearer, key, file("image/png", image("png", 7))))
+                .andExpect(status().isAccepted());
+    }
+
+    private Set<Path> storedFiles() throws Exception {
+        if (!Files.exists(storageDir)) {
+            return new HashSet<>();
+        }
+        try (Stream<Path> files = Files.walk(storageDir)) {
+            return files.filter(Files::isRegularFile).collect(Collectors.toCollection(HashSet::new));
+        }
+    }
 
     @Test
     void uploadValidatesFilesAndIsIdempotent() throws Exception {

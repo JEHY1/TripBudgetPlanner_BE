@@ -223,6 +223,12 @@
 | D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다 | `application.properties` |
 | D32 | AWS 무료 플랜 배포 | 오사카 A1 자리가 없어 소유자가 **AWS 무료 플랜**(서울, EC2 t4g.small, ARM64 2 vCPU/2GB, 최대 6개월)으로 먼저 배포하기로 했다. D30을 대체하지 않는다. A1 자리가 나면 D30 구성으로 옮기므로 Oracle 구성과 기본값은 그대로 유지한다. 한 서버에서 Caddy, Spring Boot, MySQL 컨테이너(D30의 `mysql` profile)를 함께 띄우고, `.env`의 `SERVER_SIZE=small`이 `deploy/compose.small.yaml`을 더해 메모리 상한을 줄인다(합계 1,446MB, 힙 480MB). DB 백업은 `BACKUP_STORAGE=s3`로 S3에 두고, 백업과 영수증 저장은 액세스 키 대신 EC2 IAM 역할(IMDSv2, hop limit 2)을 쓴다. 무료 플랜이 끝나면 계정이 닫히고 S3까지 접근할 수 없으므로 종료 전에 DB와 영수증을 계정 밖으로 옮긴다. 작은 서버를 위해 영수증 이미지 검증은 줄여서 읽고 WebP 변환은 한 번에 한 장만 한다. API·DB 변경 없음 | `docs/배포_안내서.md` A, `deploy/compose.small.yaml`, `deploy/lib.sh`, `ReceiptService`, `ReceiptOcrImageConverter` |
 
+### 11.12 영수증 사진 화소 제한 (2026-12-19)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D33 | 업로드 화소 제한 | 가로 x 세로가 **40,000,000을 넘는 사진은 업로드에서 거절**한다(소유자 결정, 정확히 40,000,000은 받음). 2GB 서버(D32)에서 큰 사진을 펼치다 backend가 다시 시작되는 것을 막는다. JPEG·PNG·WebP 모두 `413 IMAGE_DIMENSIONS_TOO_LARGE`이며, 파일 용량 초과(`413 FILE_TOO_LARGE`)나 손상(`400 INVALID_IMAGE`)과 코드로 구분한다. 픽셀을 펼치거나 저장하기 전에 파일 머리말의 크기만 읽어 판단하므로 거절된 파일은 DB와 저장소에 남지 않고 같은 멱등 키도 쓰이지 않은 상태다. WebP는 캔버스, 애니메이션 프레임, 실제 비트스트림에 적힌 크기를 모두 보고 하나라도 넘으면 거절한다(디코더는 캔버스가 아니라 비트스트림 크기로 메모리를 잡는다). 크기를 읽을 수 없는 WebP는 이제 업로드에서 `INVALID_IMAGE`다(전에는 받은 뒤 OCR에서 실패). 한 변이 65,535픽셀을 넘어도 같은 코드로 거절한다: 40,000,000 x 1 PNG는 화소 수가 제한 안이어도 한 줄을 펼치다 힙 480MB를 넘기는 것을 확인했다. 전에 저장된 큰 WebP의 OCR 재시도는 변환 전에 같은 제한으로 `FAILED`(`OCR_IMAGE_CONVERSION_FAILED`)가 되고 원본은 지우지 않는다. 저장된 JPEG·PNG는 서버가 펼치지 않고 그대로 OCR 공급자에 보내므로 영향이 없다. DB 변경 없음 | openapi 영수증 업로드, 계약 문서 5.3·오류 표, 요구사항 FR-REC-02, 배포 안내서, `ReceiptImageSize` |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -300,6 +306,10 @@
 
 - 이미지, Compose, Caddy, 백업·복원, CI/CD와 배포 안내서(D30). 신뢰 프록시(D25)는 `deploy/compose.yaml`이 Caddy의 고정 주소로 설정한다. AI 키 없이 기동(D31)
 - 2GB 서버 구성, S3 백업, 메모리를 제한한 배포 스모크와 AWS 배포 안내서(D32)
+
+**반영 완료**(영수증 화소 제한 PR, migration 없음)
+
+- 4,000만 화소 초과 업로드 거절과 OCR 변환의 같은 제한(D33). FE 안내 문구 추가가 남아 있다
 
 **남은 후속**
 

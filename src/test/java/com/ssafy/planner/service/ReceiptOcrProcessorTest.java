@@ -66,6 +66,22 @@ class ReceiptOcrProcessorTest {
         verify(repository).failOcr(1L, "fake", "OCR_IMAGE_CONVERSION_FAILED", NOW);
     }
 
+    @Test
+    void retryOfStoredLargeImageFailsSafelyAndKeepsOriginal() throws Exception {
+        for (byte[] stored : new byte[][] {
+                ReceiptOcrImageConverterTest.resource("oversized.webp"), ReceiptOcrImageConverterTest.hiddenLargeWebp()}) {
+            org.mockito.Mockito.clearInvocations(repository);
+            when(storage.read("k")).thenReturn(Optional.of(stored));
+
+            processor.process(1L);
+
+            verify(repository).failOcr(1L, "fake", "OCR_IMAGE_CONVERSION_FAILED", NOW);
+        }
+        verify(client, never()).recognize(any(), anyString());
+        verify(storage, never()).delete(anyString());
+        verify(storage, never()).store(anyString(), any());
+    }
+
     private static ReceiptRecord receipt(String mimeType) {
         return new ReceiptRecord(1L, 10L, 20L, "k", mimeType, 546, new byte[32], "PROCESSING",
                 null, null, null, null, null, null, null, NOW, null, null, null, null);
