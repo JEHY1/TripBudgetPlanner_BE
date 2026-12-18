@@ -238,7 +238,7 @@ class AuthSessionIntegrationTest extends ApiIntegrationTestSupport {
         }
         Map<String, Object> plan = jdbcTemplate.queryForMap(
                 """
-                EXPLAIN SELECT id, user_id, family_id, expires_at, revoked_at FROM refresh_sessions
+                EXPLAIN FORMAT=TRADITIONAL SELECT id, user_id, family_id, expires_at, revoked_at FROM refresh_sessions
                 WHERE family_id = UNHEX(?) ORDER BY id DESC LIMIT 1
                 """,
                 family.toString().replace("-", ""));

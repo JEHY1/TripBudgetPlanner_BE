@@ -114,7 +114,7 @@ expect "index.html 캐시" "$(header_of cache-control "$base/trips/1/report")" n
 expect "서비스 워커 캐시" "$(header_of cache-control "$base/sw.js")" no-cache
 expect "해시 asset 캐시" "$(header_of cache-control "$base/assets/index-abc123.js")" "public, max-age=31536000, immutable"
 expect "없는 asset" "$(code "$base/assets/old-000000.js")" 404
-expect "없는 asset 캐시" "$(header_of cache-control "$base/assets/old-000000.js")" no-cache
+expect "없는 asset 캐시 헤더 개수" "$(header_of cache-control "$base/assets/old-000000.js" | wc -l)" 0
 for path in /actuator/health /actuator/env /v3/api-docs /swagger-ui/index.html /api/v2/x; do
     expect "외부에서 $path" "$(code "$base$path")" 404
 done
@@ -154,6 +154,10 @@ today=$(TZ=Asia/Seoul date +%F)
 expect "여행 생성" "$(code "${auth[@]}" "${json[@]}" -H "Idempotency-Key: $(uuid)" \
     -d "{\"name\":\"smoke\",\"startDate\":\"$today\",\"endDate\":\"$today\"}" "$base/api/v1/trips")" 201
 trip=$(jq -r .id "$work/body")
+code -D "$work/headers" -H 'Accept-Encoding: gzip, zstd' "${auth[@]}" "$base/api/v1/trips/$trip" >/dev/null
+expect "압축을 받는 브라우저의 ETag" "$(tr -d '\r' <"$work/headers" | sed -n 's/^etag: //Ip')" "\"$(jq -r .version "$work/body")\""
+expect "API 응답의 Cache-Control" "$(tr -d '\r' <"$work/headers" | sed -n 's/^cache-control: //Ip')" \
+    "$(docker exec tripbudgetplanner-backend-1 curl -s -o /dev/null -D - "${auth[@]}" "http://127.0.0.1:8080/api/v1/trips/$trip" | tr -d '\r' | sed -n 's/^cache-control: //Ip')"
 python3 - "$work" <<'PY'
 import struct, sys, zlib
 def chunk(kind, data):

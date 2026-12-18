@@ -8,8 +8,6 @@
 
 # 도메인을 주소로 쓰면 인증서 발급·갱신과 HTTP → HTTPS 이동은 Caddy가 알아서 한다
 {$APP_DOMAIN} {
-	encode zstd gzip
-
 	# defer: 백엔드가 보낸 같은 이름의 헤더를 덮어써 중복을 막는다
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -22,8 +20,10 @@
 		defer
 	}
 
+	# 접두어(/api/v1)와 Origin, 응답의 Cache-Control을 그대로 둔다. 쿠키 Path와 출처 검사가 이 값들에 맞춰져 있다.
+	# encode를 쓰지 않는다. 압축하면 ETag "1"이 "1-gzip"으로 바뀌어 FE가 버전을 읽지 못한다
 	handle /api/v1/* {
-		# 파일 10MB 제한과 413 JSON 응답은 백엔드가 맡는다. 여기서는 그보다 큰 본문만 일찍 끊는다
+		# 파일 10MiB 제한과 413 JSON 응답은 백엔드가 맡는다. 여기서는 그보다 큰 본문만 일찍 끊는다
 		request_body {
 			max_size 12MiB
 		}
@@ -37,24 +37,22 @@
 		respond 404
 	}
 
+	# Vite가 이름에 해시를 넣는 파일만 오래 캐시한다.
+	# 없는 파일은 index.html로 바꾸지 않고 404를 준다(새 배포 뒤 옛 화면이 HTML을 스크립트로 읽는 것을 막는다)
+	handle /assets/* {
+		root * /srv
+		encode zstd gzip
+		@found file
+		header @found Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# index.html, sw.js, manifest 등 나머지는 매번 새 내용인지 확인한다
 	handle {
 		root * /srv
-
-		# Vite가 이름에 해시를 넣는 파일만 오래 캐시한다. index.html, sw.js, manifest 등 나머지는 매번 확인한다
-		@hashed {
-			path /assets/*
-			file
-		}
-		@revalidate not {
-			path /assets/*
-			file
-		}
-		header @hashed Cache-Control "public, max-age=31536000, immutable"
-		header @revalidate Cache-Control "no-cache"
-
-		# 없는 asset은 index.html로 바꾸지 않고 404를 준다(새 배포 뒤 옛 화면이 HTML을 스크립트로 읽는 것을 막는다)
-		@page not path /assets/*
-		try_files @page {path} /index.html
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
 		file_server
 	}
 }
