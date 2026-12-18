@@ -221,12 +221,13 @@ public class ReceiptService {
                     if (!"REVIEW_REQUIRED".equals(receipt.status())) {
                         throw ApiException.conflict("RECEIPT_NOT_READY", "검토할 수 있는 상태의 영수증이 아닙니다.");
                     }
-                    ExpenseRecord created = expenseService.insertValidated(trip, input.expense());
+                    String merchantName = input.merchantNameProvided() ? input.merchantName() : receipt.merchantName();
+                    ExpenseRecord created = expenseService.insertValidated(trip, input.expense(), merchantName);
                     Instant now = clock.instant();
                     repository.confirm(
                             receiptId,
                             created.id(),
-                            input.merchantNameProvided() ? input.merchantName() : receipt.merchantName(),
+                            merchantName,
                             now,
                             now.plus(CONFIRMED_IMAGE_RETENTION));
                     ExpenseRecord linked = expenseRepository.findActive(tripId, created.id(), false).orElseThrow();

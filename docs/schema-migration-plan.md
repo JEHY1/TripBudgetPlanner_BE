@@ -23,6 +23,14 @@ TourAPI KorService2 returns as `lDongRegnCd` (e.g. `1` → `11`, `32` → `51`,
 It changes no existing `code`/`name` values. The attraction sync uses this
 column to resolve `attractions.region_id`.
 
+## V9 contents
+
+`V9__add_expense_merchant_name_snapshot.sql` adds nullable
+`expenses.merchant_name` and copies the non-blank `receipts.merchant_name` of
+confirmed receipts to their linked expenses. It does not change `version` or
+`updated_at`. The previous application version keeps working with the column,
+but expenses it confirms after V9 runs get no merchant name snapshot.
+
 ## V1 delta
 
 The checked-in V1 actively creates `reports` and `ai_summaries` (they are not

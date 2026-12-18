@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,6 +14,7 @@ import com.ssafy.planner.service.DailyReportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 
 class ReportApiIntegrationTest extends ApiIntegrationTestSupport {
     @Autowired
@@ -95,6 +97,45 @@ class ReportApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, otherBearer))
                 .andExpect(status().isNotFound());
+    }
+
+    /**
+     * BE 리포트와 여행 요약은 방문 장소 수·목록을 만들지 않는다(결정 D29). 방문일이 어제·오늘·내일이어도
+     * 응답과 저장 스냅샷이 같고, 방문일은 장소 응답에만 그대로(미래 포함) 나온다.
+     */
+    @Test
+    void visitDatesNeverAffectReportsOrTripSummary() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long[] places = {insertPlace(tripId, "Yesterday", null), insertPlace(tripId, "Today", null),
+                insertPlace(tripId, "Tomorrow", null)};
+        insertExpense(tripId, places[0], "food", 1_000, today());
+        String trip = "/api/v1/trips/" + tripId;
+        String summaryBefore = body(trip + "/reports/summary");
+
+        for (int i = 0; i < places.length; i++) {
+            String visitedOn = today().plusDays(i - 1).toString();
+            mockMvc.perform(patch(trip + "/places/" + places[i])
+                            .header(HttpHeaders.AUTHORIZATION, bearer)
+                            .header(HttpHeaders.IF_MATCH, quoted(tripVersion(tripId)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"visitedOn\":\"" + visitedOn + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.visitedOn").value(visitedOn));
+        }
+
+        assertEquals(summaryBefore, body(trip + "/reports/summary"));
+        assertFalse(body(trip).contains("visit"));
+        assertTrue(dailyReportService.generateFor(tripId, today()));
+        mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer)).andExpect(status().isOk());
+        String reports = body(trip + "/reports");
+        assertEquals(2, com.jayway.jsonpath.JsonPath.<Integer>read(reports, "$.totalElements"));
+        assertFalse(reports.contains("visit"));
+    }
+
+    private String body(String path) throws Exception {
+        return mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.ssafy.planner.controller;
 
+import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -256,6 +257,25 @@ class ExpenseApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.tripPlaceId").isEmpty())
                 .andExpect(jsonPath("$.placeName").isEmpty());
+    }
+
+    @Test
+    void manualExpenseHasNullMerchantNameInEveryResponse() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        String path = "/api/v1/trips/" + tripId + "/expenses";
+
+        String created = mockMvc.perform(postJson(path, bearer, newKey(),
+                        "{\"tripPlaceId\":null,\"category\":\"food\",\"amount\":3000,\"spentOn\":\"" + today() + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$", hasEntry("merchantName", null)))
+                .andReturn().getResponse().getHeader(HttpHeaders.LOCATION);
+        mockMvc.perform(get(created).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$", hasEntry("merchantName", null)));
+        mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items[0]", hasEntry("merchantName", null)));
+        mockMvc.perform(patchJson(created, bearer, "\"0\"", "{\"amount\":3500}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasEntry("merchantName", null)));
     }
 
     @Test
