@@ -8,7 +8,7 @@
 
 - Access token은 로그인/갱신 응답의 JSON으로 전달되며 유효기간은 기본 15분이다. FE 메모리에만 보관하고 `localStorage`, `sessionStorage`, IndexedDB 등에 저장하지 않는다.
 - Refresh token은 `Secure; HttpOnly; SameSite=Strict` 쿠키로 설정된다. 기본 쿠키 이름은 `refreshToken`, 경로는 `/api/v1/auth`다. JavaScript에서 읽거나 응답 본문에서 찾지 않는다.
-- Refresh token은 서버에서 해시로 저장되고 매 갱신마다 회전한다. 한 번 사용한 refresh token이 다시 제출되면 해당 token family가 폐기된다.
+- Refresh token은 서버에서 해시로 저장되고 매 갱신마다 회전한다. 한 번 사용한 refresh token이 다시 제출되면 해당 token family가 폐기되고 그 세션의 access token도 바로 `401`이 된다.
 - 회원가입은 계정만 생성한다. 로그인 세션을 만들지 않으므로 가입 성공 뒤 `/auth/login`을 호출한다.
 
 ## 2. API 계약
@@ -20,10 +20,10 @@
 | POST | `/auth/register` | 불필요 | `201`, `{ id, loginId, nickname }` |
 | POST | `/auth/login` | 불필요 | `200`, access token과 사용자 정보; refresh 쿠키는 `Set-Cookie` |
 | POST | `/auth/refresh` | refresh 쿠키 + CSRF 검사 | `200`, 새 access token; refresh 쿠키도 회전 |
-| POST | `/auth/logout` | access token + refresh 쿠키 | `204`, refresh 쿠키 만료 |
+| POST | `/auth/logout` | access token(+ refresh 쿠키) | `204`, refresh 쿠키 만료 |
 | GET | `/users/me` | access token | `200`, 현재 사용자 |
 | PATCH | `/users/me` | access token | `200`, 갱신된 사용자 |
-| PATCH | `/users/me/password` | access token | `204`; 기존 refresh 세션 폐기 |
+| PATCH | `/users/me/password` | access token | `204`; 모든 세션 폐기(쓰던 access token도 바로 401) |
 
 ### 회원가입
 
@@ -69,7 +69,7 @@ Content-Type: application/json
 
 `id`는 JSON number가 아닌 문자열이다. Access token은 애플리케이션 메모리에 저장하고, 이후 보호 API 요청의 `Authorization` 헤더에만 사용한다. Refresh 쿠키는 브라우저가 관리하며 FE 코드에서 읽지 않는다.
 
-잘못된 비밀번호와 존재하지 않는 login ID는 같은 `401 INVALID_CREDENTIALS` 응답이다. 로그인 시도 제한에 걸리면 `429 RATE_LIMITED`와 `Retry-After`(초) 응답 헤더가 오므로, FE는 해당 값을 기준으로 재시도 시점을 안내하고 자동 반복 요청을 중단한다.
+잘못된 비밀번호와 존재하지 않는 login ID는 같은 `401 INVALID_CREDENTIALS` 응답이다. 로그인 시도 제한에 걸리면 `429 RATE_LIMITED`와 `Retry-After`(초) 응답 헤더가 오므로, FE는 해당 값을 기준으로 재시도 시점을 안내하고 자동 반복 요청을 중단한다. 실패는 로그인 ID별(기본 15분 5회)과 클라이언트 IP별(기본 15분 100회)로 따로 세며, 응답은 어느 한도인지 알려 주지 않는다(결정 D25).
 
 ### Access token 갱신
 
@@ -104,7 +104,7 @@ Authorization: Bearer <access-token>
 X-Refresh-Request: 1
 ```
 
-브라우저가 refresh 쿠키를 함께 보내야 하며 요청 Origin도 허용 목록에 있어야 한다. 성공 시 `204`와 만료된 refresh 쿠키를 받는다. 서버가 해당 사용자 소유 세션을 폐기한 뒤, FE도 access token과 사용자별 메모리 상태를 즉시 비운다. 이미 access token이 만료된 경우에는 FE 로컬 상태를 먼저 정리하고 세션 복구를 시도하지 않는다.
+요청 Origin이 허용 목록에 있어야 한다. refresh 쿠키가 있으면 함께 보내며, 없어도 access token의 세션은 폐기된다. 성공 시 `204`와 만료된 refresh 쿠키를 받는다. 서버는 이 세션만 폐기하고 다른 기기의 세션은 유지한다. 폐기된 세션의 access token은 만료 전이라도 바로 `401`이다(결정 D27). 서버가 세션을 폐기한 뒤, FE도 access token과 사용자별 메모리 상태를 즉시 비운다. 로그아웃이 `401`이면 access token만 만료되고 세션은 살아 있을 수 있으므로, refresh를 한 번 하고 새 토큰으로 다시 로그아웃한다. Refresh도 `401`이면 이미 끝난 세션이므로 로컬 상태만 비운다.
 
 ### 내 계정
 
@@ -131,7 +131,7 @@ Content-Type: application/json
 }
 ```
 
-비밀번호 변경 성공 후 서버는 사용자의 refresh 세션을 폐기한다. 기존 access token은 만료 전까지 유효할 수 있으므로 FE는 성공 응답을 받으면 현재 access token 및 사용자 상태를 제거하고 재로그인을 요구한다.
+비밀번호 변경 성공 후 서버는 사용자의 모든 세션을 폐기한다. 이 요청에 쓴 것을 포함해 기존 access token은 바로 `401`이 되므로 FE는 성공 응답을 받으면 현재 access token 및 사용자 상태를 제거하고 재로그인을 요구한다.
 
 ## 3. 브라우저 요청 설정
 

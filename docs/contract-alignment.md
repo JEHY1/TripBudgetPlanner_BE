@@ -200,6 +200,14 @@
 |---|---|---|---|
 | D24 | 영수증 OCR 공급자 | **Azure AI Document Intelligence `prebuilt-receipt`**를 쓴다(소유자 결정, 키와 엔드포인트 발급 완료). CLOVA와의 비교 PoC는 실행하지 않았고 필수도 아니다. **실제 영수증 정확도는 아직 확인하지 않았다.** 운영은 `RECEIPT_OCR_PROVIDER=azure`, `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`로 켜고, 코드 기본값은 외부 호출이 없는 `local` 그대로다. CLOVA 코드는 선택 가능한 대체 구현으로 남아 있다(`RECEIPT_OCR_PROVIDER=clova`). Azure는 입력과 분석 결과를 최대 24시간 보관하므로 운영 전에 개인정보 처리방침에 Microsoft 처리 위탁을 추가한다(12절 남은 후속). API 스키마·DB 변경 없음 | openapi 업로드 설명, 계약 문서 5.2·10장, 데이터 모델 3.6, 영수증 OCR PoC 가이드, README |
 
+### 11.9 사용성 평가 후속: 로그인 한도, OCR 실패 원인, 로그아웃 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D25 | 로그인 실패 한도 | 아이디 한도(15분 5회, `AUTH_LOGIN_MAX_ATTEMPTS`)와 IP 한도(15분 100회, `AUTH_LOGIN_IP_MAX_ATTEMPTS`)를 **따로** 센다. 전에는 두 버킷이 같은 5회를 써서 한 사람이 5번 틀리면 같은 IP 전체가 막혔다. 아이디가 막힌 뒤의 시도는 IP 횟수에 더하지 않으므로 한 아이디가 쓰는 IP 횟수는 15분에 최대 5회다. 아이디를 바꿔 가며 시도하면 IP 한도에 걸리고, 로그인 성공은 IP 횟수를 되돌리지 않는다. 차단 중에는 창이 끝나도 풀리지 않는다(`Retry-After`와 일치). 아이디는 DB 비교 규칙(대소문자·악센트·전각 무시)으로 묶는다. 계정 존재 여부와 관계없이 응답이 같다. 클라이언트 IP는 기본으로 직접 연결한 주소이며, `AUTH_TRUSTED_PROXIES`에 있는 프록시가 보낸 `X-Forwarded-For`만 쓴다. IPv6는 /64로 묶는다. 응답 형식·DB 변경 없음 | openapi 로그인 429, 인증 가이드, README, `.env.example` |
+| D26 | OCR 실패 원인 | 코드 이름과 응답 형식은 그대로 두고 분류를 바로잡는다. Azure 400 중 이미지가 원인인 것(`InvalidContent`, `InvalidContentDimensions`, `InvalidContentLength`, `UnsupportedContent`)은 `OCR_UNREADABLE`(전에는 `OCR_PROVIDER_ERROR`), 분석이 공급자 내부 오류로 끝난 것은 `OCR_PROVIDER_ERROR`(전에는 `OCR_UNREADABLE`), 403 사용량 소진은 `OCR_RATE_LIMITED`(전에는 `OCR_PROVIDER_AUTH_FAILED`). **사진을 다시 찍으면 되는 코드**: `OCR_UNREADABLE`, `OCR_IMAGE_CONVERSION_FAILED`, `OCR_UNSUPPORTED_IMAGE`. **서버 쪽 문제인 코드**: `OCR_PROVIDER_AUTH_FAILED`, `OCR_RATE_LIMITED`, `OCR_PROVIDER_ERROR`, `OCR_TIMEOUT`, `OCR_INTERNAL_ERROR`, `IMAGE_NOT_AVAILABLE`. 모르는 코드는 서버 쪽으로 본다. 실패마다 코드·공급자 이름·HTTP 상태·영수증 ID를 한 줄 로그로 남긴다(인증 실패 ERROR, 한도·공급자 오류·시간 초과·이미지 없음 WARN, 사진 문제 INFO). 키·엔드포인트·이미지·응답 본문은 남기지 않는다 | openapi `Receipt.ocrErrorCode`, 계약 문서 5.2, OCR PoC 가이드 |
+| D27 | 로그아웃과 액세스 토큰 | 액세스 토큰에 로그인 세션 ID(`sid` = `refresh_sessions.family_id`)를 넣고, 인증된 요청마다 그 세션이 살아 있는지 확인한다. 로그아웃하면 그 세션의 모든 액세스 토큰이 바로 `401 UNAUTHORIZED`다. refresh 쿠키가 없어도 로그아웃된다. 다른 기기 세션은 유지한다. 비밀번호 변경과 refresh 재사용 감지로 폐기된 세션의 토큰도 바로 거절된다. `sid`가 없는 이전 토큰은 401이며 FE의 기존 refresh 흐름으로 이어진다. 비용은 인증된 요청마다 `idx_refresh_sessions_family`로 한 행을 읽는 SELECT 1회다. 세션 확인 중 DB 오류는 401이 아니라 `500 INTERNAL_ERROR`다. API 응답은 모두 `Cache-Control: no-store`(Spring Security 기본값, 테스트로 고정)이고 `ETag`/`If-Match` 계약은 그대로다. DB 변경 없음 | openapi 공통 규칙·로그아웃·비밀번호 변경, 인증 가이드, 데이터 모델 |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -265,7 +273,13 @@
 
 - 기동 시 관광지가 비어 있거나 최초 적재가 끝나지 않았으면 백그라운드에서 02:00 동기화와 같은 로직으로 전국 관광지·지역·유형을 채운다(D23). local 시드는 기본 꺼짐
 
+**반영 완료**(사용성 평가 후속 PR, migration 없음)
+
+- 로그인 아이디·IP 한도 분리와 신뢰 프록시(D25), OCR 실패 분류·운영 로그(D26), 로그아웃한 세션의 액세스 토큰 즉시 거절(D27)
+
 **남은 후속**
+
+- 리버스 프록시 뒤에 배포할 때 `AUTH_TRUSTED_PROXIES`를 설정한다(D25, README "리버스 프록시 뒤 배포"). 설정하지 않으면 모든 사용자가 IP 한도 하나를 함께 쓴다
 
 - 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
 - 영수증 OCR 운영 전 할 일(D24, 구현은 완료)
@@ -312,3 +326,6 @@
 23. 구독 흐름(D19): 설정 화면의 웹 푸시 토글을 켜는 **사용자 클릭 안에서** `Notification.requestPermission()` → `GET /push/vapid-public-key` → `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })` → `PUT /users/me/push-subscriptions`(`subscription.toJSON()`) → 응답 `id` 보관 → `PUT /notification-preferences`에 `webPushEnabled: true`. 권한 거부·`503 WEB_PUSH_UNAVAILABLE`·Push API 미지원이면 토글을 끄고 사유를 표시한다(인앱 알림은 계속 동작).
 24. 끄기·로그아웃(D19, D22): 토글을 끄면 1) `subscription.unsubscribe()` 2) `DELETE /users/me/push-subscriptions/{id}`(404는 이미 해제된 것으로 보고 계속) 3) `PUT /users/me/notification-preferences`에 `webPushEnabled: false` 순서로 호출한다. 로그아웃 시에는 `/auth/logout` 전에 같은 1)~2)만 한다(`webPushEnabled`는 바꾸지 않음). 앱 시작·로그인·`pushsubscriptionchange` 때 현재 구독을 다시 PUT한다(서버가 404/410 구독을 지웠을 수 있음).
 25. iOS 안내(D18): iOS/iPadOS 16.4 이상에서 **홈 화면에 추가한 웹 앱**에서만 웹 푸시가 된다. Safari 탭에서는 토글 대신 "공유 → 홈 화면에 추가" 안내를 보여 준다(`navigator.standalone` 또는 `display-mode: standalone`으로 판별).
+26. 로그아웃·세션 폐기(D27): `/auth/logout`이 `401`이면 토큰 만료이거나 이미 끝난 세션이다. 다른 API처럼 refresh를 한 번 하고 새 토큰으로 다시 로그아웃하며, refresh도 `401`이면 끝난 세션으로 보고 로컬 상태만 비운다. 비밀번호 변경 `204` 뒤에는 쓰던 토큰도 바로 `401`이므로 추가 요청 없이 로그인 화면으로 보낸다. 배포 직후 이전 토큰은 한 번 `401`이 되고 기존 single-flight refresh로 이어진다.
+27. OCR 실패 안내(D26): `ocrErrorCode`가 `OCR_UNREADABLE`, `OCR_IMAGE_CONVERSION_FAILED`, `OCR_UNSUPPORTED_IMAGE`면 다시 찍기를 안내하고, 그 밖의 코드(모르는 코드 포함)면 "지금은 자동 읽기를 쓸 수 없어요"와 직접 입력을 안내한다. `IMAGE_NOT_AVAILABLE`은 재시도로 풀리지 않으므로 다시 올리게 한다.
+28. 로그인 한도(D25): `429`는 아이디와 IP 중 어느 한도인지 알려 주지 않는다. `Retry-After`로만 안내한다.

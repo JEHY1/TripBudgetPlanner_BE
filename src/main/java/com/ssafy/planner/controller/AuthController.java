@@ -13,6 +13,7 @@ import com.ssafy.planner.model.UserResponse;
 import com.ssafy.planner.security.AuthCookieFactory;
 import com.ssafy.planner.security.AuthPrincipal;
 import com.ssafy.planner.security.AuthRequestProtection;
+import com.ssafy.planner.security.ClientAddressResolver;
 import com.ssafy.planner.service.AuthService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,14 +35,17 @@ public class AuthController {
     private final AuthService authService;
     private final AuthCookieFactory cookieFactory;
     private final AuthRequestProtection requestProtection;
+    private final ClientAddressResolver clientAddressResolver;
 
     AuthController(
             AuthService authService,
             AuthCookieFactory cookieFactory,
-            AuthRequestProtection requestProtection) {
+            AuthRequestProtection requestProtection,
+            ClientAddressResolver clientAddressResolver) {
         this.authService = authService;
         this.cookieFactory = cookieFactory;
         this.requestProtection = requestProtection;
+        this.clientAddressResolver = clientAddressResolver;
     }
 
     @PostMapping("/auth/register")
@@ -53,7 +57,7 @@ public class AuthController {
     ResponseEntity<LoginResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest servletRequest) {
-        LoginOutcome outcome = authService.login(request, servletRequest.getRemoteAddr());
+        LoginOutcome outcome = authService.login(request, clientAddressResolver.resolve(servletRequest));
         if (!outcome.succeeded()) {
             if (outcome.rateLimited()) {
                 throw ApiException.rateLimited(outcome.retryAfterSeconds());
@@ -89,7 +93,7 @@ public class AuthController {
             @AuthenticationPrincipal AuthPrincipal principal,
             HttpServletRequest request) {
         requestProtection.requireTrustedOrigin(request);
-        authService.logout(principal.userId(), cookieFactory.readRefreshToken(request));
+        authService.logout(principal, cookieFactory.readRefreshToken(request));
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.clear().toString())
                 .build();

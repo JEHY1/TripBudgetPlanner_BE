@@ -94,7 +94,7 @@ public class ClovaReceiptOcrClient implements ReceiptOcrClient {
         }
         int status = response.statusCode();
         if (status != 200) {
-            throw new ReceiptOcrException(errorCode(status, response.body()));
+            throw new ReceiptOcrException(errorCode(status, response.body()), status);
         }
         JsonNode root;
         try {

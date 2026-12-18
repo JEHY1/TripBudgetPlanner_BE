@@ -31,6 +31,12 @@ info:
       to CSRF failures (`CSRF_VALIDATION_FAILED`) and operator-only APIs.
       Resources that do not exist or belong to another user return 404
       `RESOURCE_NOT_FOUND`.
+    - An access token belongs to one login session (decision D27). It is
+      rejected with 401 `UNAUTHORIZED` as soon as that session is logged out
+      or revoked, even before `expiresIn` elapses. Other sessions of the same
+      user are not affected by a logout.
+    - Responses carry `Cache-Control: no-store`; `ETag` is only a version for
+      `If-Match` and is not used for browser caching.
     - Versioned writes (trip, trip place, budget, expense) require
       `If-Match: "<version>"`. Missing header returns 428
       `PRECONDITION_REQUIRED`; a stale version returns 412 `VERSION_CONFLICT`.
@@ -119,7 +125,10 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429':
-          description: RATE_LIMITED
+          description: |
+            RATE_LIMITED. Failed logins are counted separately per login ID (default 5 per 15 minutes) and per
+            client IP (default 100 per 15 minutes, all login IDs together); either limit blocks (decision D25).
+            The response does not say which limit was reached or whether the login ID exists.
           headers:
             Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds to wait }
           content:
@@ -157,9 +166,14 @@ paths:
       security:
         - bearerAuth: []
           refreshCookie: []
-      summary: Revoke the current refresh session
+      summary: Log out the current session
+      description: |
+        Revokes the session of the presented access token (and of the refresh cookie, if it points to another session
+        of the same user). Every access token of that session is rejected with 401 immediately. Sessions on other
+        devices stay valid. The refresh cookie is optional. On 401 the access token is expired or its session has
+        already ended: refresh once and log out with the new token; if refresh also returns 401, the session is over.
       responses:
-        '204': { description: Session revoked and refresh cookie expired }
+        '204': { description: Session and its access tokens revoked; refresh cookie expired }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /users/me:
@@ -213,7 +227,7 @@ paths:
                   maxLength: 72
                   description: Same rule as registration; at most 72 UTF-8 bytes.
       responses:
-        '204': { description: Password changed; all refresh sessions of the user are revoked }
+        '204': { description: 'Password changed; all sessions of the user are revoked, so every access token (including the one used here) is rejected with 401 immediately. Log in again.' }
         '400':
           description: VALIDATION_ERROR or INVALID_CURRENT_PASSWORD
           content:
@@ -1806,10 +1820,24 @@ components:
           anyOf:
             - { type: string }
             - { type: 'null' }
-          description: >-
-            Stable non-sensitive provider/application error code. Current values: OCR_TIMEOUT, OCR_RATE_LIMITED,
-            OCR_PROVIDER_AUTH_FAILED, OCR_PROVIDER_ERROR, OCR_UNREADABLE, OCR_IMAGE_CONVERSION_FAILED, OCR_UNSUPPORTED_IMAGE,
-            IMAGE_NOT_AVAILABLE, OCR_INTERNAL_ERROR.
+          description: |
+            Stable non-sensitive code of the last OCR failure (decision D26). Use it only while `status` is `FAILED`:
+            the previous code stays during a retry (`PROCESSING`) and after cancellation, and is cleared on success.
+
+            Photo problem - ask the user to take or choose another photo:
+            - `OCR_UNREADABLE`: the provider could not read the image (blurry, cropped, damaged, bad dimensions).
+            - `OCR_IMAGE_CONVERSION_FAILED`: the file is damaged or larger than the supported pixel size.
+            - `OCR_UNSUPPORTED_IMAGE`: the provider does not accept the image format; use JPEG or PNG.
+
+            Server side - a new photo does not help; offer manual entry:
+            - `OCR_PROVIDER_AUTH_FAILED`: provider credentials are wrong. Retry does not help until an operator fixes it.
+            - `OCR_RATE_LIMITED`: provider rate limit or monthly quota is used up. Retry later.
+            - `OCR_PROVIDER_ERROR`: provider failure, network error, or wrong provider settings. Retry later.
+            - `OCR_TIMEOUT`: the provider did not answer in time. Retry may succeed.
+            - `OCR_INTERNAL_ERROR`: unexpected server error. Retry may succeed.
+            - `IMAGE_NOT_AVAILABLE`: the stored image is missing on the server. Retry does not help; upload the file again.
+
+            Clients must treat unknown codes as server side.
         confidence:
           anyOf:
             - type: object

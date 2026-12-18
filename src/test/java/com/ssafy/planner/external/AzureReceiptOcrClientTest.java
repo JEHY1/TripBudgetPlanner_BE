@@ -110,12 +110,19 @@ class AzureReceiptOcrClientTest {
     }
 
     @Test
-    void failedOperationIsUnreadable() {
+    void failedOperationIsUnreadableOnlyWhenImageIsTheCause() {
+        assertFailedOperationCode("{\"code\":\"InternalServerError\"}", "OCR_PROVIDER_ERROR");
+        assertFailedOperationCode("{\"code\":\"InvalidContent\"}", "OCR_UNREADABLE");
+        // 공식 문서 예시처럼 맨 위 코드는 일반 코드이고 원인이 details에 있는 경우
+        assertFailedOperationCode("{\"code\":\"InternalServerError\",\"details\":[{\"code\":\"InvalidContentDimensions\"}]}",
+                "OCR_UNREADABLE");
+    }
+
+    private void assertFailedOperationCode(String error, String expected) {
         server.handler(request -> "POST".equals(request.method())
                 ? new Response(202, "", Map.of("Operation-Location", server.baseUrl() + "/op"))
-                : Response.json(200, "{\"status\":\"failed\",\"error\":{\"code\":\"InternalServerError\"}}"));
-
-        assertEquals("OCR_UNREADABLE", codeOf(() -> client.recognize(OcrMockServer.fakeJpeg(), "image/png")));
+                : Response.json(200, "{\"status\":\"failed\",\"error\":" + error + "}"));
+        assertEquals(expected, codeOf(() -> client.recognize(OcrMockServer.fakeJpeg(), "image/png")));
     }
 
     @Test
