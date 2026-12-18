@@ -931,7 +931,8 @@ paths:
       requestBody:
         description: >-
           JPEG, PNG, or WebP; maximum file size is 10 MiB. The original file is stored as uploaded.
-          OCR providers do not accept WebP, so the server converts it to JPEG in memory just before OCR;
+          The production OCR provider is Azure AI Document Intelligence `prebuilt-receipt` (decision D24).
+          It does not accept WebP, so the server converts it to JPEG in memory just before OCR;
           if that conversion fails the receipt becomes FAILED with `ocrErrorCode` OCR_IMAGE_CONVERSION_FAILED
           (retry or manual entry).
         required: true

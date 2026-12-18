@@ -194,6 +194,12 @@
 |---|---|---|---|
 | D23 | 기동 시 관광지 최초 적재 | 서버를 처음 띄웠을 때 관광지가 비어 있으면 02:00 동기화(D13~D15)와 같은 `AttractionSyncService.syncAll()`로 전국 전체(관광타입 8종, 지역·유형 포함)를 채운다(소유자 결정). `ApplicationReadyEvent` 뒤 백그라운드에서 돌아 기동을 막지 않는다. 실행 조건은 동기화 대상 관광타입의 관광지가 0건(local 시드 행 제외)이거나 최초 적재를 시작했지만 한 번도 끝나지 않은 범위(`last_success_at` 없음)가 있을 때다(부분 적재 뒤 재시작에서도 이어서 하도록 완료 기록을 함께 본다). 잠금은 02:00 동기화와 같다(인스턴스 안 중복 실행 건너뜀, 인스턴스 간 범위 행 `FOR UPDATE`·커서 비교). 키가 없거나 실패하면 WARN만 남기고 서버는 계속 동작하며 다음 시작이나 02:00에 다시 한다. 빈 테이블에서는 D14 20% 가드의 대상이 0건이라 적재를 막지 않는다. `TOUR_API_INITIAL_LOAD_ENABLED`(기본 true)로 끈다. local 프로필도 TourAPI로 채우며 local 시드는 기본 꺼짐(`LOCAL_SEED_ENABLED=false`)으로 바꾸고 키 없이 볼 때의 선택적 대체로 남긴다. API 스키마·DB 변경 없음 | README, 데이터 모델 4.1.1 |
 
+### 11.8 영수증 OCR 공급자 확정 (2026-12-18)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D24 | 영수증 OCR 공급자 | **Azure AI Document Intelligence `prebuilt-receipt`**를 쓴다(소유자 결정, 키와 엔드포인트 발급 완료). CLOVA와의 비교 PoC는 실행하지 않았고 필수도 아니다. **실제 영수증 정확도는 아직 확인하지 않았다.** 운영은 `RECEIPT_OCR_PROVIDER=azure`, `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`로 켜고, 코드 기본값은 외부 호출이 없는 `local` 그대로다. CLOVA 코드는 선택 가능한 대체 구현으로 남아 있다(`RECEIPT_OCR_PROVIDER=clova`). Azure는 입력과 분석 결과를 최대 24시간 보관하므로 운영 전에 개인정보 처리방침에 Microsoft 처리 위탁을 추가한다(12절 남은 후속). API 스키마·DB 변경 없음 | openapi 업로드 설명, 계약 문서 5.2·10장, 데이터 모델 3.6, 영수증 OCR PoC 가이드, README |
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -229,7 +235,7 @@
 
 **반영 완료**(영수증 PR, migration 없음)
 
-- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스와 로컬 구현만 있음(외부 공급자 미정). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스 뒤에 로컬(기본값)·Azure·CLOVA 구현이 있고 `RECEIPT_OCR_PROVIDER`로 선택하며, 운영 공급자는 Azure로 확정(D24, `docs/영수증_OCR_PoC_가이드.md`). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
 
 **반영 완료**(알림 PR, migration 없음)
 
@@ -262,7 +268,11 @@
 **남은 후속**
 
 - 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
-- 실제 OCR 공급자·객체 저장소 구현
+- 영수증 OCR 운영 전 할 일(D24, 구현은 완료)
+  - 개인정보 처리방침에 영수증 이미지 OCR 처리의 Microsoft 위탁을 추가한다. Azure가 입력 이미지와 분석 결과를 최대 24시간 보관한다는 점을 반영한다
+  - 운영 비밀 저장소에 `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`를 등록하고 `RECEIPT_OCR_PROVIDER=azure`로 설정한다(설정하지 않으면 `local`이라 값을 추출하지 않음)
+  - 실제 영수증 정확도를 확인한다(아직 하지 않음). PoC 도구를 `--providers azure`로 실행할 수 있다
+- 영수증 이미지 저장소 운영 설정(S3 호환 구현은 완료): 비공개 버킷·IAM 권한·수명 주기 규칙을 준비하고 `RECEIPT_STORAGE_TYPE=s3`, `RECEIPT_S3_BUCKET`을 설정한다(`docs/영수증_이미지_저장소_운영_가이드.md`)
 - 웹 푸시 운영: VAPID 키 생성·비밀 저장소 등록, 서버 아웃바운드 허용(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`), 실기기 QA(Chrome·Firefox·macOS Safari·iOS 16.4+ 홈 화면 앱)
 
 ## 13. FE 쪽에 적용할 변경 목록

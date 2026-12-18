@@ -31,7 +31,7 @@
 | [TRIP-18](https://poiuy015201.atlassian.net/browse/TRIP-18) | 매일 23:00 리포트 Batch | BE | TRIP-17 |
 | [TRIP-19](https://poiuy015201.atlassian.net/browse/TRIP-19) | 인앱 알림·설정 | FE + BE | TRIP-18의 데이터/알림 규칙 합의 |
 | [TRIP-20](https://poiuy015201.atlassian.net/browse/TRIP-20) | 영수증 촬영·업로드 | FE + BE | TRIP-24의 저장소/보안 기준 |
-| [TRIP-21](https://poiuy015201.atlassian.net/browse/TRIP-21) | OCR 검토·소비 확정 | FE + BE | TRIP-12, TRIP-20, OCR 업체 결정 |
+| [TRIP-21](https://poiuy015201.atlassian.net/browse/TRIP-21) | OCR 검토·소비 확정 | FE + BE | TRIP-12, TRIP-20, OCR 업체 결정(Azure로 확정, 결정 D24) |
 | [TRIP-22](https://poiuy015201.atlassian.net/browse/TRIP-22) | 중복 후보·이미지 정리 | BE | TRIP-20, TRIP-21 |
 | [TRIP-23](https://poiuy015201.atlassian.net/browse/TRIP-23) | 기존 프론트 화면의 API 전환 | FE 중심, BE API 의존 | TRIP-8~14 중 필요한 계약/API |
 | [TRIP-24](https://poiuy015201.atlassian.net/browse/TRIP-24) | 스키마·API 문서·운영 기반 | FE + BE, 주로 BE | 우선 착수 |
@@ -57,7 +57,7 @@
 
 1. **TRIP-17**에서 숫자 계산을 단위/API 테스트로 고정한 다음 같은 집계 규칙을 **TRIP-18**의 23:00 스냅샷에 재사용한다.
 2. **TRIP-19** 알림은 리포트 snapshot과 같은 멱등 키/임계값 정책을 사용한다.
-3. 영수증은 **TRIP-20 → TRIP-21 → TRIP-22** 순서로 진행한다. TRIP-21 전 OCR 제공자·비용·개인정보 처리 방식 승인을 받는다. 미승인 외부 OCR 서비스로 실제 이미지/개인정보를 보내지 않는다.
+3. 영수증은 **TRIP-20 → TRIP-21 → TRIP-22** 순서로 진행한다. OCR 제공자는 Azure로 확정됐다(결정 D24). 비용·개인정보 처리 방식은 운영 전에 승인을 받는다. 미승인 외부 OCR 서비스로 실제 이미지/개인정보를 보내지 않는다.
 
 ### 단계 D — 기존 화면 전환과 릴리스
 
@@ -201,7 +201,7 @@
 
 **저장소:** 프론트엔드와 백엔드.
 
-1. 구현 전 OCR 업체/비용/개인정보 정책을 제품 소유자가 승인한다. 미승인 상태에서는 provider interface와 테스트 stub만 만들고 외부 전송을 하지 않는다.
+1. OCR 업체는 Azure AI Document Intelligence로 확정됐다(결정 D24). 비용/개인정보 정책은 제품 소유자가 승인한다. 미승인 상태에서는 provider interface와 테스트 stub만 만들고 외부 전송을 하지 않는다.
 2. BE에서 비동기 OCR 상태, 상호명·날짜·총액·통화·가능 항목과 confidence를 정규화한다.
 3. FE에서 OCR 값을 보여주고 사용자가 수정·분류·여행 대상 선택 후 확정하도록 한다. OCR 결과만으로 소비를 자동 생성하지 않는다.
 4. BE에서 expense 생성과 receipt CONFIRMED 상태 변경을 하나의 transaction/idempotent operation으로 처리한다.
@@ -304,7 +304,7 @@ PR 링크가 있으면 포함해서 Jira 댓글 초안을 작성해줘.
 - OAuth/JWT cookie 정책, 토큰 만료, 계정 ID/비밀번호 복구 정책이 정해지지 않은 경우
 - 최초 예산/여행 시작 상태/기간 외 소비 정책이 요구사항과 충돌하는 경우
 - TourAPI 이용 한도·재배포 조건·제공 코드/삭제 신호가 불명확한 경우
-- OCR 공급자, 영수증 개인정보 처리, 이미지 보존 기간이 승인되지 않은 경우
+- 확정된 OCR 공급자(Azure, 결정 D24)를 바꿔야 하거나 영수증 개인정보 처리, 이미지 보존 기간이 승인되지 않은 경우
 - migration이 기존 데이터 삭제/변환을 요구하거나 V1을 수정해야만 하는 것처럼 보이는 경우
 - Jira description의 acceptance criteria와 이 문서 또는 코드의 기존 동작이 충돌하는 경우
 - 실 비밀값/실제 여행자·결제 정보를 외부 서비스로 보내야만 검증할 수 있는 경우

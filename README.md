@@ -34,6 +34,8 @@ Copy-Item .env.example .env
 | `TOUR_API_INITIAL_LOAD_ENABLED` | 기동 시 관광지가 비어 있으면(또는 최초 적재가 중간에 멈췄으면) 백그라운드에서 TourAPI로 전국 관광지·지역·유형을 채울지 여부. 아래 [관광지 최초 적재](#관광지-최초-적재) 참고 | `true` |
 | `TOUR_API_MAX_CALLS_PER_RUN` | 동기화 한 번에 쓸 최대 TourAPI 호출 수(재시도 포함) | `800` (개발 계정 일 1,000건 한도 아래) |
 | `TOUR_API_FULL_RESCAN_INTERVAL_DAYS` | 원본에서 사라진 관광지를 찾는 전체 재스캔 주기(일). 스캔에서 보이지 않은 관광지는 비활성화(삭제 아님) | `7` |
+| `RECEIPT_OCR_PROVIDER` | 영수증 OCR 공급자. 확정 공급자는 `azure`(Azure AI Document Intelligence `prebuilt-receipt`, 결정 D24). `clova`는 선택 가능한 대체 구현 | `local` (외부 호출 없음, 값을 추출하지 않음). 설정과 운영 전 할 일은 `docs/영수증_OCR_PoC_가이드.md` |
+| `AZURE_DOCINTEL_ENDPOINT` / `AZURE_DOCINTEL_KEY` | Azure Document Intelligence 리소스 엔드포인트와 키 | `RECEIPT_OCR_PROVIDER=azure`일 때 필수(비우면 기동 실패) |
 | `WEB_PUSH_VAPID_PUBLIC_KEY` / `WEB_PUSH_VAPID_PRIVATE_KEY` | 웹 푸시 VAPID P-256 키 쌍(base64url). 생성 방법은 `.env.example` | 비우면 웹 푸시 발송을 건너뛰고 기동 시 경고만 남김. 한 번 만들어 고정(바꾸면 기존 구독 무효) |
 | `WEB_PUSH_VAPID_SUBJECT` | VAPID 연락처(`mailto:` 또는 https URL) | 비우면 발송 건너뜀 |
 | `WEB_PUSH_ENABLED` / `WEB_PUSH_TTL` | 웹 푸시 발송 스위치 / 푸시 보관 시간 | `true` / `PT12H` |
