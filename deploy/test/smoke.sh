@@ -38,16 +38,16 @@ base=https://localhost
 
 section "이미지"
 docker build --quiet -t "$be:$good" . >/dev/null
-docker tag "$be:$good" "$be:$next"
-printf 'FROM busybox\nCMD ["false"]\n' | docker build --quiet -t "$be:$broken" - >/dev/null
+docker tag "$be:$good" smoke-be:next
+printf 'FROM busybox\nCMD ["false"]\n' | docker build --quiet -t smoke-be:broken - >/dev/null
 mkdir -p "$work/fe/assets"
 echo '<!doctype html><title>smoke</title>' >"$work/fe/index.html"
 echo 'self.x = 1' >"$work/fe/sw.js"
 echo 'console.log(1)' >"$work/fe/assets/index-abc123.js"
 printf 'FROM caddy:2-alpine\nCOPY . /srv\n' >"$work/fe.Dockerfile"
 docker build --quiet -t "$fe:$good" -f "$work/fe.Dockerfile" "$work/fe" >/dev/null
-docker tag "$fe:$good" "$fe:$next"
-printf 'FROM caddy:2-alpine\n' | docker build --quiet -t "$fe:$broken" - >/dev/null
+docker tag "$fe:$good" smoke-fe:next
+printf 'FROM caddy:2-alpine\n' | docker build --quiet -t smoke-fe:broken - >/dev/null
 expect "백엔드 이미지 구조" "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$be:$good")" linux/arm64
 docker run --rm --entrypoint sh "$be:$good" -c 'find / -name ".env*" -not -path "/proc/*" 2>/dev/null | grep .' && fail "이미지에 .env가 있음"
 ok "이미지에 .env 없음"
@@ -207,9 +207,14 @@ refuses "빈 SSH 명령" env SSH_ORIGINAL_COMMAND= deploy/deploy.sh --ssh fe
     flock 7
     refuses "다른 배포 진행 중" env DEPLOY_LOCK_WAIT=1 deploy/deploy.sh fe "$next"
 )
+# deploy.sh가 안 쓰는 태그를 지우므로 쓰기 직전에 붙인다
+docker tag smoke-fe:next "$fe:$next"
+docker tag smoke-be:next "$be:$next"
 SSH_ORIGINAL_COMMAND="fe $next" deploy/deploy.sh --ssh fe
 SSH_ORIGINAL_COMMAND="deploy/deploy.sh be $next" deploy/deploy.sh --ssh be
 expect "영수증 이미지 보존" "$(code "${auth[@]}" "$base/api/v1/trips/$trip/receipts/$receipt/image")" 200
+docker tag smoke-be:broken "$be:$broken"
+docker tag smoke-fe:broken "$fe:$broken"
 refuses "깨진 백엔드" deploy/deploy.sh be "$broken"
 grep -q "되돌렸습니다" "$work/refused"
 refuses "깨진 FE" deploy/deploy.sh fe "$broken"
