@@ -53,6 +53,16 @@ public class ApiException extends RuntimeException {
                 HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "Content too large", "파일은 10MiB 이하여야 합니다.", 0);
     }
 
+    /** 413 IMAGE_DIMENSIONS_TOO_LARGE: 파일 용량은 괜찮지만 펼치면 너무 큰 사진(용량 초과 FILE_TOO_LARGE와 구분). */
+    public static ApiException imageDimensionsTooLarge() {
+        return new ApiException(
+                HttpStatus.CONTENT_TOO_LARGE,
+                "IMAGE_DIMENSIONS_TOO_LARGE",
+                "Image dimensions too large",
+                "사진 크기(가로 x 세로)가 너무 큽니다. 4,000만 화소 이하, 한 변 65,535픽셀 이하로 줄여 주세요.",
+                0);
+    }
+
     public static ApiException unsupportedMediaType() {
         return new ApiException(
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE,

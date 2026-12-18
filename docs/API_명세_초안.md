@@ -46,7 +46,7 @@ RFC 9457 Problem Details 형식에 맞춘다. 내부 스택 트레이스나 비�
 - `409`: 중복·상태 충돌 (예: `TRIP_COMPLETED`, `LOGIN_ID_ALREADY_EXISTS`, `IDEMPOTENCY_*`)
 - `412`: `If-Match` 버전 불일치 (`VERSION_CONFLICT`)
 - `428`: `If-Match` 누락 (`PRECONDITION_REQUIRED`)
-- `413`: 업로드 용량 초과
+- `413`: 업로드 용량 초과(`FILE_TOO_LARGE`) 또는 사진 화소 수 초과(`IMAGE_DIMENSIONS_TOO_LARGE`)
 - `415`: 지원하지 않는 파일 형식
 - `429`: 로그인/외부 호출 제한
 - `5xx`: 서버 오류. 재시도 가능 여부를 `code`로 구분

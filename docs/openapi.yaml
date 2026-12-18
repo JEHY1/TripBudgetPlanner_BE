@@ -941,12 +941,18 @@ paths:
       description: |
         Errors: 400 `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`,
         `INVALID_IMAGE` (signature/decoding failure); 409 `TRIP_COMPLETED`,
-        `IDEMPOTENCY_*`; 413 `FILE_TOO_LARGE`; 415 `UNSUPPORTED_MEDIA_TYPE`.
+        `IDEMPOTENCY_*`; 413 `FILE_TOO_LARGE` (file over 10 MiB),
+        `IMAGE_DIMENSIONS_TOO_LARGE` (width x height over 40,000,000 pixels, or one side over 65,535 pixels;
+        decision D33); 415 `UNSUPPORTED_MEDIA_TYPE`.
+
+        Both 413 codes are permanent for that file: do not retry automatically, ask for a smaller photo.
+        A rejected upload stores nothing.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
         description: >-
-          JPEG, PNG, or WebP; maximum file size is 10 MiB. The original file is stored as uploaded.
+          JPEG, PNG, or WebP; maximum file size is 10 MiB and maximum width x height is 40,000,000 pixels
+          (exactly 40,000,000 is accepted). The original file is stored as uploaded.
           The production OCR provider is Azure AI Document Intelligence `prebuilt-receipt` (decision D24).
           It does not accept WebP, so the server converts it to JPEG in memory just before OCR;
           if that conversion fails the receipt becomes FAILED with `ocrErrorCode` OCR_IMAGE_CONVERSION_FAILED

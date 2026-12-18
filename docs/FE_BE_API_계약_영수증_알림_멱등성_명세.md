@@ -207,7 +207,7 @@ Idempotency-Key: 7ce9e9dc-6df3-4f4a-a536-9003f3526a2b
 Content-Type: multipart/form-data
 ```
 
-파일은 JPEG/PNG/WebP, 최대 10 MiB이며 서버는 Content-Type과 실제 파일 signature/decoder를 모두 확인한다. HEIC는 FE가 변환하거나 업로드 전 안내 후 거부한다. 성공 응답:
+파일은 JPEG/PNG/WebP, 최대 10 MiB, 가로 x 세로 최대 40,000,000화소(한 변 65,535픽셀 이하, 결정 D33)이며 서버는 Content-Type과 실제 파일 signature/decoder를 모두 확인한다. HEIC는 FE가 변환하거나 업로드 전 안내 후 거부한다. 성공 응답:
 
 ```json
 {
@@ -462,6 +462,7 @@ Authorization: Bearer ...
 | `EXPENSE_DATE_IN_FUTURE` | 400 | 날짜 필드 오류 표시 |
 | `INVALID_TRIP_PLACE` | 400 | 장소 목록 새로고침 후 다시 선택 |
 | `RECEIPT_NOT_RETRYABLE` | 409 | receipt status를 다시 GET |
+| `IMAGE_DIMENSIONS_TOO_LARGE` | 413 | 사진의 화소 수 초과(파일 용량과 무관). 해상도를 줄이거나 다른 사진을 고르도록 안내, 자동 재시도 금지 |
 | `FILE_TOO_LARGE` / `UNSUPPORTED_MEDIA_TYPE` / `INVALID_IMAGE` | 413/415/400 | 파일 다시 선택 안내, 자동 재시도 금지 |
 | `RECEIPT_NOT_READY` | 409 | receipt status를 다시 GET |
 | `RECEIPT_ALREADY_CONFIRMED` | 409 | Problem 확장 필드 `expenseId`로 기존 소비 조회, 두 번째 expense 생성 금지 |

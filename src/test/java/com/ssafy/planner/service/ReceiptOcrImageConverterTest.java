@@ -80,8 +80,17 @@ class ReceiptOcrImageConverterTest {
     @Test
     void oversizedOrUnknownFormatsFail() throws IOException {
         assertConversionFails(resource("oversized.webp"), "image/webp");
+        assertConversionFails(hiddenLargeWebp(), "image/webp");
         assertConversionFails(new byte[] {1, 2, 3}, "image/heic");
         assertConversionFails(new byte[] {1, 2, 3}, null);
+    }
+
+    /** 캔버스와 첫 프레임은 정상(120 x 200)이고 뒤에 4,000만 화소를 넘는 프레임이 붙은 파일. 첫 프레임만 보면 읽을 수 있다. */
+    static byte[] hiddenLargeWebp() throws IOException {
+        byte[] lossy = resource("receipt-lossy.webp");
+        return ReceiptImageValidationTest.webp(ReceiptImageValidationTest.canvas(120, 200),
+                Arrays.copyOfRange(lossy, 12, lossy.length),
+                ReceiptImageValidationTest.animation(8001, 5000, new byte[0]));
     }
 
     private void assertConversionFails(byte[] bytes, String mimeType) {

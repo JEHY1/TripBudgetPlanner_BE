@@ -285,7 +285,7 @@ public class ReceiptService {
         }
     }
 
-    /** 크기(413), 선언 형식(415), 실제 시그니처·디코딩(400 INVALID_IMAGE)을 검사한다. */
+    /** 용량(413), 선언 형식(415), 시그니처(400 INVALID_IMAGE), 화소 수(413), 디코딩(400 INVALID_IMAGE) 순서로 검사한다. */
     static UploadedImage validateImage(MultipartFile file) {
         if (file == null) {
             throw ApiException.validation(List.of(RequestValues.fieldError("file", "REQUIRED", "영수증 파일이 필요합니다.")));
@@ -305,10 +305,26 @@ public class ReceiptService {
         } catch (IOException exception) {
             throw ApiException.badRequest("INVALID_IMAGE", "이미지를 읽을 수 없습니다.");
         }
-        if (bytes.length == 0 || !declared.equals(detectMimeType(bytes)) || !decodable(declared, bytes)) {
-            throw ApiException.badRequest("INVALID_IMAGE", "이미지 형식이 올바르지 않습니다.");
+        if (!declared.equals(detectMimeType(bytes))) {
+            throw invalidImage();
+        }
+        boolean tooLarge;
+        try {
+            tooLarge = ReceiptImageSize.tooLarge(declared, bytes);
+        } catch (IOException exception) {
+            throw invalidImage();
+        }
+        if (tooLarge) {
+            throw ApiException.imageDimensionsTooLarge();
+        }
+        if (!decodable(declared, bytes)) {
+            throw invalidImage();
         }
         return new UploadedImage(bytes, declared, sha256(bytes));
+    }
+
+    private static ApiException invalidImage() {
+        return ApiException.badRequest("INVALID_IMAGE", "이미지 형식이 올바르지 않습니다.");
     }
 
     static String detectMimeType(byte[] bytes) {
@@ -327,7 +343,7 @@ public class ReceiptService {
         return null;
     }
 
-    /** JPEG·PNG는 JDK 디코더로 확인한다. WebP는 JDK 디코더가 없어 시그니처만 확인한다. */
+    /** JPEG·PNG는 JDK 디코더로 확인한다. WebP는 JDK 디코더가 없어 시그니처와 크기까지만 확인한다. */
     static boolean decodable(String mimeType, byte[] bytes) {
         if ("image/webp".equals(mimeType)) {
             return true;

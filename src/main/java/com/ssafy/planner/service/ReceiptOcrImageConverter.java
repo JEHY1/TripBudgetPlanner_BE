@@ -33,9 +33,8 @@ import org.springframework.stereotype.Component;
 public class ReceiptOcrImageConverter {
     public static final String CONVERSION_FAILED = "OCR_IMAGE_CONVERSION_FAILED";
     public static final String JPEG = "image/jpeg";
-    /** 압축 폭탄 방지. 디코딩 전에 헤더의 크기로 거절한다(Azure 입력 한도도 한 변 10,000px). */
+    /** Azure 입력 한도. 화소 수는 업로드와 같은 제한({@link ReceiptImageSize})을 디코딩 전에 확인한다. */
     static final int MAX_SIDE = 10_000;
-    static final long MAX_PIXELS = 40_000_000L;
     private static final float JPEG_QUALITY = 0.92f;
 
     private final WebPImageReaderSpi webpReaderSpi = new WebPImageReaderSpi();
@@ -71,8 +70,9 @@ public class ReceiptOcrImageConverter {
             reader.setInput(input, true, true);
             int width = reader.getWidth(0);
             int height = reader.getHeight(0);
+            // 제한을 넣기 전에 저장된 큰 사진을 다시 시도해도 메모리를 쓰지 않고 실패한다. 저장 원본은 그대로다.
             if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE
-                    || (long) width * height > MAX_PIXELS) {
+                    || ReceiptImageSize.tooLarge(mimeType.toLowerCase(Locale.ROOT), image)) {
                 throw new ReceiptOcrException(CONVERSION_FAILED);
             }
             // 애니메이션 WebP는 첫 프레임만 쓴다.

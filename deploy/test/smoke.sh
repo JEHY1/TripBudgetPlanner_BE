@@ -81,17 +81,34 @@ for name, width, height in (("12mp", 4000, 3000), ("40mp", 7900, 5000)):
         out.write(b"P6\n%d %d\n255\n" % (width, height))
         for y in range(height):
             out.write(rows[y % 61])
+# 화소 제한을 넘는 사진(1억 800만). 파일은 작지만 펼치면 backend 상한을 넘는다
+with open(f"{sys.argv[1]}/over.ppm", "wb") as out:
+    out.write(b"P6\n12000 9000\n255\n" + b"\xff" * (12000 * 9000 * 3))
 row = b"\0" + b"\xff" * (7900 * 3)
 with open(f"{sys.argv[1]}/40mp.png", "wb") as out:
     out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 7900, 5000, 8, 2, 0, 0, 0))
               + chunk(b"IDAT", zlib.compress(row * 5000)) + chunk(b"IEND", b""))
+# over: 화소 초과, wide: 화소 수는 한도와 같지만 한 줄을 펼치는 데 수백 MB가 든다
+for name, width, height, color, size in (("over", 12000, 9000, 2, 3), ("wide", 40_000_000, 1, 6, 4)):
+    with open(f"{sys.argv[1]}/{name}.png", "wb") as out:
+        out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0))
+                  + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff" * (width * size)) * height)) + chunk(b"IEND", b""))
 PY
     cwebp -quiet -q 60 "$work/12mp.ppm" -o "$work/12mp.webp"
     cwebp -quiet -q 60 "$work/40mp.ppm" -o "$work/40mp.webp"
     cjpeg -quality 60 "$work/12mp.ppm" >"$work/12mp.jpg"
     cjpeg -quality 60 -progressive "$work/40mp.ppm" >"$work/40mp.jpg"
+    cwebp -quiet -q 60 "$work/over.ppm" -o "$work/over.webp"
+    cjpeg -quality 60 -progressive "$work/over.ppm" >"$work/over.jpg"
     rm "$work"/*.ppm
-    ls -l "$work"/*mp.*
+    # 캔버스는 8x8로 적고 실제 프레임은 큰 WebP
+    python3 - "$work" <<'PY'
+import struct, sys
+frame = open(f"{sys.argv[1]}/over.webp", "rb").read()[12:]
+body = b"WEBPVP8X" + struct.pack("<IIHBHB", 10, 0, 7, 0, 7, 0) + frame
+open(f"{sys.argv[1]}/hidden.webp", "wb").write(b"RIFF" + struct.pack("<I", len(body)) + body)
+PY
+    ls -l "$work"/*mp.* "$work"/{over,wide,hidden}.*
     for image in mysql:9.7 curlimages/curl:latest adobe/s3mock:5.2.3; do docker pull --quiet "$image"; done
 
     printf '[Slice]\nMemoryMax=%s\nMemorySwapMax=0\n' "$memory_limit" | sudo tee /etc/systemd/system/tbp.slice >/dev/null
@@ -320,6 +337,22 @@ if [[ $size == small ]]; then
         done
         ok "$round 회차: 동시 업로드 ${n}건과 백업. 메모리 최댓값(MiB) $(cat "$work/memory.json")"
     done
+    # 화소 제한을 넘는 사진은 펼치기 전에 거절하고 아무것도 남기지 않는다
+    kept() { echo "$(sql tripbudgetplanner -e 'SELECT COUNT(*) FROM receipts') $(aws s3 ls --recursive s3://smoke-receipts | wc -l)"; }
+    before=$(kept)
+    jobs=()
+    n=100
+    for item in over.webp:image/webp over.jpg:image/jpeg over.png:image/png wide.png:image/png hidden.webp:image/webp \
+        over.webp:image/webp over.jpg:image/jpeg over.png:image/png wide.png:image/png hidden.webp:image/webp; do
+        n=$((n + 1))
+        send "$n" "${item%%:*}" "${item#*:}" &
+        jobs+=($!)
+    done
+    for job in "${jobs[@]}"; do wait "$job"; done
+    for ((i = 101; i <= n; i++)); do
+        expect "화소 초과 업로드 $((i - 100))" "$(cat "$work/heavy.$i.code") $(jq -r .code "$work/heavy.$i")" "413 IMAGE_DIMENSIONS_TOO_LARGE"
+    done
+    expect "거절 뒤 영수증 행과 S3 객체 수" "$(kept)" "$before"
     expect "JPEG로 OCR에 보낸 횟수(WebP 변환 9, 원본 JPEG 9)" "$(grep -c "^jpeg" "$work/aws.log")" 18
     grep -q '^role 172.30.250.20$' "$work/aws.log"
     ok "백엔드 컨테이너가 IMDSv2로 IAM 역할 자격 증명을 받아 S3 사용"
