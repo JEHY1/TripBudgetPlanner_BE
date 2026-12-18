@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # 배포 구성을 실제 컨테이너로 끝까지 확인한다(CI 전용, linux/arm64). 임시 MySQL, 임시 정적 파일, 가짜 Object Storage를 쓴다.
+#
+#   deploy/test/smoke.sh          기본 구성(Oracle). 가짜 oci 명령
+#   deploy/test/smoke.sh small    2GB 서버 구성(AWS). 모든 컨테이너와 배포, 백업 명령을 합쳐 메모리 1450MB, 스왑 없음으로 묶는다.
+#                                 S3는 S3Mock과 실제 aws CLI, IAM 역할과 OCR은 fake-aws.py를 쓴다
+#
 # deploy/.env와 운영과 같은 이름의 볼륨을 만들므로 운영 VM이나 개발 PC에서 실행하지 않는다.
 # shellcheck disable=SC2016 # 비밀번호의 $는 글자 그대로다
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+size=${1:-default}
+[[ $size == default || $size == small ]]
 [[ ${CI:-} == true && ! -e deploy/.env ]] || { echo "CI에서만 실행합니다." >&2; exit 1; }
 
 work=$(mktemp -d)
@@ -13,6 +20,12 @@ mkdir -p "$work/bin" "$FAKE_OCI_DIR/db"
 install -m 0755 deploy/test/fake-oci.sh "$work/bin/oci"
 PATH=$work/bin:$PATH
 
+slice=/sys/fs/cgroup/tbp.slice
+memory_limit=1450M
+# EC2의 400MB 남짓은 OS와 Docker 몫으로 남긴다
+helpers=()
+trap '[[ ${#helpers[@]} -eq 0 ]] || kill "${helpers[@]}" 2>/dev/null || true' EXIT
+
 section() { printf '\n== %s\n' "$*"; }
 ok() { echo "  ok: $*"; }
 fail() {
@@ -20,6 +33,7 @@ fail() {
     echo "  실패: $*" >&2
     cat "$work/refused" deploy/.deploy.log >&2 2>/dev/null || true
     deploy/dc.sh --profile mysql ps -a >&2 || true
+    cat "$slice/memory.events" "$work/memory.json" >&2 2>/dev/null || true
     deploy/dc.sh logs --tail 80 >&2 || true
     exit 1
 }
@@ -52,6 +66,74 @@ expect "백엔드 이미지 구조" "$(docker image inspect -f '{{.Os}}/{{.Archi
 docker run --rm --entrypoint sh "$be:$good" -c 'find / -name ".env*" -not -path "/proc/*" 2>/dev/null | grep .' && fail "이미지에 .env가 있음"
 ok "이미지에 .env 없음"
 
+if [[ $size == small ]]; then
+    section "2GB 서버 흉내"
+    # 이미지와 큰 사진은 메모리를 묶기 전에 만든다(EC2에서는 빌드하지 않는다)
+    sudo apt-get install -y -qq webp libjpeg-turbo-progs >/dev/null
+    python3 - "$work" <<'PY'
+import random, struct, sys, zlib
+random.seed(1)
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+for name, width, height in (("12mp", 4000, 3000), ("40mp", 7900, 5000)):
+    rows = [bytes(random.choices(range(200, 216), k=width * 3)) for _ in range(61)]
+    with open(f"{sys.argv[1]}/{name}.ppm", "wb") as out:
+        out.write(b"P6 %d %d 255\n" % (width, height))
+        for y in range(height):
+            out.write(rows[y % 61])
+row = b"\0" + b"\xff" * (7900 * 3)
+with open(f"{sys.argv[1]}/40mp.png", "wb") as out:
+    out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 7900, 5000, 8, 2, 0, 0, 0))
+              + chunk(b"IDAT", zlib.compress(row * 5000)) + chunk(b"IEND", b""))
+PY
+    cwebp -quiet -q 60 "$work/12mp.ppm" -o "$work/12mp.webp"
+    cwebp -quiet -q 60 "$work/40mp.ppm" -o "$work/40mp.webp"
+    cjpeg -quality 60 "$work/12mp.ppm" >"$work/12mp.jpg"
+    cjpeg -quality 60 -progressive "$work/40mp.ppm" >"$work/40mp.jpg"
+    rm "$work"/*.ppm
+    ls -l "$work"/*mp.*
+    for image in mysql:9.7 curlimages/curl:latest adobe/s3mock:5.2.3; do docker pull --quiet "$image"; done
+
+    printf '[Slice]\nMemoryMax=%s\nMemorySwapMax=0\n' "$memory_limit" | sudo tee /etc/systemd/system/tbp.slice >/dev/null
+    sudo systemctl daemon-reload
+    sudo systemctl start tbp.slice
+    [[ -f /etc/docker/daemon.json ]] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+    jq '. + {"cgroup-parent": "tbp.slice"}' /etc/docker/daemon.json >"$work/daemon.json"
+    sudo cp "$work/daemon.json" /etc/docker/daemon.json
+    sudo systemctl restart docker
+
+    # 흉내 내는 AWS 쪽은 서버 메모리에 넣지 않는다
+    python3 deploy/test/fake-aws.py 8099 "$work/aws.log" &
+    helpers+=($!)
+    python3 deploy/test/memory-sampler.py "$slice" "$work/memory.json" &
+    helpers+=($!)
+    docker run -d --rm --name smoke-s3 --network host --cgroup-parent system.slice adobe/s3mock:5.2.3 >/dev/null
+    sudo mkdir "$slice/tools"
+    echo $$ | sudo tee "$slice/tools/cgroup.procs" >/dev/null
+    expect "메모리 상한(바이트)" "$(cat "$slice/memory.max")" $((${memory_limit%M} * 1024 * 1024))
+    expect "스왑 상한" "$(cat "$slice/memory.swap.max")" 0
+
+    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_EC2_METADATA_DISABLED
+    export AWS_ENDPOINT_URL=http://127.0.0.1:9090 AWS_EC2_METADATA_SERVICE_ENDPOINT=http://127.0.0.1:8099
+    aws --version
+    for _ in {1..30}; do curl -s -o /dev/null "$AWS_ENDPOINT_URL" && break; sleep 1; done
+    for bucket in smoke-bucket smoke-receipts; do aws --region ap-northeast-2 s3 mb "s3://$bucket"; done
+    # 컨테이너에는 가짜 IMDS 주소를 넣을 자리가 없으므로 이 CI 체크아웃의 사본에만 한 줄 더한다
+    sed -i 's|^      JAVA_TOOL_OPTIONS:|      AWS_EC2_METADATA_SERVICE_ENDPOINT: http://172.30.250.1:8099\n&|' deploy/compose.small.yaml
+fi
+
+# 백업 버킷을 직접 만지는 명령
+bucket_put() { if [[ $size == small ]]; then echo x | aws s3 cp --only-show-errors - "s3://smoke-bucket/$1"; else echo x >"$FAKE_OCI_DIR/$1"; fi; }
+bucket_has() { if [[ $size == small ]]; then aws s3api head-object --bucket smoke-bucket --key "$1" >/dev/null 2>&1; else [[ -e $FAKE_OCI_DIR/$1 ]]; fi; }
+bucket_clear() {
+    if [[ $size == small ]]; then aws s3 rm --only-show-errors --recursive --exclude '*' --include '*.gz' s3://smoke-bucket/db/; else rm "$FAKE_OCI_DIR"/db/*.gz; fi
+}
+container() { docker inspect -f "$2" "tripbudgetplanner-$1-1"; }
+no_oom() {
+    [[ $size == small ]] || return 0
+    expect "OOM 종료 횟수($1)" "$(sed -n 's/^oom_kill //p' "$slice/memory.events")" 0
+}
+
 section "환경 파일"
 # .env의 작은따옴표 안에 쓸 수 있는 까다로운 문자를 일부러 넣는다
 app_password='App#1$x"\y'
@@ -70,9 +152,28 @@ sed -e 's|^APP_DOMAIN=.*|APP_DOMAIN=localhost|' \
     printf "BACKUP_DB_PASSWORD='%s'\n" "$backup_password"
     printf "MYSQL_ROOT_PASSWORD='%s'\n" "$DB_ADMIN_PASSWORD"
 } >>deploy/.env
+if [[ $size == small ]]; then
+    sed -i '/^RECEIPT_STORAGE_TYPE=/d' deploy/.env
+    cat >>deploy/.env <<'ENV'
+SERVER_SIZE=small
+BACKUP_STORAGE=s3
+RECEIPT_STORAGE_TYPE=s3
+RECEIPT_S3_BUCKET=smoke-receipts
+RECEIPT_S3_ENDPOINT=http://172.30.250.1:9090
+RECEIPT_S3_PATH_STYLE=true
+RECEIPT_OCR_PROVIDER=azure
+AZURE_DOCINTEL_ENDPOINT=http://172.30.250.1:8099
+AZURE_DOCINTEL_KEY=smoke
+ENV
+fi
 chmod 600 deploy/.env
 deploy/dc.sh config --quiet
 expect "기본으로 켜지는 서비스" "$(deploy/dc.sh config --services | sort | xargs)" "backend web"
+
+expect "백엔드 메모리 상한" "$(deploy/dc.sh config --format json | jq -r .services.backend.mem_limit)" \
+    "$([[ $size == small ]] && echo 943718400 || echo 3221225472)"
+sed 's/^SERVER_SIZE=.*//; $aSERVER_SIZE=tiny' deploy/.env >"$work/tiny.env"
+refuses "모르는 SERVER_SIZE" env TINY="$work/tiny.env" bash -c 'source deploy/lib.sh; ENV_FILE=$TINY; dc config --quiet'
 
 section "대체 DB와 계정"
 deploy/dc.sh --profile mysql up -d --wait mysql
@@ -180,6 +281,46 @@ expect "11MB 업로드 응답 형식" "$(jq -r .status "$work/body")" 413
 status=$(upload huge || true)
 expect "14MB 업로드" "$status" 413
 
+if [[ $size == small ]]; then
+    section "메모리를 많이 쓰는 경로"
+    # 40MP 사진 검증, 40MP WebP → JPEG 변환, S3 저장, DB 백업을 한꺼번에 한다
+    started=$(container backend '{{.State.StartedAt}}')
+    send() { # 번호 파일 MIME
+        curl -s -o "$work/heavy.$1" -w '%{http_code}' "${auth[@]}" -H "Idempotency-Key: $(uuid)" \
+            -F "file=@$work/$2;type=$3" "$base/api/v1/trips/$trip/receipts" >"$work/heavy.$1.code"
+    }
+    for round in 1 2 3; do
+        deploy/backup-db.sh >"$work/backup.log" 2>&1 &
+        jobs=($!)
+        n=0
+        for item in 40mp.webp:image/webp 40mp.webp:image/webp 40mp.jpg:image/jpeg 40mp.jpg:image/jpeg \
+            40mp.png:image/png 40mp.png:image/png 12mp.webp:image/webp 12mp.jpg:image/jpeg ok.png:image/png ok.png:image/png; do
+            n=$((n + 1))
+            send "$n" "${item%%:*}" "${item#*:}" &
+            jobs+=($!)
+        done
+        for job in "${jobs[@]}"; do wait "$job"; done
+        for ((i = 1; i <= n; i++)); do
+            [[ $(cat "$work/heavy.$i.code") == 202 ]] || fail "$round 회차 업로드 $i: $(cat "$work/heavy.$i.code" "$work/heavy.$i")"
+            status=
+            for _ in {1..90}; do
+                code "${auth[@]}" "$base/api/v1/trips/$trip/receipts/$(jq -r .id "$work/heavy.$i")" >/dev/null
+                status=$(jq -r .status "$work/body")
+                [[ $status == UPLOADED || $status == PROCESSING ]] || break
+                sleep 1
+            done
+            [[ $status == REVIEW_REQUIRED ]] || fail "$round 회차 업로드 $i 처리 결과: $(cat "$work/body")"
+        done
+        ok "$round 회차: 동시 업로드 ${n}건과 백업"
+    done
+    expect "JPEG로 OCR에 보낸 횟수(WebP 변환 9, 원본 JPEG 9)" "$(grep -c "^jpeg" "$work/aws.log")" 18
+    grep -q '^role 172.30.250.20$' "$work/aws.log"
+    ok "백엔드 컨테이너가 IMDSv2로 IAM 역할 자격 증명을 받아 S3 사용"
+    expect "백엔드가 다시 시작되지 않음" "$(container backend '{{.RestartCount}} {{.State.StartedAt}}')" "0 $started"
+    expect "S3에서 이미지 읽기" "$(code "${auth[@]}" "$base/api/v1/trips/$trip/receipts/$(jq -r .id "$work/heavy.1")/image")" 200
+    no_oom "부하 뒤"
+fi
+
 section "X-Forwarded-For 위조"
 # IP 한도를 8로 낮췄다. 아이디와 위조 헤더를 매번 바꿔도 실제 접속 주소 하나로 세어 막혀야 한다
 for i in {1..8}; do
@@ -253,7 +394,7 @@ expect "되돌린 뒤 화면" "$(code "$base/")" 200
 section "백업"
 old=db/tripbudgetplanner-20200101T000000Z.sql.gz
 recent=db/tripbudgetplanner-$(date -u -d '-2 days' +%Y%m%d)T000000Z.sql.gz
-for name in "$old" "${old/0101T/0102T}" "$recent" "${recent/000000Z/000001Z}" db/not-ours.txt; do echo x >"$FAKE_OCI_DIR/$name"; done
+for name in "$old" "${old/0101T/0102T}" "$recent" "${recent/000000Z/000001Z}" db/not-ours.txt; do bucket_put "$name"; done
 (while :; do ps -eo args; done >"$work/ps" 2>/dev/null) &
 watcher=$!
 deploy/backup-db.sh >"$work/backup.log" 2>&1 || fail "$(cat "$work/backup.log")"
@@ -262,7 +403,9 @@ cat "$work/backup.log"
 grep -q mysqldump "$work/ps"
 grep -qF -e "$backup_password" -e "$app_password" "$work/ps" "$work/backup.log" && fail "비밀번호가 프로세스 목록이나 로그에 보임"
 ok "프로세스 목록과 로그에 비밀번호 없음"
-[[ ! -e $FAKE_OCI_DIR/$old && -e $FAKE_OCI_DIR/$recent && -e $FAKE_OCI_DIR/db/not-ours.txt ]]
+if bucket_has "$old"; then fail "오래된 백업이 남음"; fi
+bucket_has "$recent"
+bucket_has db/not-ours.txt
 ok "보관 기간이 지난 것만 삭제"
 
 section "복원"
@@ -278,7 +421,7 @@ refuses "확인 입력이 다름" bash -c 'echo yes | deploy/restore-db.sh lates
 expect "거부 뒤 새 DB 없음" "$(sql -e "SHOW DATABASES LIKE 'restore_check'" | wc -l)" 0
 refuses "손상된 백업" bash -c "echo mysql/restore_check | deploy/restore-db.sh $recent --database restore_check"
 deploy/dc.sh stop backend
-rm "$FAKE_OCI_DIR"/db/*.gz
+bucket_clear
 deploy/backup-db.sh
 echo mysql/restore_check | deploy/restore-db.sh latest --database restore_check
 checksums tripbudgetplanner >"$work/live"
@@ -291,6 +434,26 @@ echo mysql/tripbudgetplanner | deploy/restore-db.sh latest --database tripbudget
 deploy/deploy.sh be "$next"
 expect "복원 뒤 사용자" "$(code "${auth[@]}" "$base/api/v1/users/me") $(jq -r .nickname "$work/body")" "200 smoke"
 expect "백업 뒤에 생긴 테이블" "$(sql tripbudgetplanner -e "SHOW TABLES LIKE 'leftover'" | wc -l)" 0
+
+if [[ $size == small ]]; then
+    section "메모리 측정"
+    no_oom "전체"
+    for service in web backend mysql; do
+        expect "$service 재시작 횟수" "$(container "$service" '{{.RestartCount}} {{.State.OOMKilled}}')" "0 false"
+    done
+    {
+        echo "### 2GB 서버 구성 메모리 최댓값 (상한 합계 $memory_limit, 스왑 없음, OOM 종료 0회)"
+        echo
+        echo "| 대상 | 회수할 수 없는 메모리(MiB) | 사용량(MiB) |"
+        echo "|---|---|---|"
+        jq -r 'to_entries[] | "| \(.key) | \(.value.anon) | \(.value.used) |"' "$work/memory.json"
+        echo
+        echo "상한에 닿아 캐시를 회수한 횟수: $(sed -n 's/^max //p' "$slice/memory.events")"
+        echo
+        echo "서버 밖 Docker 프로세스 RSS(MiB): $(ps -C dockerd,containerd,containerd-shim-runc-v2,docker-proxy -o rss= | awk '{ s += $1 } END { printf "%d", s / 1024 }')"
+    } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    docker stats --no-stream
+fi
 
 section "DB 장애"
 deploy/dc.sh logs backend --no-color 2>&1 | grep -E 'WARN|ERROR' | cut -c1-220 || true

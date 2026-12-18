@@ -1,5 +1,5 @@
 [Unit]
-Description=TripBudgetPlanner DB backup to OCI Object Storage
+Description=TripBudgetPlanner DB backup to object storage
 Wants=network-online.target
 After=network-online.target docker.service
 

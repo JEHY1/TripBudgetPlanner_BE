@@ -26,8 +26,15 @@ env_get() {
 require_env_file() { [[ -f $ENV_FILE ]] || die "$ENV_FILE 이 없습니다. .env.example을 복사해 채우세요."; }
 
 dc() {
+    local files=(-f "$DEPLOY_DIR/compose.yaml") size
+    size=$(env_get SERVER_SIZE)
+    case $size in
+        '') ;;
+        small) files+=(-f "$DEPLOY_DIR/compose.small.yaml") ;;
+        *) die ".env의 SERVER_SIZE는 small이거나 없어야 합니다(지금: $size)." ;;
+    esac
     [[ -f $TAGS_FILE ]] || : >"$TAGS_FILE"
-    docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compose.yaml" \
+    docker compose --project-directory "$DEPLOY_DIR" "${files[@]}" \
         --env-file "$ENV_FILE" --env-file "$TAGS_FILE" "$@"
 }
 
@@ -71,6 +78,50 @@ db_client() {
     docker run --rm -i --log-driver none --network "$network" \
         -v "$config:/run/client.cnf:ro" "$DB_CLIENT_IMAGE" \
         "$program" --defaults-extra-file=/run/client.cnf "$@"
+}
+
+# 백업 저장소: oci(기본, OCI Object Storage) 또는 s3(AWS S3). 인증은 VM에 붙인 권한(instance principal, IAM 역할)만 쓴다.
+read_backup_storage() {
+    BACKUP_STORAGE=$(env_get BACKUP_STORAGE oci)
+    BACKUP_BUCKET=$(env_get BACKUP_BUCKET)
+    [[ $BACKUP_STORAGE == oci || $BACKUP_STORAGE == s3 ]] || die ".env의 BACKUP_STORAGE는 oci 또는 s3여야 합니다."
+    [[ -n $BACKUP_BUCKET ]] || die ".env에 BACKUP_BUCKET이 필요합니다."
+}
+oci_object() { oci os object "$@" --auth instance_principal --bucket-name "$BACKUP_BUCKET"; }
+aws_cli() { aws --region "$(env_get BACKUP_S3_REGION ap-northeast-2)" "$@"; }
+
+# backup_list <접두어>: "이름<TAB>크기"를 한 줄에 하나씩
+backup_list() {
+    if [[ $BACKUP_STORAGE == s3 ]]; then
+        aws_cli s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix "$1" --output json \
+            | jq -r '.Contents[]? | [.Key, .Size] | @tsv'
+    else
+        oci_object list --prefix "$1" --all --output json | jq -r '.data[]? | [.name, .size] | @tsv'
+    fi
+}
+# backup_put <파일> <이름>
+backup_put() {
+    if [[ $BACKUP_STORAGE == s3 ]]; then
+        aws_cli s3 cp --only-show-errors --content-type application/gzip "$1" "s3://$BACKUP_BUCKET/$2"
+    else
+        oci_object put --name "$2" --file "$1" --content-type application/gzip --force >/dev/null
+    fi
+}
+# backup_get <이름> <파일>
+backup_get() {
+    if [[ $BACKUP_STORAGE == s3 ]]; then
+        aws_cli s3 cp --only-show-errors "s3://$BACKUP_BUCKET/$1" "$2"
+    else
+        oci_object get --name "$1" --file "$2" >/dev/null
+    fi
+}
+# backup_delete <이름>
+backup_delete() {
+    if [[ $BACKUP_STORAGE == s3 ]]; then
+        aws_cli s3api delete-object --bucket "$BACKUP_BUCKET" --key "$1" >/dev/null
+    else
+        oci_object delete --object-name "$1" --force >/dev/null
+    fi
 }
 
 # DB 관리자 계정. 환경변수가 없으면 물어본다(입력한 비밀번호는 화면에 나오지 않는다).
