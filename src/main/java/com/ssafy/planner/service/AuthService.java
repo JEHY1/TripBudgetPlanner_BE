@@ -12,14 +12,13 @@ import com.ssafy.planner.model.UserAccount;
 import com.ssafy.planner.model.UserResponse;
 import com.ssafy.planner.repository.AuthRepository;
 import com.ssafy.planner.repository.LoginRateLimiter;
+import com.ssafy.planner.security.AuthPrincipal;
 import com.ssafy.planner.security.JwtService;
 import com.ssafy.planner.security.SecretDigests;
 
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -82,7 +81,7 @@ public class AuthService {
         Instant now = Instant.now();
         String loginId = request.loginId().trim();
         LoginRateLimiter.Attempt attempt = loginRateLimiter.lock(
-                loginId.toLowerCase(Locale.ROOT),
+                repository.loginIdCollationKey(loginId),
                 clientAddress == null || clientAddress.isBlank() ? "unknown" : clientAddress,
                 now);
         if (attempt.retryAfterSeconds() > 0) {
@@ -102,14 +101,14 @@ public class AuthService {
         UserAccount account = user.get();
         loginRateLimiter.recordSuccess(attempt, now);
         String refreshToken = digests.newRefreshToken();
-        byte[] familyId = uuidBytes(UUID.randomUUID());
+        UUID familyId = UUID.randomUUID();
         repository.createRefreshSession(
                 account.id(),
                 digests.refreshTokenHash(refreshToken),
                 familyId,
                 now,
                 now.plus(refreshTokenTtl));
-        IssuedAccessToken accessToken = jwtService.issue(account);
+        IssuedAccessToken accessToken = jwtService.issue(account, familyId);
         return new LoginOutcome(
                 account.response(),
                 accessToken.value(),
@@ -157,17 +156,22 @@ public class AuthService {
             repository.revokeRefreshFamily(session.familyId(), now);
             return RefreshOutcome.rejected();
         }
-        return new RefreshOutcome(jwtService.issue(user.get()), rotatedToken);
+        return new RefreshOutcome(jwtService.issue(user.get(), session.familyId()), rotatedToken);
     }
 
     @Transactional
-    public void logout(long userId, String rawRefreshToken) {
+    public void logout(AuthPrincipal principal, String rawRefreshToken) {
+        Instant now = Instant.now();
+        // 액세스 토큰의 세션을 폐기한다. 쿠키가 없거나 이미 회전된 쿠키여도 이 세션의 토큰은 바로 거절된다.
+        repository.revokeRefreshFamily(principal.sessionId(), now);
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             return;
         }
+        // 다른 탭에서 다시 로그인해 쿠키가 다른 세션을 가리키면 그 세션도 이 브라우저의 것이므로 함께 폐기한다.
         repository.findRefreshSessionForUpdate(digests.refreshTokenHash(rawRefreshToken))
-                .filter(session -> session.userId() == userId && session.revokedAt() == null)
-                .ifPresent(session -> repository.revokeRefreshSession(session.id(), Instant.now(), null));
+                .filter(session -> session.userId() == principal.userId()
+                        && !session.familyId().equals(principal.sessionId()))
+                .ifPresent(session -> repository.revokeRefreshFamily(session.familyId(), now));
     }
 
     @Transactional(readOnly = true)
@@ -204,12 +208,5 @@ public class AuthService {
             repository.revokeAllUserSessions(userId, Instant.now());
         }
         return changed;
-    }
-
-    private static byte[] uuidBytes(UUID uuid) {
-        return ByteBuffer.allocate(16)
-                .putLong(uuid.getMostSignificantBits())
-                .putLong(uuid.getLeastSignificantBits())
-                .array();
     }
 }

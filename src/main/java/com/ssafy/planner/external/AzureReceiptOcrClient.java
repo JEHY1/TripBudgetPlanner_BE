@@ -16,8 +16,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,6 +33,12 @@ import tools.jackson.databind.ObjectMapper;
  */
 public class AzureReceiptOcrClient implements ReceiptOcrClient {
     public static final String PROVIDER = "azure-prebuilt-receipt";
+    /**
+     * 이미지가 원인인 오류 코드(error.innererror.code 또는 실패한 분석의 error.details[].code).
+     * @see <a href="https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/how-to-guides/resolve-errors">Error guide</a>
+     */
+    private static final Set<String> IMAGE_ERROR_CODES =
+            Set.of("InvalidContent", "InvalidContentDimensions", "InvalidContentLength", "UnsupportedContent");
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -89,11 +97,11 @@ public class AzureReceiptOcrClient implements ReceiptOcrClient {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(image))
                 .build());
         if (submitted.statusCode() != 202) {
-            throw new ReceiptOcrException(errorCode(submitted.statusCode()));
+            throw new ReceiptOcrException(errorCode(submitted), submitted.statusCode());
         }
         Optional<String> operationLocation = submitted.headers().firstValue("Operation-Location");
         if (operationLocation.isEmpty()) {
-            throw new ReceiptOcrException(ReceiptOcrException.PROVIDER_ERROR);
+            throw new ReceiptOcrException(ReceiptOcrException.PROVIDER_ERROR, submitted.statusCode());
         }
         URI resultUri = URI.create(operationLocation.get());
         Duration wait = retryAfter(submitted).orElse(pollInterval);
@@ -105,7 +113,7 @@ public class AzureReceiptOcrClient implements ReceiptOcrClient {
                     .GET()
                     .build());
             if (polled.statusCode() != 200) {
-                throw new ReceiptOcrException(errorCode(polled.statusCode()));
+                throw new ReceiptOcrException(errorCode(polled), polled.statusCode());
             }
             JsonNode root = parse(polled.body());
             String status = OcrValues.text(root, "status");
@@ -113,7 +121,10 @@ public class AzureReceiptOcrClient implements ReceiptOcrClient {
                 return map(root);
             }
             if ("failed".equals(status) || "canceled".equals(status)) {
-                throw new ReceiptOcrException(ReceiptOcrException.UNREADABLE);
+                // 공급자 내부 오류로 끝난 분석을 사진 탓으로 돌리지 않는다.
+                throw new ReceiptOcrException(isImageError(root.path("error"))
+                        ? ReceiptOcrException.UNREADABLE
+                        : ReceiptOcrException.PROVIDER_ERROR, polled.statusCode());
             }
             wait = retryAfter(polled).orElse(pollInterval);
         }
@@ -171,17 +182,51 @@ public class AzureReceiptOcrClient implements ReceiptOcrClient {
         });
     }
 
-    private static String errorCode(int status) {
-        if (status == 429) {
-            return ReceiptOcrException.RATE_LIMITED;
+    private String errorCode(HttpResponse<String> response) {
+        return switch (response.statusCode()) {
+            case 429 -> ReceiptOcrException.RATE_LIMITED;
+            case 401 -> ReceiptOcrException.AUTH_FAILED;
+            // 월 사용량을 다 쓴 요금제는 403과 "Out of call volume quota" 메시지로 거절한다.
+            case 403 -> isQuotaExceeded(errorNode(response))
+                    ? ReceiptOcrException.RATE_LIMITED
+                    : ReceiptOcrException.AUTH_FAILED;
+            case 415 -> ReceiptOcrException.UNSUPPORTED_IMAGE;
+            case 400 -> isImageError(errorNode(response))
+                    ? ReceiptOcrException.UNREADABLE
+                    : ReceiptOcrException.PROVIDER_ERROR;
+            default -> ReceiptOcrException.PROVIDER_ERROR;
+        };
+    }
+
+    private JsonNode errorNode(HttpResponse<String> response) {
+        try {
+            return objectMapper.readTree(response.body() == null ? "" : response.body()).path("error");
+        } catch (JacksonException exception) {
+            // 본문이 JSON이 아니면 HTTP 상태로만 판단한다.
+            return objectMapper.createObjectNode();
         }
-        if (status == 401 || status == 403) {
-            return ReceiptOcrException.AUTH_FAILED;
+    }
+
+    private static boolean isQuotaExceeded(JsonNode error) {
+        String message = OcrValues.text(error, "message");
+        return message != null && message.toLowerCase(Locale.ROOT).contains("quota");
+    }
+
+    private static boolean isImageError(JsonNode error) {
+        if (isImageErrorCode(error) || isImageErrorCode(error.path("innererror"))) {
+            return true;
         }
-        if (status == 415) {
-            return ReceiptOcrException.UNSUPPORTED_IMAGE;
+        for (JsonNode detail : error.path("details")) {
+            if (isImageErrorCode(detail)) {
+                return true;
+            }
         }
-        return ReceiptOcrException.PROVIDER_ERROR;
+        return false;
+    }
+
+    private static boolean isImageErrorCode(JsonNode error) {
+        String code = OcrValues.text(error, "code");
+        return code != null && IMAGE_ERROR_CODES.contains(code);
     }
 
     /** 결과 조회 응답(status=succeeded)을 정규화한다. 영수증 문서를 찾지 못하면 빈 결과(사용자 입력)로 본다. */

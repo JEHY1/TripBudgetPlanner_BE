@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -84,6 +85,7 @@ public class ReceiptOcrProcessor {
                     ? storage.read(receipt.get().storageKey())
                     : Optional.empty();
             if (image.isEmpty()) {
+                LOGGER.warn("Receipt image is not available for OCR: receiptId={}", receiptId);
                 repository.failOcr(receiptId, ocrClient.providerName(), "IMAGE_NOT_AVAILABLE", clock.instant());
                 return;
             }
@@ -109,11 +111,28 @@ public class ReceiptOcrProcessor {
                     confidence.isEmpty() ? null : toJson(confidence),
                     clock.instant());
         } catch (ReceiptOcrClient.ReceiptOcrException exception) {
+            logFailure(receiptId, exception);
             repository.failOcr(receiptId, ocrClient.providerName(), exception.code(), clock.instant());
         } catch (RuntimeException exception) {
             LOGGER.error("Receipt OCR failed for receipt {}: {}", receiptId, exception.getClass().getName());
             repository.failOcr(receiptId, ocrClient.providerName(), "OCR_INTERNAL_ERROR", clock.instant());
         }
+    }
+
+    /**
+     * 운영자가 원인을 알 수 있게 안정 코드와 공급자 HTTP 상태만 남긴다. 예외 객체, 키, 엔드포인트, 이미지,
+     * 응답 본문은 남기지 않는다(NFR-SEC-01). 설정을 고쳐야 풀리는 인증 실패만 ERROR다.
+     */
+    private void logFailure(long receiptId, ReceiptOcrClient.ReceiptOcrException exception) {
+        Level level = switch (exception.code()) {
+            case ReceiptOcrClient.ReceiptOcrException.AUTH_FAILED -> Level.ERROR;
+            case ReceiptOcrClient.ReceiptOcrException.RATE_LIMITED,
+                    ReceiptOcrClient.ReceiptOcrException.PROVIDER_ERROR,
+                    ReceiptOcrClient.ReceiptOcrException.TIMEOUT -> Level.WARN;
+            default -> Level.INFO;
+        };
+        LOGGER.atLevel(level).log("Receipt OCR failed: code={} provider={} httpStatus={} receiptId={}",
+                exception.code(), ocrClient.providerName(), exception.httpStatus(), receiptId);
     }
 
     private static String truncate(String value, int maxCodePoints) {

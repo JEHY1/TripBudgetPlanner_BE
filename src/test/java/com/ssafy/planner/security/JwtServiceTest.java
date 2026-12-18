@@ -9,6 +9,7 @@ import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class JwtServiceTest {
@@ -20,11 +21,28 @@ class JwtServiceTest {
     void issuesAndAuthenticatesAccessToken() {
         UserAccount user = new UserAccount(42, "traveler", "hash", "Traveler");
 
-        IssuedAccessToken issued = jwtService.issue(user);
+        UUID sessionId = UUID.randomUUID();
+        IssuedAccessToken issued = jwtService.issue(user, sessionId);
         AuthPrincipal principal = jwtService.authenticate(issued.value()).orElseThrow();
 
         assertEquals(42, principal.userId());
+        assertEquals(sessionId, principal.sessionId());
         assertEquals(900, issued.expiresInSeconds());
+    }
+
+    /** 세션 확인을 도입하기 전에 발급한 토큰은 세션을 알 수 없어 거절한다(FE는 refresh로 새 토큰을 받는다). */
+    @Test
+    void rejectsTokenWithoutValidSessionId() {
+        for (String sid : new String[] {null, "not-a-uuid"}) {
+            String token = Jwts.builder()
+                    .subject("42")
+                    .claim("tokenType", "access")
+                    .claim("sid", sid)
+                    .expiration(Date.from(Instant.now().plusSeconds(60)))
+                    .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), Jwts.SIG.HS256)
+                    .compact();
+            assertTrue(jwtService.authenticate(token).isEmpty());
+        }
     }
 
     @Test

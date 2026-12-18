@@ -11,7 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ssafy.planner.model.UserAccount;
+import com.ssafy.planner.repository.AuthRepository;
 import com.ssafy.planner.security.JwtService;
+import com.ssafy.planner.security.SecretDigests;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -44,6 +46,12 @@ class TripContractIntegrationTest {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private AuthRepository authRepository;
+
+    @Autowired
+    private SecretDigests secretDigests;
+
     private long userId;
     private long otherUserId;
     private String bearer;
@@ -53,8 +61,17 @@ class TripContractIntegrationTest {
     void createUsers() {
         userId = insertUser();
         otherUserId = insertUser();
-        bearer = "Bearer " + jwtService.issue(new UserAccount(userId, "it", "x", "it")).value();
-        otherBearer = "Bearer " + jwtService.issue(new UserAccount(otherUserId, "it2", "x", "it2")).value();
+        bearer = bearerFor(userId);
+        otherBearer = bearerFor(otherUserId);
+    }
+
+    /** 로그인처럼 세션 행을 만들고 그 세션의 액세스 토큰을 발급한다. */
+    private String bearerFor(long id) {
+        UUID sessionId = UUID.randomUUID();
+        Instant now = Instant.now();
+        authRepository.createRefreshSession(
+                id, secretDigests.refreshTokenHash(sessionId.toString()), sessionId, now, now.plusSeconds(3600));
+        return "Bearer " + jwtService.issue(new UserAccount(id, "it", "x", "it"), sessionId).value();
     }
 
     @AfterEach
@@ -63,6 +80,7 @@ class TripContractIntegrationTest {
             jdbcTemplate.update("DELETE FROM idempotency_operations WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (SELECT id FROM trips WHERE user_id = ?)", id);
             jdbcTemplate.update("DELETE FROM trips WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM refresh_sessions WHERE user_id = ? ORDER BY id", id);
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);
         }
     }

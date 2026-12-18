@@ -27,6 +27,9 @@ Copy-Item .env.example .env
 | `CORS_MAX_AGE` | preflight 결과 캐시 시간(`Access-Control-Max-Age`, ISO-8601) | `PT1H` |
 | `REFRESH_COOKIE_SECURE` | refresh 쿠키의 Secure 속성 | `true` (로컬 HTTP 개발에서만 `false`) |
 | `REFRESH_COOKIE_SAME_SITE` | refresh 쿠키의 SameSite 정책 | `Strict` (`Strict`, `Lax`, `None`) |
+| `AUTH_LOGIN_MAX_ATTEMPTS` | 아이디 하나의 로그인 실패 한도(15분) | `5` |
+| `AUTH_LOGIN_IP_MAX_ATTEMPTS` | 클라이언트 IP 하나의 로그인 실패 한도(15분, 아이디 합산). 아이디 한도보다 커야 함(아니면 기동 실패) | `100` |
+| `AUTH_TRUSTED_PROXIES` | `X-Forwarded-For`를 믿을 리버스 프록시의 IP/CIDR(쉼표 구분). 아래 [리버스 프록시 뒤 배포](#리버스-프록시-뒤-배포) 참고 | 비어 있음(헤더 무시, 직접 연결한 주소 사용) |
 | `OPENAI_API_KEY` | OpenAI 모델 연동 키 | OpenAI 기능을 사용할 때 입력 |
 | `GOOGLE_API_KEY` | Google Gemini 모델 연동 키 | Gemini 기능을 사용할 때 입력 |
 | `TOUR_API_SERVICE_KEY` | 한국관광공사 TourAPI(KorService2) 서비스 키(공공데이터포털 발급, Encoding/Decoding 키 모두 가능) | 비우면 기동 시 최초 적재와 매일 02:00 관광정보 동기화를 건너뛰고 경고만 남김(서버는 계속 동작) |
@@ -134,3 +137,21 @@ CORS는 Spring Security 필터 한 곳(`CorsPolicy` → `AuthSecurityConfigurati
 | preflight 캐시 | `CORS_MAX_AGE`(기본 `PT1H`, 브라우저 상한이 더 짧으면 그 값) |
 
 허용 origin이 비어 있으면 기동은 하지만 교차 출처 요청은 모두 403입니다. 같은 origin(리버스 프록시로 FE와 API를 한 도메인에서 제공)이면 CORS 설정 없이도 동작합니다. 값 형식이 잘못되었거나(`app.example.com`, `https://app.example.com/path`) 와일드카드를 쓰면 기동이 실패합니다.
+
+## 리버스 프록시 뒤 배포
+
+로그인 실패는 아이디별(기본 5회)과 클라이언트 IP별(기본 100회)로 따로 셉니다(결정 D25). 서버는 기본으로 직접 연결한 주소를 클라이언트 IP로 쓰므로, Nginx나 로드밸런서 뒤에 두고 아무 설정도 하지 않으면 **모든 사용자가 프록시 IP 하나의 한도를 함께 씁니다**. 이 상태에서 `X-Forwarded-For`가 들어오면 경고 로그를 한 번 남깁니다.
+
+1. 프록시가 실제 접속 주소를 `X-Forwarded-For`에 붙이게 합니다.
+   ```nginx
+   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   ```
+2. 이 서버에 **직접 연결하는 프록시**의 주소를 설정합니다. 프록시가 여러 단이면 모든 단의 주소를 넣습니다.
+   ```bash
+   AUTH_TRUSTED_PROXIES=10.0.1.10,10.0.2.0/24
+   ```
+3. 기동 로그의 `X-Forwarded-For 신뢰 프록시 설정: N건`으로 적용을 확인합니다. 호스트 이름, `*`, `/0`은 기동이 실패합니다.
+
+- 직접 연결한 쪽이 목록에 없으면 헤더를 무시합니다. 목록에 있으면 헤더를 오른쪽부터 읽어 신뢰 프록시가 아닌 첫 주소를 씁니다. 클라이언트가 앞쪽에 지어 넣은 값은 쓰지 않습니다.
+- 일반 사용자가 같은 대역에서 직접 접속할 수 있다면 그 대역을 넣지 마세요. 프록시 주소만 좁게 넣습니다.
+- IPv6는 `/64` 단위로 셉니다. `Forwarded`, `X-Real-IP` 헤더는 쓰지 않습니다. `server.forward-headers-strategy`는 `none`으로 고정되어 있으므로 바꾸지 마세요.

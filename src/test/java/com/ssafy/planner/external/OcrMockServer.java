@@ -13,9 +13,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 /** 실제 OCR 공급자 대신 쓰는 로컬 HTTP 목 서버. 요청 메서드·경로·헤더·본문을 기록한다. */
-final class OcrMockServer implements AutoCloseable {
-    record Request(String method, String path, String rawQuery, Map<String, List<String>> headers, byte[] body) {
-        String header(String name) {
+public final class OcrMockServer implements AutoCloseable {
+    public record Request(String method, String path, String rawQuery, Map<String, List<String>> headers, byte[] body) {
+        public String header(String name) {
             return headers.entrySet().stream()
                     .filter(entry -> entry.getKey().equalsIgnoreCase(name))
                     .map(entry -> entry.getValue().getFirst())
@@ -23,13 +23,13 @@ final class OcrMockServer implements AutoCloseable {
                     .orElse(null);
         }
 
-        String bodyText() {
+        public String bodyText() {
             return new String(body, StandardCharsets.UTF_8);
         }
     }
 
-    record Response(int status, String body, Map<String, String> headers) {
-        static Response json(int status, String body) {
+    public record Response(int status, String body, Map<String, String> headers) {
+        public static Response json(int status, String body) {
             return new Response(status, body, Map.of());
         }
     }
@@ -38,7 +38,7 @@ final class OcrMockServer implements AutoCloseable {
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private volatile Function<Request, Response> handler = request -> Response.json(500, "");
 
-    OcrMockServer() throws IOException {
+    public OcrMockServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             byte[] body;
@@ -72,15 +72,15 @@ final class OcrMockServer implements AutoCloseable {
         server.start();
     }
 
-    String baseUrl() {
+    public String baseUrl() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
-    void handler(Function<Request, Response> handler) {
+    public void handler(Function<Request, Response> handler) {
         this.handler = handler;
     }
 
-    List<Request> requests() {
+    public List<Request> requests() {
         return requests;
     }
 
@@ -101,7 +101,7 @@ final class OcrMockServer implements AutoCloseable {
         }
     }
 
-    static byte[] fakeJpeg() {
+    public static byte[] fakeJpeg() {
         return new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3, 4};
     }
 }

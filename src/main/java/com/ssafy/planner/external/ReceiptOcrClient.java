@@ -70,10 +70,21 @@ public interface ReceiptOcrClient {
         public static final String UNSUPPORTED_IMAGE = "OCR_UNSUPPORTED_IMAGE";
 
         private final String code;
+        private final Integer httpStatus;
 
         public ReceiptOcrException(String code) {
+            this(code, null);
+        }
+
+        /** @param httpStatus 공급자가 준 HTTP 상태(운영 로그용). 응답을 받지 못했으면 null */
+        public ReceiptOcrException(String code, Integer httpStatus) {
             super(code);
             this.code = code;
+            this.httpStatus = httpStatus;
+        }
+
+        public Integer httpStatus() {
+            return httpStatus;
         }
 
         public String code() {

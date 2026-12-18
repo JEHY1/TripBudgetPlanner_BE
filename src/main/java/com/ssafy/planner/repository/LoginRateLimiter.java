@@ -5,11 +5,9 @@ import com.ssafy.planner.security.SecretDigests;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Repository;
 
@@ -20,6 +18,9 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class LoginRateLimiter {
+    private static final String SELECT_BUCKET =
+            "SELECT attempts, window_started_at, blocked_until FROM auth_login_rate_limits WHERE scope_hash = ?";
+
     private final JdbcTemplate jdbcTemplate;
     private final SecretDigests digests;
     private final AuthProperties properties;
@@ -41,88 +42,70 @@ public class LoginRateLimiter {
                 || blockDuration.isNegative()) {
             throw new IllegalStateException("Login rate-limit settings must be positive.");
         }
+        if (properties.getLoginIpMaxAttempts() <= properties.getLoginMaxAttempts()) {
+            throw new IllegalStateException(
+                    "AUTH_LOGIN_IP_MAX_ATTEMPTS must be greater than AUTH_LOGIN_MAX_ATTEMPTS.");
+        }
     }
 
+    /**
+     * 로그인 시도 전에 한도를 확인한다. 아이디 버킷과 IP 버킷은 한도가 다르며 따로 센다(결정 D25).
+     *
+     * <p>아이디 버킷은 트랜잭션이 끝날 때까지 잠가 동시 시도로 한도를 넘지 못하게 한다. IP 버킷은 여기서 잠그지 않고
+     * 읽기만 한다. 비밀번호 검사(BCrypt) 동안 IP 행을 잠그면 같은 IP의 모든 로그인이 한 줄로 서기 때문이다.
+     * 그래서 동시에 진행 중인 요청 수만큼 IP 한도를 조금 넘을 수 있지만 실패는 빠짐없이 센다.
+     */
     public Attempt lock(String loginId, String clientAddress, Instant now) {
-        byte[] loginHash = digests.rateLimitScopeHash("login", loginId);
         byte[] addressHash = digests.rateLimitScopeHash("address", clientAddress);
-        List<byte[]> keys = new ArrayList<>(List.of(loginHash, addressHash));
-        keys.sort(Comparator.comparing(key -> java.util.Base64.getEncoder().encodeToString(key)));
-        List<Bucket> buckets = new ArrayList<>(keys.size());
-
-        for (byte[] key : keys) {
-            jdbcTemplate.update(
-                    """
-                    INSERT IGNORE INTO auth_login_rate_limits
-                        (scope_hash, attempts, window_started_at, updated_at)
-                    VALUES (?, 0, ?, ?)
-                    """,
-                    key,
-                    Timestamp.from(now),
-                    Timestamp.from(now));
-            Bucket bucket = jdbcTemplate.queryForObject(
-                    """
-                    SELECT attempts, window_started_at, blocked_until
-                    FROM auth_login_rate_limits
-                    WHERE scope_hash = ?
-                    FOR UPDATE
-                    """,
-                    (resultSet, rowNumber) -> new Bucket(
-                            key,
-                            resultSet.getInt("attempts"),
-                            resultSet.getTimestamp("window_started_at").toInstant(),
-                            resultSet.getTimestamp("blocked_until") == null
-                                    ? null
-                                    : resultSet.getTimestamp("blocked_until").toInstant()),
-                    key);
-            if (bucket == null) {
-                throw new IllegalStateException("Login rate-limit bucket could not be loaded.");
-            }
-            if (!now.isBefore(bucket.windowStartedAt().plus(properties.getLoginWindow()))) {
-                jdbcTemplate.update(
-                        """
-                        UPDATE auth_login_rate_limits
-                        SET attempts = 0, window_started_at = ?, blocked_until = NULL, updated_at = ?
-                        WHERE scope_hash = ?
-                        """,
-                        Timestamp.from(now),
-                        Timestamp.from(now),
-                        key);
-                bucket = new Bucket(key, 0, now, null);
-            }
-            buckets.add(bucket);
-        }
-
-        long retryAfterSeconds = buckets.stream()
-                .filter(bucket -> bucket.attempts() >= properties.getLoginMaxAttempts())
-                .map(Bucket::blockedUntil)
-                .filter(blockedUntil -> blockedUntil != null && blockedUntil.isAfter(now))
-                .mapToLong(blockedUntil -> Math.max(1, Duration.between(now, blockedUntil).toSeconds()))
-                .max()
+        long addressRetryAfter = jdbcTemplate.query(SELECT_BUCKET, bucketMapper(addressHash), addressHash).stream()
+                .mapToLong(bucket -> retryAfterSeconds(bucket, properties.getLoginIpMaxAttempts(), now))
+                .findFirst()
                 .orElse(0);
-        return new Attempt(buckets, loginHash, retryAfterSeconds);
-    }
-
-    public void recordFailure(Attempt attempt, Instant now) {
-        for (Bucket bucket : attempt.buckets()) {
-            int attempts = bucket.attempts() + 1;
-            Instant blockedUntil = attempts >= properties.getLoginMaxAttempts()
-                    ? now.plus(blockDuration)
-                    : bucket.blockedUntil();
-            jdbcTemplate.update(
-                    """
-                    UPDATE auth_login_rate_limits
-                    SET attempts = ?, blocked_until = ?, updated_at = ?
-                    WHERE scope_hash = ?
-                    """,
-                    attempts,
-                    blockedUntil == null ? null : Timestamp.from(blockedUntil),
-                    Timestamp.from(now),
-                    bucket.scopeHash());
+        if (addressRetryAfter > 0) {
+            return new Attempt(null, addressHash, addressRetryAfter);
         }
+        Bucket login = lockBucket(digests.rateLimitScopeHash("login", loginId), now);
+        return new Attempt(login, addressHash, retryAfterSeconds(login, properties.getLoginMaxAttempts(), now));
     }
 
+    /** 아이디와 IP 버킷에 실패를 한 번씩 더한다. IP 행은 여기서 잠가 커밋까지만 잡는다(항상 아이디 → IP 순서). */
+    public void recordFailure(Attempt attempt, Instant now) {
+        addFailure(attempt.login(), properties.getLoginMaxAttempts(), now);
+        addFailure(lockBucket(attempt.addressHash(), now), properties.getLoginIpMaxAttempts(), now);
+    }
+
+    /** 성공하면 아이디 버킷만 비운다. IP 버킷까지 비우면 공격자가 자기 계정 로그인으로 IP 한도를 되돌릴 수 있다. */
     public void recordSuccess(Attempt attempt, Instant now) {
+        resetBucket(attempt.login().scopeHash(), now);
+    }
+
+    private Bucket lockBucket(byte[] key, Instant now) {
+        // INSERT IGNORE는 기존 행에 공유 잠금을 걸어 뒤따르는 FOR UPDATE끼리 교착할 수 있다.
+        // ON DUPLICATE KEY UPDATE는 처음부터 배타 잠금을 잡는다.
+        jdbcTemplate.update(
+                """
+                INSERT INTO auth_login_rate_limits (scope_hash, attempts, window_started_at, updated_at)
+                VALUES (?, 0, ?, ?)
+                ON DUPLICATE KEY UPDATE attempts = attempts
+                """,
+                key,
+                Timestamp.from(now),
+                Timestamp.from(now));
+        Bucket bucket = jdbcTemplate.queryForObject(SELECT_BUCKET + " FOR UPDATE", bucketMapper(key), key);
+        if (bucket == null) {
+            throw new IllegalStateException("Login rate-limit bucket could not be loaded.");
+        }
+        boolean windowOver = !now.isBefore(bucket.windowStartedAt().plus(properties.getLoginWindow()));
+        boolean blocked = bucket.blockedUntil() != null && bucket.blockedUntil().isAfter(now);
+        // 차단 중에는 창이 끝나도 비우지 않는다(안내한 Retry-After보다 일찍 풀리지 않게).
+        if (windowOver && !blocked) {
+            resetBucket(key, now);
+            return new Bucket(key, 0, now, null);
+        }
+        return bucket;
+    }
+
+    private void resetBucket(byte[] key, Instant now) {
         jdbcTemplate.update(
                 """
                 UPDATE auth_login_rate_limits
@@ -131,7 +114,39 @@ public class LoginRateLimiter {
                 """,
                 Timestamp.from(now),
                 Timestamp.from(now),
-                attempt.loginHash());
+                key);
+    }
+
+    private void addFailure(Bucket bucket, int maxAttempts, Instant now) {
+        int attempts = bucket.attempts() + 1;
+        Instant blockedUntil = attempts >= maxAttempts ? now.plus(blockDuration) : bucket.blockedUntil();
+        jdbcTemplate.update(
+                """
+                UPDATE auth_login_rate_limits
+                SET attempts = ?, blocked_until = ?, updated_at = ?
+                WHERE scope_hash = ?
+                """,
+                attempts,
+                blockedUntil == null ? null : Timestamp.from(blockedUntil),
+                Timestamp.from(now),
+                bucket.scopeHash());
+    }
+
+    private static long retryAfterSeconds(Bucket bucket, int maxAttempts, Instant now) {
+        if (bucket.attempts() < maxAttempts || bucket.blockedUntil() == null || !bucket.blockedUntil().isAfter(now)) {
+            return 0;
+        }
+        return Math.max(1, Duration.between(now, bucket.blockedUntil()).toSeconds());
+    }
+
+    private static RowMapper<Bucket> bucketMapper(byte[] key) {
+        return (resultSet, rowNumber) -> new Bucket(
+                key,
+                resultSet.getInt("attempts"),
+                resultSet.getTimestamp("window_started_at").toInstant(),
+                resultSet.getTimestamp("blocked_until") == null
+                        ? null
+                        : resultSet.getTimestamp("blocked_until").toInstant());
     }
 
     /**
@@ -209,7 +224,8 @@ public class LoginRateLimiter {
                 Timestamp.from(Instant.now().minus(Duration.ofDays(1))));
     }
 
-    public record Attempt(List<Bucket> buckets, byte[] loginHash, long retryAfterSeconds) {
+    /** `login`은 IP 한도에 먼저 걸리면 null이다(그때는 아이디 버킷을 만들지 않는다). */
+    public record Attempt(Bucket login, byte[] addressHash, long retryAfterSeconds) {
     }
 
     record Bucket(byte[] scopeHash, int attempts, Instant windowStartedAt, Instant blockedUntil) {

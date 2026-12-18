@@ -19,8 +19,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -39,6 +39,7 @@ class AuthServiceTest {
         repository = mock(AuthRepository.class);
         rateLimiter = mock(LoginRateLimiter.class);
         digests = new SecretDigests(SECRET);
+        when(repository.loginIdCollationKey(anyString())).thenAnswer(call -> call.getArgument(0));
         passwordEncoder = new BCryptPasswordEncoder(4);
         authService = new AuthService(
                 repository,
@@ -57,10 +58,10 @@ class AuthServiceTest {
                 passwordEncoder.encode("strong-password"),
                 "Traveler");
         when(rateLimiter.lock(anyString(), anyString(), any()))
-                .thenReturn(new LoginRateLimiter.Attempt(List.of(), new byte[32], 0));
+                .thenReturn(new LoginRateLimiter.Attempt(null, new byte[32], 0));
         when(repository.findUserByLoginId("traveler")).thenReturn(Optional.of(user));
         when(repository.createRefreshSession(
-                        eq(7L), any(byte[].class), any(byte[].class), any(), any()))
+                        eq(7L), any(byte[].class), any(UUID.class), any(), any()))
                 .thenReturn(11L);
 
         LoginOutcome outcome = authService.login(
@@ -73,14 +74,14 @@ class AuthServiceTest {
                 eq(7L),
                 org.mockito.ArgumentMatchers.argThat(hash ->
                         java.util.Arrays.equals(hash, digests.refreshTokenHash(outcome.refreshToken()))),
-                any(byte[].class),
+                any(UUID.class),
                 any(),
                 any());
     }
 
     @Test
     void refreshRotatesTokenAndPersistsOnlyItsHash() {
-        byte[] familyId = new byte[16];
+        UUID familyId = UUID.randomUUID();
         RefreshSession session = new RefreshSession(
                 5,
                 7,
@@ -111,7 +112,7 @@ class AuthServiceTest {
 
     @Test
     void reusedRefreshTokenRevokesItsEntireFamily() {
-        byte[] familyId = new byte[16];
+        UUID familyId = UUID.randomUUID();
         RefreshSession revoked = new RefreshSession(
                 5,
                 7,
@@ -128,7 +129,7 @@ class AuthServiceTest {
 
     @Test
     void invalidLoginIsNeutralAndRecordedForRateLimiting() {
-        LoginRateLimiter.Attempt attempt = new LoginRateLimiter.Attempt(List.of(), new byte[32], 0);
+        LoginRateLimiter.Attempt attempt = new LoginRateLimiter.Attempt(null, new byte[32], 0);
         when(rateLimiter.lock(anyString(), anyString(), any())).thenReturn(attempt);
         when(repository.findUserByLoginId("unknown")).thenReturn(Optional.empty());
 
@@ -141,7 +142,7 @@ class AuthServiceTest {
 
     @Test
     void blockedLoginDoesNotLookUpAccount() {
-        LoginRateLimiter.Attempt attempt = new LoginRateLimiter.Attempt(List.of(), new byte[32], 90);
+        LoginRateLimiter.Attempt attempt = new LoginRateLimiter.Attempt(null, new byte[32], 90);
         when(rateLimiter.lock(anyString(), anyString(), any())).thenReturn(attempt);
 
         LoginOutcome outcome = authService.login(new LoginRequest("traveler", "password"), "127.0.0.1");

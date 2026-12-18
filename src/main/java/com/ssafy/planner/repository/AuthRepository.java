@@ -2,11 +2,13 @@ package com.ssafy.planner.repository;
 import com.ssafy.planner.model.RefreshSession;
 import com.ssafy.planner.model.UserAccount;
 
+import java.nio.ByteBuffer;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -27,7 +29,7 @@ public class AuthRepository {
             new RefreshSession(
                     resultSet.getLong("id"),
                     resultSet.getLong("user_id"),
-                    resultSet.getBytes("family_id"),
+                    toUuid(resultSet.getBytes("family_id")),
                     resultSet.getTimestamp("expires_at").toInstant(),
                     Optional.ofNullable(resultSet.getTimestamp("revoked_at"))
                             .map(Timestamp::toInstant)
@@ -66,6 +68,19 @@ public class AuthRepository {
                 "SELECT id, login_id, password_hash, nickname FROM users WHERE login_id = ?",
                 USER_MAPPER,
                 loginId);
+    }
+
+    /**
+     * `users.login_id` 비교 규칙(utf8mb4_unicode_ci)으로 같은 아이디면 같은 값을 준다. 대소문자·악센트·전각 표기를 바꿔
+     * 같은 계정의 아이디 한도를 새로 얻지 못하게 한다. 계정을 조회하지 않으므로 존재 여부와 관계없다.
+     */
+    public String loginIdCollationKey(String loginId) {
+        String weights = jdbcTemplate.queryForObject(
+                "SELECT HEX(WEIGHT_STRING(CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci))",
+                String.class,
+                loginId);
+        // 0209는 공백의 가중치. 이 콜레이션은 비교할 때 끝 공백을 무시한다(PAD SPACE).
+        return weights == null ? loginId : weights.replaceAll("(0209)+$", "");
     }
 
     public Optional<UserAccount> findUserById(long userId) {
@@ -108,10 +123,27 @@ public class AuthRepository {
                 tokenHash);
     }
 
+    /**
+     * family의 마지막 행. 회전은 새 행을 넣고 이전 행을 폐기하므로 family가 살아 있으면 마지막 행만 살아 있다.
+     * `idx_refresh_sessions_family`를 뒤에서 한 건만 읽어 회전 이력 길이와 관계없이 비용이 같다.
+     */
+    public Optional<RefreshSession> findLatestSessionInFamily(UUID familyId) {
+        return queryOne(
+                """
+                SELECT id, user_id, family_id, expires_at, revoked_at
+                FROM refresh_sessions
+                WHERE family_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                SESSION_MAPPER,
+                toBytes(familyId));
+    }
+
     public long createRefreshSession(
             long userId,
             byte[] tokenHash,
-            byte[] familyId,
+            UUID familyId,
             Instant issuedAt,
             Instant expiresAt) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -125,7 +157,7 @@ public class AuthRepository {
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, userId);
             statement.setBytes(2, tokenHash);
-            statement.setBytes(3, familyId);
+            statement.setBytes(3, toBytes(familyId));
             statement.setTimestamp(4, Timestamp.from(issuedAt));
             statement.setTimestamp(5, Timestamp.from(expiresAt));
             statement.setTimestamp(6, Timestamp.from(issuedAt));
@@ -148,7 +180,7 @@ public class AuthRepository {
                 sessionId) == 1;
     }
 
-    public void revokeRefreshFamily(byte[] familyId, Instant revokedAt) {
+    public void revokeRefreshFamily(UUID familyId, Instant revokedAt) {
         jdbcTemplate.update(
                 """
                 UPDATE refresh_sessions
@@ -156,7 +188,7 @@ public class AuthRepository {
                 WHERE family_id = ? AND revoked_at IS NULL
                 """,
                 Timestamp.from(revokedAt),
-                familyId);
+                toBytes(familyId));
     }
 
     public void revokeAllUserSessions(long userId, Instant revokedAt) {
@@ -168,6 +200,18 @@ public class AuthRepository {
                 """,
                 Timestamp.from(revokedAt),
                 userId);
+    }
+
+    private static byte[] toBytes(UUID uuid) {
+        return ByteBuffer.allocate(16)
+                .putLong(uuid.getMostSignificantBits())
+                .putLong(uuid.getLeastSignificantBits())
+                .array();
+    }
+
+    private static UUID toUuid(byte[] bytes) {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        return new UUID(buffer.getLong(), buffer.getLong());
     }
 
     private <T> Optional<T> queryOne(String sql, RowMapper<T> mapper, Object... args) {

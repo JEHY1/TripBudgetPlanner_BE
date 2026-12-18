@@ -34,7 +34,7 @@
 
 ### 2.2 인증과 권한
 
-- 공개 API를 제외한 모든 요청은 `Authorization: Bearer <accessToken>`을 사용한다. access token은 짧은 만료이며 FE는 메모리에 둔다.
+- 공개 API를 제외한 모든 요청은 `Authorization: Bearer <accessToken>`을 사용한다. access token은 짧은 만료이며 FE는 메모리에 둔다. 로그아웃하거나 폐기된 세션의 access token은 만료 전이라도 바로 `401`이다(결정 D27).
 - refresh token은 HTTPS의 `Secure; HttpOnly; SameSite` 쿠키로만 보낸다. 쿠키 refresh/logout 요청은 CSRF 방어와 명시적 CORS origin을 적용한다.
 - FE는 refresh 실패 시 원 요청을 한 번만 재시도하고, 다시 401이면 사용자 세션을 종료한다. POST 재시도는 아래 멱등성 규칙을 따른다.
 - BE는 사용자 ID를 body에서 받지 않는다. JWT principal에서 actor를 얻고, 해당 actor가 URL 리소스의 trip 소유자인지 검증한다.
@@ -165,6 +165,20 @@ UPLOADED/PROCESSING/REVIEW_REQUIRED/FAILED -> CANCELLED or EXPIRED
 ```
 
 - 운영 OCR 공급자는 Azure AI Document Intelligence `prebuilt-receipt`다(`contract-alignment.md` 결정 D24). 공급자는 서버 설정이며 이 계약의 요청·응답은 바뀌지 않는다.
+- `FAILED`의 원인은 `ocrErrorCode`로 구분한다(결정 D26). 모르는 코드는 서버 쪽 문제로 본다.
+
+  | 구분 | `ocrErrorCode` | 뜻 | 사용자 안내 |
+  |---|---|---|---|
+  | 사진 | `OCR_UNREADABLE` | 공급자가 이미지를 읽지 못함(흐림, 잘림, 손상, 크기) | 다시 찍거나 다른 사진 선택 |
+  | 사진 | `OCR_IMAGE_CONVERSION_FAILED` | 파일 손상 또는 화소 수 초과 | 다시 찍거나 다른 사진 선택 |
+  | 사진 | `OCR_UNSUPPORTED_IMAGE` | 공급자가 받지 않는 형식 | JPEG나 PNG로 다시 올리기 |
+  | 서버 | `OCR_PROVIDER_AUTH_FAILED` | 공급자 인증 실패(서버 설정) | 직접 입력. 운영자가 고칠 때까지 재시도는 소용없음 |
+  | 서버 | `OCR_RATE_LIMITED` | 공급자 호출 한도나 월 사용량 초과 | 직접 입력 또는 나중에 재시도 |
+  | 서버 | `OCR_PROVIDER_ERROR` | 공급자 장애, 통신 오류, 공급자 설정 오류 | 직접 입력 또는 나중에 재시도 |
+  | 서버 | `OCR_TIMEOUT` | 제한 시간 안에 응답 없음 | 재시도 또는 직접 입력 |
+  | 서버 | `OCR_INTERNAL_ERROR` | 서버 내부 오류 | 재시도 또는 직접 입력 |
+  | 서버 | `IMAGE_NOT_AVAILABLE` | 서버에 원본 이미지가 없음 | 같은 사진이라도 다시 올리기(재시도는 소용없음) |
+
 - OCR 결과는 후보값이다. `REVIEW_REQUIRED` 상태에서 사용자 확인 전에는 expense를 만들지 않는다.
 - 미확정 영수증은 업로드 후 7일에 `EXPIRED` 처리하고 원본 이미지 및 미확정 OCR 필드를 삭제한다.
 - 확정된 영수증 이미지의 기본 만료는 `confirmedAt + 30일`이다. 만료/사용자 이미지 삭제 후에는 receipt/expense 연결과 사용자가 확정한 소비 데이터는 보존한다.
