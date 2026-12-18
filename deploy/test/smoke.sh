@@ -76,7 +76,7 @@ random.seed(1)
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 for name, width, height in (("12mp", 4000, 3000), ("40mp", 7900, 5000)):
-    rows = [bytes(random.choices(range(200, 216), k=width * 3)) for _ in range(61)]
+    rows = [bytes(random.choices(range(168, 232), k=width * 3)) for _ in range(61)]
     with open(f"{sys.argv[1]}/{name}.ppm", "wb") as out:
         out.write(b"P6\n%d %d\n255\n" % (width, height))
         for y in range(height):
@@ -107,7 +107,7 @@ PY
     helpers+=($!)
     python3 deploy/test/memory-sampler.py "$slice" "$work/memory.json" &
     helpers+=($!)
-    docker run -d --rm --name smoke-s3 --network host --cgroup-parent system.slice adobe/s3mock:5.2.3 >/dev/null
+    docker run -d --rm --name smoke-s3 -p 9090:9090 --cgroup-parent system.slice adobe/s3mock:5.2.3 >/dev/null
     sudo mkdir "$slice/tools"
     echo $$ | sudo tee "$slice/tools/cgroup.procs" >/dev/null
     expect "메모리 상한(바이트)" "$(cat "$slice/memory.max")" $((${memory_limit%M} * 1024 * 1024))
