@@ -128,6 +128,13 @@ bucket_has() { if [[ $size == small ]]; then aws s3api head-object --bucket smok
 bucket_clear() {
     if [[ $size == small ]]; then aws s3 rm --only-show-errors --recursive --exclude '*' --include '*.gz' s3://smoke-bucket/db/; else rm "$FAKE_OCI_DIR"/db/*.gz; fi
 }
+bucket_get_latest() {
+    if [[ $size == small ]]; then
+        aws s3 cp --only-show-errors "s3://smoke-bucket/db/$(aws s3 ls s3://smoke-bucket/db/ | awk '/\.gz$/ { print $4 }' | sort | tail -n 1)" "$1"
+    else
+        cp "$(find "$FAKE_OCI_DIR/db" -name '*.gz' | sort | tail -n 1)" "$1"
+    fi
+}
 container() { docker inspect -f "$2" "tripbudgetplanner-$1-1"; }
 no_oom() {
     [[ $size == small ]] || return 0
@@ -171,7 +178,7 @@ deploy/dc.sh config --quiet
 expect "기본으로 켜지는 서비스" "$(deploy/dc.sh config --services | sort | xargs)" "backend web"
 
 expect "백엔드 메모리 상한" "$(deploy/dc.sh config --format json | jq -r .services.backend.mem_limit)" \
-    "$([[ $size == small ]] && echo 943718400 || echo 3221225472)"
+    "$([[ $size == small ]] && echo 1048576000 || echo 3221225472)"
 sed 's/^SERVER_SIZE=.*//; $aSERVER_SIZE=tiny' deploy/.env >"$work/tiny.env"
 refuses "모르는 SERVER_SIZE" env TINY="$work/tiny.env" bash -c 'source deploy/lib.sh; ENV_FILE=$TINY; dc config --quiet'
 
@@ -311,7 +318,7 @@ if [[ $size == small ]]; then
             done
             [[ $status == REVIEW_REQUIRED ]] || fail "$round 회차 업로드 $i 처리 결과: $(cat "$work/body")"
         done
-        ok "$round 회차: 동시 업로드 ${n}건과 백업"
+        ok "$round 회차: 동시 업로드 ${n}건과 백업. 메모리 최댓값(MiB) $(cat "$work/memory.json")"
     done
     expect "JPEG로 OCR에 보낸 횟수(WebP 변환 9, 원본 JPEG 9)" "$(grep -c "^jpeg" "$work/aws.log")" 18
     grep -q '^role 172.30.250.20$' "$work/aws.log"
@@ -429,6 +436,11 @@ checksums restore_check >"$work/restored"
 diff "$work/live" "$work/restored"
 grep -q '^users=[1-9]' "$work/restored"
 ok "테이블 $(wc -l <"$work/live")개의 내용이 원본과 같음"
+# 다른 서버로 옮길 때처럼 내려받은 파일에서 복원한다
+bucket_get_latest "$work/local.sql.gz"
+echo mysql/restore_local | deploy/restore-db.sh "$work/local.sql.gz" --database restore_local
+checksums restore_local | diff "$work/live" -
+ok "내려받은 파일에서 복원"
 sql tripbudgetplanner -e "UPDATE users SET nickname='damaged'; CREATE TABLE leftover (id INT PRIMARY KEY)"
 echo mysql/tripbudgetplanner | deploy/restore-db.sh latest --database tripbudgetplanner --overwrite
 deploy/deploy.sh be "$next"
