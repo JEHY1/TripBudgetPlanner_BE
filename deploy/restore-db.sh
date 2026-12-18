@@ -32,14 +32,12 @@ dump=$work/dump.sql.gz
 if [[ -f $source_name ]]; then
     cp -- "$source_name" "$dump"
 else
-    bucket=$(env_get BACKUP_BUCKET)
-    [[ -n $bucket ]] || die ".env에 BACKUP_BUCKET이 필요합니다."
+    read_backup_storage
     if [[ $source_name == latest ]]; then
-        source_name=$(oci os object list --auth instance_principal --bucket-name "$bucket" --prefix "db/$DB_NAME-" --all --output json \
-            | jq -r '[.data[]?.name] | sort | last // empty')
+        source_name=$(backup_list "db/$DB_NAME-" | cut -f 1 | sort | tail -n 1)
         [[ -n $source_name ]] || die "버킷에 $DB_NAME 백업이 없습니다."
     fi
-    oci os object get --auth instance_principal --bucket-name "$bucket" --name "$source_name" --file "$dump" >/dev/null
+    backup_get "$source_name" "$dump"
 fi
 # 대상을 건드리기 전에 백업이 온전한지 확인한다
 gzip -t "$dump" || die "백업 파일이 손상되었습니다."

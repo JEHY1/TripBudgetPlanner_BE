@@ -2,7 +2,7 @@
 
 Spring Boot 여행 예산 관리 프로젝트입니다.
 
-운영 서버를 만들고 배포하는 방법은 [배포 안내서](docs/배포_안내서.md)를 보세요(Oracle Cloud 무료 VM, Caddy, MySQL HeatWave, GitHub Actions).
+운영 서버를 만들고 배포하는 방법은 [배포 안내서](docs/배포_안내서.md)를 보세요(AWS 무료 플랜 또는 Oracle Cloud 무료 VM, Caddy, MySQL, GitHub Actions).
 
 ## 환경변수 설정
 

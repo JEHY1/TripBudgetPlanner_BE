@@ -49,12 +49,17 @@ jobs:
       - run: ./mvnw -B -ntp -DskipTests package
 
   deploy-smoke:
-    name: Deploy smoke (arm64)
+    name: Deploy smoke (arm64, ${{ matrix.size }})
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # default: Oracle 구성, small: 2GB 서버(AWS t4g.small) 구성을 메모리 제한 안에서 확인
+        size: [default, small]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: shellcheck -x deploy/*.sh deploy/test/*.sh
-      - run: deploy/test/smoke.sh
+      - run: deploy/test/smoke.sh ${{ matrix.size }}

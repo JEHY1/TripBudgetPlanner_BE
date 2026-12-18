@@ -25,10 +25,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,6 +49,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ReceiptService {
     static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+    /** 업로드 검증 때 메모리에 펼치는 최대 픽셀 수. 이보다 큰 이미지는 줄여 읽는다. */
+    private static final double DECODE_CHECK_PIXELS = 2_000_000;
+    private static final Object DECODE_LOCK = new Object();
     static final int POLL_AFTER_SECONDS = 2;
     static final Duration UNCONFIRMED_RETENTION = Duration.ofDays(7);
     static final Duration CONFIRMED_IMAGE_RETENTION = Duration.ofDays(30);
@@ -321,14 +328,32 @@ public class ReceiptService {
     }
 
     /** JPEG·PNG는 JDK 디코더로 확인한다. WebP는 JDK 디코더가 없어 시그니처만 확인한다. */
-    private static boolean decodable(String mimeType, byte[] bytes) {
+    static boolean decodable(String mimeType, byte[] bytes) {
         if ("image/webp".equals(mimeType)) {
             return true;
         }
-        try {
-            return ImageIO.read(new ByteArrayInputStream(bytes)) != null;
-        } catch (IOException | RuntimeException exception) {
-            return false;
+        // 파일은 10MB 이하여도 펼치면 수백 MB가 될 수 있다. 한 번에 한 장만, 줄을 건너뛰며 읽어 작은 서버에서도 메모리를 지킨다.
+        synchronized (DECODE_LOCK) {
+            ImageReader reader = null;
+            try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+                if (!readers.hasNext()) {
+                    return false;
+                }
+                reader = readers.next();
+                reader.setInput(input, true, true);
+                double pixels = (double) reader.getWidth(0) * reader.getHeight(0);
+                int step = Math.max(1, (int) Math.ceil(Math.sqrt(pixels / DECODE_CHECK_PIXELS)));
+                ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(step, step, 0, 0);
+                return reader.read(0, param) != null;
+            } catch (IOException | RuntimeException exception) {
+                return false;
+            } finally {
+                if (reader != null) {
+                    reader.dispose();
+                }
+            }
         }
     }
 

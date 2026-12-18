@@ -1,0 +1,33 @@
+# 메모리 2GB 서버(AWS t4g.small)용 덮어쓰기. .env에 SERVER_SIZE=small이 있으면 deploy/dc.sh와 배포 스크립트가 함께 읽는다.
+# 컨테이너 상한의 합은 약 1.45GB이고 나머지 약 400MB는 OS와 Docker 몫이다. 값을 바꾸면 deploy/test/smoke.sh small로 다시 잰다.
+services:
+  web:
+    mem_limit: 96m
+    environment:
+      GOMEMLIMIT: 72MiB
+
+  backend:
+    mem_limit: 1000m
+    environment:
+      # 이미지의 JAVA_TOOL_OPTIONS를 대신한다. 힙 상한을 고정하고 메모리를 적게 쓰는 GC를 쓴다.
+      # 힙 밖에는 JVM 자체, JPEG 디코더, 네트워크 버퍼가 더 필요하다. 스레드마다 큰 버퍼를 남겨 두지 않게 한다
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx480m -XX:+UseSerialGC -XX:ReservedCodeCacheSize=96m
+        -XX:MaxDirectMemorySize=64m -Djdk.nio.maxCachedBufferSize=262144
+        -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true
+      MALLOC_ARENA_MAX: "2"
+      # 동시에 들어온 업로드가 힙을 채우지 않게 큰 파일은 디스크에 받고 요청 스레드를 줄인다
+      SPRING_SERVLET_MULTIPART_FILE_SIZE_THRESHOLD: 256KB
+      SERVER_TOMCAT_THREADS_MAX: "40"
+
+  mysql:
+    mem_limit: 350m
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+      - --max-connections=30
+      - --temptable-max-ram=64M
+      # 복제와 시점 복구를 쓰지 않는다. 작은 디스크에 바이너리 로그를 쌓지 않는다
+      - --disable-log-bin

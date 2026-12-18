@@ -57,7 +57,8 @@ public class ReceiptOcrImageConverter {
         return new OcrImage(toJpeg(image, mimeType), JPEG, true);
     }
 
-    byte[] toJpeg(byte[] image, String mimeType) {
+    /** 큰 이미지는 한 장에 수백 MB를 쓰므로 한 번에 한 장만 변환한다. */
+    synchronized byte[] toJpeg(byte[] image, String mimeType) {
         if (image == null || image.length == 0) {
             throw new ReceiptOcrException(CONVERSION_FAILED);
         }
@@ -99,6 +100,9 @@ public class ReceiptOcrImageConverter {
 
     /** JPEG는 투명도가 없으므로 흰 배경에 합성한 RGB로 바꾼다(영수증 배경이 흰색). */
     private static BufferedImage flatten(BufferedImage source) {
+        if (source.getType() == BufferedImage.TYPE_3BYTE_BGR || source.getType() == BufferedImage.TYPE_INT_RGB) {
+            return source;
+        }
         BufferedImage rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = rgb.createGraphics();
         try {
