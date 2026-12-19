@@ -256,6 +256,7 @@ Content-Type: application/json
 - `reports`는 23:00 계산 snapshot이고 `notifications`는 “사용자에게 알림을 보여줄지”를 나타낸다. 사용자가 알림을 꺼도 리포트 기록은 남는다.
 - MVP type code: `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`.
 - 예산 알림 기준: `BUDGET_80_PERCENT`는 지출 ≥ 예산의 80%, `BUDGET_EXCEEDED`는 **지출 > 예산**(지출 = 예산이면 만들지 않음). 예산이 null 또는 0이면 예산 알림을 만들지 않는다.
+- 생성 시점(결정 D37): `DAILY_REPORT`는 매일 23:00, 나머지 세 종류는 지출 저장·예산 변경이 커밋된 직후 비동기로 만든다. 23:00에는 놓친 것만 만든다. 저장 직후 만든 알림은 리포트가 없어 `reportId`가 null이다.
 - 알림 payload는 versioned JSON의 수치/리소스 ID만 담고 영수증 OCR 원문, 파일 URL, access token은 담지 않는다. 표시용 문구는 사용자 데이터로부터 생성하되 FE는 type별 기본 문구/화면을 결정할 수 있다.
 
 알림 예시:
@@ -265,7 +266,7 @@ Content-Type: application/json
   "id": "991",
   "type": "BUDGET_80_PERCENT",
   "tripId": "12",
-  "reportId": "501",
+  "reportId": null,
   "dedupeKey": "trip:12:budget:v4:threshold:80",
   "title": "여행 예산의 80%를 사용했어요",
   "body": "현재 사용액 240,000원 · 예산 300,000원",
@@ -287,8 +288,11 @@ Content-Type: application/json
 - 일일 리포트: `trip:{tripId}:daily-report:{YYYY-MM-DD}` — trip/현지 기준일마다 하나.
 - 예산 80%/100%: `trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100}` — 예산 버전마다 임계 유형별 한 번. 소비가 감소했다가 다시 올라와도 같은 버전에서는 재알림하지 않는다. 현재 예산이 수정되어 `budgetVersion`이 증가하면 새 임계 사이클로 판단한다.
 - 당일 권장액 초과: `trip:{tripId}:daily-target:{YYYY-MM-DD}` — 여행/현지 일자마다 한 번.
-- `budgetVersion`은 전체 `trip.data_version`이 아니라 **예산 값 변경 때만 증가하는 버전**이다. 예산 수정 직후 이미 임계값을 넘은 경우 다음 집계에서 새 버전 알림을 만들 수 있다.
-- report 생성과 해당 인앱 알림 insert는 한 DB transaction 또는 outbox transaction으로 묶는다. push 전송은 인앱 row commit 이후 비동기로 한다.
+- `budgetVersion`은 전체 `trip.data_version`이 아니라 **예산 값 변경 때만 증가하는 버전**이다. 예산 수정으로 이미 임계값을 넘었으면 수정 직후 새 버전 알림을 만든다(결정 D37).
+- 80%와 100%를 한 번에 넘으면 `BUDGET_EXCEEDED` 하나만 만들고, 같은 버전에서 초과를 알린 뒤에는 `BUDGET_80_PERCENT`를 만들지 않는다. 초과 알림을 끈 사용자에게는 80% 알림을 만든다.
+- 당일 권장액은 지출 날짜가 Asia/Seoul 오늘이고 오늘이 여행 기간 안일 때만 저장 직후 판정한다. 예산 알림은 여행 시작 전·종료 후 지출에도 만든다.
+- 저장 직후 판정은 지출·예산 트랜잭션이 커밋된 뒤 별도 트랜잭션에서 한다. 롤백된 저장은 판정하지 않고, 판정이나 푸시 실패는 저장 결과를 바꾸지 않는다. 멱등 replay는 다시 판정하지 않는다.
+- report 생성과 `DAILY_REPORT` 알림 insert는 한 DB transaction으로 묶는다. push 전송은 인앱 row commit 이후 비동기로 한다.
 - 동일 dedupe key 충돌은 정상 중복으로 취급해 기존 notification을 반환/유지하고 Job을 실패 처리하지 않는다.
 
 ### 6.3 알림 설정

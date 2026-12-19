@@ -440,6 +440,8 @@ paths:
         The first non-null `budget` on a trip whose `initialBudget` is null also
         fixes `initialBudget`; later changes never modify it. Per-place planned
         costs are saved via `PUT /trips/{tripId}/places/{tripPlaceId}/budget`.
+        Changing the `budget` value starts a new alert cycle and may create a
+        budget notification right after the save (see `NotificationType`).
         Errors: 400 `VALIDATION_ERROR`, `INVALID_BUDGET`, `INVALID_IF_MATCH`;
         409 `TRIP_COMPLETED`.
       parameters:
@@ -1909,12 +1911,23 @@ components:
       type: string
       enum: [DAILY_REPORT, BUDGET_80_PERCENT, BUDGET_EXCEEDED, DAILY_TARGET_EXCEEDED]
       description: |
-        Created by the 23:00 Asia/Seoul daily report (only when the budget is
-        a positive amount for the budget types). `BUDGET_80_PERCENT`: spent ≥
-        80% of the current budget. `BUDGET_EXCEEDED`: spent > budget (strictly
-        greater; spent equal to the budget does not trigger it).
+        `DAILY_REPORT` is created by the 23:00 Asia/Seoul daily report. The
+        other three are created asynchronously right after the change that
+        crosses the threshold is committed, so they may appear in
+        `GET /notifications` shortly after the save response. The 23:00 job
+        only adds the ones that were missed (decision D37).
+        `BUDGET_80_PERCENT`: spent ≥ 80% of the current budget.
+        `BUDGET_EXCEEDED`: spent > budget (strictly greater; spent equal to
+        the budget does not trigger it). Both need a positive budget and are
+        checked when an expense is created (including receipt confirmation),
+        its amount is raised or its date is moved to today, and when the trip
+        budget value changes. If the spending is already over the budget only
+        `BUDGET_EXCEEDED` is created, and `BUDGET_80_PERCENT` no longer
+        follows for the same budget version (unless the user disabled
+        `BUDGET_EXCEEDED`).
         `DAILY_TARGET_EXCEEDED`: today's spending > the daily recommended
-        amount (which includes today).
+        amount (which includes today). Checked on save only for expenses dated
+        today (Asia/Seoul), and only while today is inside the trip period.
     Notification:
       type: object
       required: [id, type, tripId, reportId, dedupeKey, title, body, payloadVersion, payload, createdAt, readAt]
@@ -1922,7 +1935,11 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         type: { $ref: '#/components/schemas/NotificationType' }
         tripId: { $ref: '#/components/schemas/NullableId' }
-        reportId: { $ref: '#/components/schemas/NullableId' }
+        reportId:
+          description: |
+            The daily report that created this notification. Null for budget
+            and daily target alerts created right after a save.
+          $ref: '#/components/schemas/NullableId'
         dedupeKey:
           type: string
           description: |
@@ -2015,7 +2032,9 @@ components:
         notificationId: { $ref: '#/components/schemas/Id' }
         type: { $ref: '#/components/schemas/NotificationType' }
         tripId: { $ref: '#/components/schemas/NullableId' }
-        reportId: { $ref: '#/components/schemas/NullableId' }
+        reportId:
+          description: Always present; null for alerts created right after a save.
+          $ref: '#/components/schemas/NullableId'
         title: { type: string }
         body: { type: string }
     IdempotencyOperation:

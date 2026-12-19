@@ -130,6 +130,11 @@ public class NotificationRepository {
         return OptionalLong.of(keys.getKey().longValue());
     }
 
+    public boolean existsByDedupeKey(String dedupeKey) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM notifications WHERE dedupe_key = ?)", Boolean.class, dedupeKey));
+    }
+
     public Optional<NotificationPreferenceRecord> findPreferences(long userId) {
         return jdbcTemplate.query(
                         """

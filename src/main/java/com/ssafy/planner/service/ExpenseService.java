@@ -34,16 +34,19 @@ public class ExpenseService {
     private final ExpenseRepository repository;
     private final TripAccess tripAccess;
     private final TripIdempotencyStore idempotencyStore;
+    private final BudgetAlertService budgetAlertService;
     private final Clock clock;
 
     ExpenseService(
             ExpenseRepository repository,
             TripAccess tripAccess,
             TripIdempotencyStore idempotencyStore,
+            BudgetAlertService budgetAlertService,
             Clock clock) {
         this.repository = repository;
         this.tripAccess = tripAccess;
         this.idempotencyStore = idempotencyStore;
+        this.budgetAlertService = budgetAlertService;
         this.clock = clock;
     }
 
@@ -114,7 +117,7 @@ public class ExpenseService {
     /**
      * 이미 잠근 쓰기 가능한 여행에 소비를 만든다. 미래 날짜와 장소 소속을 검사한다.
      * 영수증 확정도 같은 규칙으로 소비를 만들고 확인한 상호를 `merchantName`으로 넘긴다(직접 만든 소비는 null).
-     * 빈 상호는 null로 저장한다.
+     * 빈 상호는 null로 저장한다. 커밋되면 예산 알림을 판정한다.
      */
     public ExpenseRecord insertValidated(TripRecord trip, ExpenseInput input, String merchantName) {
         requireNotFuture(input.spentOn());
@@ -129,6 +132,7 @@ public class ExpenseService {
                 input.spentOn(),
                 input.memo(),
                 clock.instant());
+        budgetAlertService.expenseIncreased(trip.id(), input.spentOn());
         return repository.findActive(trip.id(), id, false)
                 .orElseThrow(() -> new IllegalStateException("Created expense was not readable."));
     }
@@ -184,6 +188,10 @@ public class ExpenseService {
                 tripId, expenseId, expectedVersion, tripPlaceId, placeName, category, amount, spentOn, memo, now)
                 != 1) {
             throw ApiException.preconditionFailed();
+        }
+        // 금액을 줄이거나 메모만 고치면 새로 기준을 넘을 수 없다. 날짜를 오늘로 옮기면 오늘 사용액이 는다.
+        if (amount > current.amount() || (!spentOn.equals(current.spentOn()) && spentOn.equals(tripAccess.today()))) {
+            budgetAlertService.expenseIncreased(tripId, spentOn);
         }
         return toResponse(repository.findActive(tripId, expenseId, false).orElseThrow());
     }
