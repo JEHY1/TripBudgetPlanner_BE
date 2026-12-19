@@ -74,8 +74,9 @@ db_client() {
     shift 2
     # compose의 mysql 컨테이너는 호스트에 포트를 열지 않으므로 그 네트워크로 들어간다
     [[ $DB_HOST == mysql ]] && network=tripbudgetplanner_db
+    # init: 없으면 PID 1인 mysqldump가 종료 신호를 무시해, 백업을 멈춰도 DB 잠금을 쥔 채 남는다
     # log-driver none: 덤프 내용이 컨테이너 로그 파일에 남지 않게 한다
-    docker run --rm -i --log-driver none --network "$network" \
+    docker run --rm -i --init --log-driver none --network "$network" \
         -v "$config:/run/client.cnf:ro" "$DB_CLIENT_IMAGE" \
         "$program" --defaults-extra-file=/run/client.cnf "$@"
 }

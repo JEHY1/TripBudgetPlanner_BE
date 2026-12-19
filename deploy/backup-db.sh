@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 운영 DB를 일관된 스냅샷으로 덤프해 Object Storage(OCI 또는 AWS S3)에 올리고 보관 기간이 지난 백업을 지운다.
 # systemd timer(deploy/systemd/tbp-db-backup.timer)가 매일 실행한다. 인증은 VM에 붙인 권한(instance principal, IAM 역할)이라 키 파일이 없다.
+# deploy.sh도 새 backend로 바꾸기 직전에 부른다. 그때만 아래 둘을 쓴다.
+#   --skip-empty          테이블이 하나도 없으면 백업하지 않고 종료 코드 100으로 끝난다(빈 백업이 latest가 되지 않게)
+#   BACKUP_LOCK_WAIT=초   다른 백업이 끝나기를 기다리는 시간. 없으면 기다리지 않는다
 set -euo pipefail
 umask 077
 # shellcheck source=deploy/lib.sh
@@ -24,10 +27,20 @@ list_backups() {
 }
 
 exec 8>"$DEPLOY_DIR/.backup.lock"
-flock -n 8 || die "다른 백업이 진행 중입니다."
+flock -w "${BACKUP_LOCK_WAIT:-0}" 8 || die "다른 백업이 진행 중입니다."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 write_client_config "$work/client.cnf" "$user" "$password"
+
+if [[ ${1:-} == --skip-empty ]]; then
+    tables=$(db_client "$work/client.cnf" mysql --batch --skip-column-names "$DB_NAME" \
+        --execute "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()" </dev/null)
+    [[ $tables =~ ^[0-9]+$ ]] || die "DB의 상태를 확인하지 못했습니다."
+    if ((tables == 0)); then
+        say "테이블이 없는 DB라 백업하지 않습니다: $DB_NAME"
+        exit 100
+    fi
+fi
 
 name=$prefix$DB_NAME-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
 dump=$work/dump.sql.gz

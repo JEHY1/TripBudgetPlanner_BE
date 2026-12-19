@@ -16,9 +16,9 @@ size=${1:-default}
 
 work=$(mktemp -d)
 export FAKE_OCI_DIR=$work/bucket DB_ADMIN_USERNAME=root DB_ADMIN_PASSWORD='Root#1 "pa$s'
-mkdir -p "$work/bin" "$FAKE_OCI_DIR/db"
-install -m 0755 deploy/test/fake-oci.sh "$work/bin/oci"
-PATH=$work/bin:$PATH
+mkdir -p "$FAKE_OCI_DIR/db"
+# SSH 강제 명령의 기본 PATH에서도 찾는지 보려고 안내서의 설치 위치에 둔다
+sudo install -m 0755 deploy/test/fake-oci.sh /usr/local/bin/oci
 
 slice=/sys/fs/cgroup/tbp.slice
 memory_limit=1450M
@@ -152,6 +152,9 @@ bucket_get_latest() {
         cp "$(find "$FAKE_OCI_DIR/db" -name '*.gz' | sort | tail -n 1)" "$1"
     fi
 }
+backup_count() {
+    if [[ $size == small ]]; then aws s3 ls s3://smoke-bucket/db/ | grep -c '\.gz$' || true; else find "$FAKE_OCI_DIR/db" -name '*.gz' | wc -l; fi
+}
 container() { docker inspect -f "$2" "tripbudgetplanner-$1-1"; }
 no_oom() {
     [[ $size == small ]] || return 0
@@ -206,8 +209,10 @@ deploy/init-db.sh >/dev/null
 ok "init-db.sh를 다시 실행해도 성공"
 
 section "첫 배포"
-deploy/deploy.sh be "$good"
+deploy/deploy.sh be "$good" | tee "$work/deploy.out"
+grep -q "DB가 비어 있어 백업하지 않았습니다" "$work/deploy.out"
 deploy/deploy.sh fe "$good"
+expect "빈 DB의 첫 배포가 만든 백업" "$(backup_count)" 0
 # Caddy 내부 인증기관(localhost용)을 믿게 해 이후 확인은 인증서 검증까지 한다
 docker cp tripbudgetplanner-web-1:/data/caddy/pki/authorities/local/root.crt "$work/ca.crt"
 export CURL_CA_BUNDLE=$work/ca.crt
@@ -390,9 +395,48 @@ refuses "빈 SSH 명령" env SSH_ORIGINAL_COMMAND= deploy/deploy.sh --ssh fe
 )
 # deploy.sh가 안 쓰는 태그를 지우므로 쓰기 직전에 붙인다
 docker tag smoke-fe:next "$fe:$next"
-docker tag smoke-be:next "$be:$next"
 SSH_ORIGINAL_COMMAND="fe $next" deploy/deploy.sh --ssh fe
-SSH_ORIGINAL_COMMAND="deploy/deploy.sh be $next" deploy/deploy.sh --ssh be
+
+section "배포 직전 백업"
+before=$(backup_count)
+expect "fe 배포는 백업하지 않음(부하 시험의 백업만 있음)" "$before" "$([[ $size == small ]] && echo 3 || echo 0)"
+deploy/deploy.sh be "$good" | tee "$work/deploy.out"
+grep -q "이미 실행 중인 버전이라 DB를 백업하지 않습니다" "$work/deploy.out"
+expect "같은 SHA 재배포 뒤 백업 수" "$(backup_count)" "$before"
+docker tag smoke-be:next "$be:$next"
+backend_state() { container backend '{{.Id}} {{.State.StartedAt}} {{.Config.Image}}'; cat deploy/.tags.env; }
+# 공개 Actions 로그로 나가는 출력에 백업 상세가 없는지 본다
+no_details() {
+    if grep -E 'smoke-bucket|no-such-bucket|/tripbudgetplanner-[0-9]|\.sql\.gz|Access denied|Traceback' "$1"; then fail "배포 출력에 백업 상세가 보임"; fi
+    ok "배포 출력에 백업 상세 없음"
+}
+state=$(backend_state)
+cp deploy/.env "$work/env"
+sed -i 's/^BACKUP_BUCKET=.*/BACKUP_BUCKET=no-such-bucket/' deploy/.env
+refuses "버킷 오류로 백업 실패" deploy/deploy.sh be "$next"
+grep -q "DB 백업에 실패해 배포를 멈췄습니다.*\.deploy\.log" "$work/refused"
+no_details "$work/refused"
+grep -q "배포 전 백업 실패" deploy/.deploy.log
+expect "백업 실패 뒤 backend" "$(backend_state)" "$state"
+cp "$work/env" deploy/.env
+(
+    exec 6>deploy/.backup.lock
+    flock 6
+    refuses "수동 백업은 기다리지 않음" timeout 10 deploy/backup-db.sh
+    grep -q "다른 백업이 진행 중입니다" "$work/refused"
+    refuses "기다려도 안 끝나는 백업" env DEPLOY_BACKUP_LOCK_WAIT=2 deploy/deploy.sh be "$next" 6>&-
+    grep -q "다른 백업이 진행 중입니다" deploy/.deploy.log
+    refuses "백업 시간 초과" env DEPLOY_BACKUP_TIMEOUT=2 deploy/deploy.sh be "$next" 6>&-
+    grep -q "종료 코드 124" deploy/.deploy.log
+)
+expect "잠금과 시간 초과 뒤 backend" "$(backend_state)" "$state"
+expect "실패한 배포가 만든 백업" "$(backup_count)" "$before"
+sed -i 's/^BACKUP_BUCKET=.*/BACKUP_BUCKET=/' deploy/.env
+SSH_ORIGINAL_COMMAND="deploy/deploy.sh be $next" deploy/deploy.sh --ssh be | tee "$work/deploy.out"
+grep -q "^::warning::DB를 백업하지 않고 배포합니다" "$work/deploy.out"
+expect "BACKUP_BUCKET이 없을 때 배포한 이미지" "$(container backend '{{.Config.Image}}')" "$be:$next"
+expect "BACKUP_BUCKET이 없을 때 백업 수" "$(backup_count)" "$before"
+cp "$work/env" deploy/.env
 expect "영수증 이미지 보존" "$(code "${auth[@]}" "$base/api/v1/trips/$trip/receipts/$receipt/image")" 200
 
 section "SSH 배포"
@@ -401,7 +445,12 @@ ssh_dir=$work/ssh
 mkdir -m 700 "$ssh_dir"
 ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/host"
 ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/client"
-echo "command=\"$PWD/deploy/deploy.sh --ssh fe\",restrict $(cat "$ssh_dir/client.pub")" >"$ssh_dir/authorized_keys"
+ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/client-be"
+# BE 키의 앞부분은 가짜 저장소 주소다. PATH는 넘기지 않아 oci, aws를 sshd가 준 PATH에서 찾아야 한다
+{
+    echo "command=\"$PWD/deploy/deploy.sh --ssh fe\",restrict $(cat "$ssh_dir/client.pub")"
+    echo "command=\"FAKE_OCI_DIR=$FAKE_OCI_DIR AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL:-} AWS_EC2_METADATA_SERVICE_ENDPOINT=${AWS_EC2_METADATA_SERVICE_ENDPOINT:-} CURL_CA_BUNDLE=$CURL_CA_BUNDLE $PWD/deploy/deploy.sh --ssh be\",restrict $(cat "$ssh_dir/client-be.pub")"
+} >"$ssh_dir/authorized_keys"
 sed "s/AllowUsers deploy/AllowUsers $USER/; s/^Port 22$/Port 2200/" deploy/sshd/60-tbp-deploy.conf >"$ssh_dir/sshd_config"
 sudo mkdir -p /run/sshd
 # StrictModes: 임시 폴더(/tmp)는 소유자 검사를 통과하지 못한다
@@ -409,16 +458,40 @@ sudo /usr/sbin/sshd -f "$ssh_dir/sshd_config" -h "$ssh_dir/host" \
     -o UsePAM=yes -o StrictModes=no -o "AuthorizedKeysFile=$ssh_dir/authorized_keys" -o PidFile=none
 echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$ssh_dir/host.pub")" >"$ssh_dir/known_hosts"
 echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$ssh_dir/client.pub")" >"$ssh_dir/wrong_hosts"
+remote_key=client remote_prefix=()
 remote() {
     local hosts=$1
     shift
-    ssh -i "$ssh_dir/client" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+    "${remote_prefix[@]}" ssh -i "$ssh_dir/$remote_key" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
         -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/$hosts" "$USER@127.0.0.1" "$@"
 }
 remote known_hosts "fe $next"
 refuses "SSH로 다른 명령" remote known_hosts "cat $PWD/deploy/.env"
 refuses "SSH로 셸 열기" remote known_hosts
 refuses "호스트 키가 다른 서버" remote wrong_hosts "fe $next"
+
+# 다른 백업이 끝나기를 기다리는 동안 접속이 끊겨도 VM에서 백업과 배포를 끝까지 한다
+docker tag "$be:$next" "$be:$good"
+before=$(backup_count)
+exec 6>deploy/.backup.lock
+flock 6
+remote_key=client-be
+remote_prefix=(timeout --signal=KILL 15)
+remote known_hosts "be $good" </dev/null >"$work/cut.out" 2>&1 6>&- && fail "끊긴 접속이 성공으로 끝남"
+remote_key=client remote_prefix=()
+grep -q "DB를 백업합니다" "$work/cut.out"
+expect "접속이 끊긴 뒤 기다리는 동안 backend" "$(container backend '{{.Config.Image}}')" "$be:$next"
+flock -n deploy/.deploy.lock true && fail "접속이 끊기자 배포가 멈춤"
+exec 6>&-
+flock -w 300 deploy/.deploy.lock true
+cat deploy/.deploy.log
+expect "접속이 끊긴 배포의 결과" "$(container backend '{{.Config.Image}} {{.State.Health.Status}}')" "$be:$good healthy"
+expect "다른 백업을 기다린 뒤 만든 백업" "$(backup_count)" $((before + 1))
+docker tag smoke-be:next "$be:$next"
+deploy/deploy.sh be "$next" | tee "$work/deploy.out"
+grep -q "DB 백업 완료" "$work/deploy.out"
+no_details "$work/deploy.out"
+expect "배포가 만든 백업" "$(backup_count)" $((before + 2))
 
 section "깨진 이미지와 되돌리기"
 docker tag smoke-be:broken "$be:$broken"
