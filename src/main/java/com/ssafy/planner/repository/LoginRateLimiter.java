@@ -79,6 +79,17 @@ public class LoginRateLimiter {
         resetBucket(attempt.login().scopeHash(), now);
     }
 
+    /** 탈퇴한 계정의 아이디 버킷을 지운다. IP 버킷은 다른 사용자와 함께 쓰므로 그대로 둔다. */
+    public void forgetLogin(String loginId) {
+        forget("login", loginId);
+    }
+
+    public void forget(String scope, String value) {
+        jdbcTemplate.update(
+                "DELETE FROM auth_login_rate_limits WHERE scope_hash = ?",
+                (Object) digests.rateLimitScopeHash(scope, value));
+    }
+
     private Bucket lockBucket(byte[] key, Instant now) {
         // INSERT IGNORE는 기존 행에 공유 잠금을 걸어 뒤따르는 FOR UPDATE끼리 교착할 수 있다.
         // ON DUPLICATE KEY UPDATE는 처음부터 배타 잠금을 잡는다.

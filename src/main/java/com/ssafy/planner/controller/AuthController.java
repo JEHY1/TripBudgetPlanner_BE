@@ -5,6 +5,7 @@ import com.ssafy.planner.dto.LoginRequest;
 import com.ssafy.planner.dto.LoginResponse;
 import com.ssafy.planner.dto.RegisterRequest;
 import com.ssafy.planner.dto.UpdateProfileRequest;
+import com.ssafy.planner.dto.WithdrawalRequest;
 import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.model.IssuedAccessToken;
 import com.ssafy.planner.model.LoginOutcome;
@@ -14,6 +15,7 @@ import com.ssafy.planner.security.AuthCookieFactory;
 import com.ssafy.planner.security.AuthPrincipal;
 import com.ssafy.planner.security.AuthRequestProtection;
 import com.ssafy.planner.security.ClientAddressResolver;
+import com.ssafy.planner.service.AccountWithdrawalService;
 import com.ssafy.planner.service.AuthService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,16 +35,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class AuthController {
     private final AuthService authService;
+    private final AccountWithdrawalService withdrawalService;
     private final AuthCookieFactory cookieFactory;
     private final AuthRequestProtection requestProtection;
     private final ClientAddressResolver clientAddressResolver;
 
     AuthController(
             AuthService authService,
+            AccountWithdrawalService withdrawalService,
             AuthCookieFactory cookieFactory,
             AuthRequestProtection requestProtection,
             ClientAddressResolver clientAddressResolver) {
         this.authService = authService;
+        this.withdrawalService = withdrawalService;
         this.cookieFactory = cookieFactory;
         this.requestProtection = requestProtection;
         this.clientAddressResolver = clientAddressResolver;
@@ -119,5 +124,16 @@ public class AuthController {
             throw ApiException.badRequest("INVALID_CURRENT_PASSWORD", "현재 비밀번호를 확인해 주세요.");
         }
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/users/me/withdrawal")
+    ResponseEntity<Void> withdraw(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody WithdrawalRequest request,
+            HttpServletRequest servletRequest) {
+        withdrawalService.withdraw(principal.userId(), request, clientAddressResolver.resolve(servletRequest));
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, cookieFactory.clear().toString())
+                .build();
     }
 }

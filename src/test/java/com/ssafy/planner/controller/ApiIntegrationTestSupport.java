@@ -84,6 +84,8 @@ abstract class ApiIntegrationTestSupport {
             jdbcTemplate.update("DELETE FROM notification_preferences WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM idempotency_operations WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM receipts WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM ai_summaries WHERE report_id IN "
+                    + "(SELECT id FROM reports WHERE trip_id IN (" + trips + "))");
             jdbcTemplate.update("DELETE FROM reports WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM expenses WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM trip_common_budgets WHERE trip_id IN (" + trips + ")");
