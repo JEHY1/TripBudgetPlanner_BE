@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.slf4j.Logger;
@@ -38,6 +40,7 @@ import tools.jackson.databind.ObjectMapper;
 public class WebPushDispatcher {
     private static final Logger LOGGER = LoggerFactory.getLogger(WebPushDispatcher.class);
     static final int PAYLOAD_VERSION = 1;
+    private static final long SEND_WAIT_POLL_MS = 50;
 
     private final WebPushDeliveryService deliveryService;
     private final PushSubscriptionCrypto crypto;
@@ -45,6 +48,8 @@ public class WebPushDispatcher {
     private final WebPushProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    /** 사용자 ID별 지금 발송 중인 건수. */
+    private final ConcurrentMap<Long, Integer> sending = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "web-push");
         thread.setDaemon(true);
@@ -128,11 +133,39 @@ public class WebPushDispatcher {
             return;
         }
         PushDeliveryTarget target = claimed.get();
+        sending.merge(target.userId(), 1, Integer::sum);
         try {
-            send(target, now);
+            // 발송 중으로 표시한 뒤 다시 읽는다. 탈퇴가 먼저 커밋됐으면 여기서 멈추고, 나중이면 탈퇴가 이 발송을 기다린다.
+            Optional<PushDeliveryTarget> current = deliveryService.reload(deliveryId);
+            if (current.isPresent()) {
+                send(current.get(), now);
+            }
         } catch (RuntimeException exception) {
             LOGGER.error("Web push delivery {} failed: {}", deliveryId, exception.getClass().getName());
             retryOrFail(target, null, "INTERNAL_ERROR", null, clock.instant());
+        } finally {
+            sending.computeIfPresent(target.userId(), (user, count) -> count == 1 ? null : count - 1);
+        }
+    }
+
+    /**
+     * 이 서버가 이 사용자에게 보내는 중인 푸시가 끝날 때까지 기다린다. 사용자의 delivery를 지우고 커밋한 뒤 부르면
+     * 돌아온 다음에는 이 서버에서 푸시가 나가지 않는다. 발송 한 건의 최대 시간을 넘기면 기다리지 않는다.
+     */
+    void awaitSendsTo(long userId) {
+        long deadline = System.nanoTime()
+                + properties.connectTimeout().plus(properties.requestTimeout()).plusSeconds(5).toNanos();
+        while (sending.containsKey(userId)) {
+            if (System.nanoTime() > deadline) {
+                LOGGER.warn("Web push sends did not finish in time after account withdrawal");
+                return;
+            }
+            try {
+                Thread.sleep(SEND_WAIT_POLL_MS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 

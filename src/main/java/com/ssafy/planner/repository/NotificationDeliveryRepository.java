@@ -83,7 +83,7 @@ public class NotificationDeliveryRepository {
     public Optional<PushDeliveryTarget> findTarget(long id) {
         return jdbcTemplate.query(
                         """
-                        SELECT d.id, d.attempt_count, d.push_subscription_id,
+                        SELECT d.id, n.user_id, d.attempt_count, d.push_subscription_id,
                                s.endpoint_enc, s.p256dh_enc, s.auth_enc,
                                n.id AS notification_id, n.type, n.trip_id, n.report_id, n.title, n.body,
                                n.created_at AS notification_created_at
@@ -94,6 +94,7 @@ public class NotificationDeliveryRepository {
                         """,
                         (rs, row) -> new PushDeliveryTarget(
                                 rs.getLong("id"),
+                                rs.getLong("user_id"),
                                 rs.getInt("attempt_count"),
                                 nullableLong(rs, "push_subscription_id"),
                                 rs.getBytes("endpoint_enc"),

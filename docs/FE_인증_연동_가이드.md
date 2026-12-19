@@ -24,6 +24,7 @@
 | GET | `/users/me` | access token | `200`, 현재 사용자 |
 | PATCH | `/users/me` | access token | `200`, 갱신된 사용자 |
 | PATCH | `/users/me/password` | access token | `204`; 모든 세션 폐기(쓰던 access token도 바로 401) |
+| POST | `/users/me/withdrawal` | access token | `204`; 계정과 모든 데이터 삭제, refresh 쿠키 만료 |
 
 ### 회원가입
 
@@ -132,6 +133,18 @@ Content-Type: application/json
 ```
 
 비밀번호 변경 성공 후 서버는 사용자의 모든 세션을 폐기한다. 이 요청에 쓴 것을 포함해 기존 access token은 바로 `401`이 되므로 FE는 성공 응답을 받으면 현재 access token 및 사용자 상태를 제거하고 재로그인을 요구한다.
+
+### 회원 탈퇴
+
+```http
+POST /api/v1/users/me/withdrawal
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{ "currentPassword": "현재 비밀번호" }
+```
+
+즉시 처리되며 되돌릴 수 없다(결정 D38). 성공하면 `204`와 만료된 refresh 쿠키를 받고, 모든 기기의 access token과 refresh token이 바로 `401`이 된다. 틀린 비밀번호는 `400 INVALID_CURRENT_PASSWORD`다. 실패 횟수는 로그인 실패와 함께 세며, 한도를 넘으면 `429 RATE_LIMITED`와 `Retry-After`가 오고 그동안 로그인도 막힌다. 같은 로그인 ID로 다시 가입할 수 있지만 이전 데이터와 이어지지 않는다. 화면 문구와 오류별 안내는 [`contract-alignment.md`](<./contract-alignment.md>) 13장 33번을 따른다.
 
 ## 3. 브라우저 요청 설정
 

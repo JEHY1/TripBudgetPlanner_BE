@@ -66,6 +66,7 @@ Idempotency-Key는 중복 실행 시 새 리소스/작업을 만들 수 있는 �
 | GET | `/users/me` | 필요 | 현재 사용자 프로필 조회 |
 | PATCH | `/users/me` | 필요 | 닉네임 등 수정 |
 | PATCH | `/users/me/password` | 필요 | 비밀번호 변경 |
+| POST | `/users/me/withdrawal` | 필요 | 회원 탈퇴(현재 비밀번호 확인, 즉시 물리 삭제, 결정 D38) |
 
 ### 2.1 예시
 

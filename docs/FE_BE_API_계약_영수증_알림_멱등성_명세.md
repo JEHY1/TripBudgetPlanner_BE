@@ -398,7 +398,7 @@ Idempotency-Key는 `POST` 중 중복 요청이 새 리소스/외부 작업을 �
 - Unique `(user_id, operation_scope, key_digest)`; `IN_PROGRESS` 중복은 row lock/unique insert 경합으로 serialize한다.
 - 완료된 operation의 원 응답 replay 정보는 `completed_at + 90일`까지 보존한다. 저장이 필요한 response envelope는 at-rest 암호화하고, token/cookie, receipt bytes, 불필요한 개인정보는 넣지 않는다.
 - 90일 뒤 response envelope를 제거하되, **결과 리소스가 존재하는 동안** key digest·fingerprint·상태·resource type/id만 tombstone으로 유지한다. 이후 같은 요청은 재실행하지 않고 `409 IDEMPOTENCY_RESULT_EXPIRED`와 resource reference를 반환한다.
-- 연결 리소스가 삭제된 operation 또는 리소스가 없는 최종 실패는 `completed_at + 365일`까지 compact tombstone을 보존한 뒤 제거한다. 계정 삭제 시 법적/회계 보존 의무가 없으면 user scope 기록도 동일한 삭제 정책을 적용한다.
+- 연결 리소스가 삭제된 operation 또는 리소스가 없는 최종 실패는 `completed_at + 365일`까지 compact tombstone을 보존한 뒤 제거한다. 회원 탈퇴는 예외다. 그 사용자의 operation과 tombstone을 탈퇴와 함께 바로 지운다(결정 D38).
 - key를 재사용하려고 서버 기록을 지우지 않는다. 보존 기간 후에도 클라이언트는 예전 키를 다시 쓰지 않고 새 사용자 의도에는 새 UUID를 만든다.
 - Spring Batch/notification의 자연 dedupe key는 별도 제약으로 보존한다. 사용자 Idempotency-Key를 Batch 키로 재활용하지 않는다.
 
@@ -495,7 +495,7 @@ Authorization: Bearer ...
 다음은 구현 전에 제품/보안 담당자가 확인하고 OpenAPI/설정에 확정값을 반영한다. 기본안은 위 계약이다.
 
 - 배포 도메인/프론트 방식에서 HttpOnly refresh cookie와 CSRF 방어가 가능한지
-- OTP/email 계정 복구와 계정 삭제 시 idempotency tombstone/receipt metadata 보존 의무
+- OTP/email 계정 복구 (계정 삭제 때는 idempotency tombstone과 receipt metadata를 보존하지 않고 지운다: 결정 D38)
 - OCR 비용, 보안 계약, 비-KRW 영수증 환산 UX (공급자는 Azure로 확정, 결정 D24. 운영 전 개인정보 처리방침에 Microsoft 처리 위탁과 최대 24시간 보관을 반영)
 - 웹 푸시 제공자, 지원 브라우저와 provider retry 보장
 - 90일 full replay/365일 tombstone을 넘어서는 법무·회계 보존 요구

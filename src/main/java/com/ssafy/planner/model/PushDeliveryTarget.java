@@ -7,6 +7,7 @@ import java.time.Instant;
  */
 public record PushDeliveryTarget(
         long deliveryId,
+        long userId,
         int attemptCount,
         Long subscriptionId,
         byte[] endpointEnc,

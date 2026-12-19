@@ -48,6 +48,12 @@ public class WebPushDeliveryService {
         return deliveries.findTarget(deliveryId);
     }
 
+    /** 가져간 delivery를 발송 직전에 다시 읽는다. 그 사이 탈퇴로 지워졌으면 빈 값. */
+    @Transactional(readOnly = true)
+    public Optional<PushDeliveryTarget> reload(long deliveryId) {
+        return deliveries.findTarget(deliveryId);
+    }
+
     @Transactional
     public void recordSent(PushDeliveryTarget target, int statusCode, String messageId, Instant now) {
         deliveries.markSent(target.deliveryId(), statusCode, messageId, now);

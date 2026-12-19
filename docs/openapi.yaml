@@ -3,7 +3,8 @@ info:
   title: EnjoyTrip API
   version: 1.0.0
   description: |
-    Design-first contract for the agreed `/api/v1` API. Authentication, user,
+    Design-first contract for the agreed `/api/v1` API. Authentication, user
+    (including account withdrawal),
     region, trip (including soft delete), trip-place, attraction read, budget,
     expense, report, receipt, notification, web push subscription, and
     idempotency lookup operations are implemented. Admin batch APIs are out of
@@ -234,6 +235,62 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /users/me/withdrawal:
+    post:
+      tags: [Authentication]
+      summary: Delete the account and all of its data (irreversible)
+      description: |
+        Decision D38. Takes effect immediately; there is no grace period and no undo. Deleted: the account,
+        every session, trips (including soft-deleted ones) with places, budgets, expenses, reports, receipts and
+        OCR results, notifications, notification preferences, push subscriptions, and stored idempotency
+        responses. Receipt images are removed from storage right after the commit, normally within a few minutes,
+        and retried until they are gone. Database backups keep the data until they expire (14 days by default).
+
+        On 204 every access token and refresh token of the user, on all devices, is rejected with 401, the refresh
+        cookie is expired, and no further push is sent by the server. The same `loginId` can be registered again;
+        it becomes a new account without any of the old data.
+
+        The current password is required. Wrong passwords count toward the same limits as failed logins (decision
+        D25): 5 per 15 minutes for the account, shared with `/auth/login`. The operation is POST because a DELETE
+        request body has no defined semantics (RFC 9110) and the password must not go into a URL or header.
+        `Idempotency-Key` is not used: repeating the request after success returns 401. Any 4xx or 5xx response
+        means nothing was deleted, except a 401 received because the account is already gone. The response can
+        take up to about 20 seconds while a push in progress finishes; use a client timeout of at least 30 seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword]
+              properties:
+                currentPassword: { type: string, format: password, maxLength: 256 }
+      responses:
+        '204':
+          description: Account deleted; refresh cookie expired
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: Expires the refresh cookie.
+        '400':
+          description: VALIDATION_ERROR (missing or blank password) or INVALID_CURRENT_PASSWORD
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: UNAUTHORIZED; the token is expired or revoked, or the account was already deleted
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: |
+            RATE_LIMITED. Too many wrong passwords, counted together with failed logins. Until `Retry-After`
+            elapses even the correct password is refused, both here and at `/auth/login`.
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds to wait }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /trips:
     get:
       tags: [Trips]
