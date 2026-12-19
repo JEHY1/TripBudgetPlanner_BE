@@ -186,6 +186,25 @@ class AttractionInitialLoaderIntegrationTest {
     }
 
     @Test
+    void pendingRegionBackfillRunsOnStartEvenWhenAlreadyLoaded() {
+        SERVER.handler(pages(prefix, type, request -> null));
+        assertEquals(Decision.RAN, loader.loadIfNeeded().decision());
+        jdbcTemplate.update("INSERT INTO attraction_sync_state (source, scope_key, updated_at)"
+                + " VALUES (?, 'regionBackfill:12', NOW())", source);
+        SERVER.handler(pages(prefix, type, request -> request.params().containsKey("lDongRegnCd")
+                ? Response.json(TourApiMockServer.okBody(1, 2, 1, TourApiMockServer.item(prefix + "M", type, "목포", "12", "1")))
+                : null));
+
+        Outcome outcome = loader.loadIfNeeded();
+
+        assertEquals(Decision.RAN, outcome.decision());
+        assertEquals(AttractionSyncResult.Status.COMPLETED, outcome.result().status());
+        assertEquals(3, outcome.result().apiCalls(), "지역 목록, 지역 다시 받기, 증분 한 번씩");
+        assertEquals(4, countActiveByType(type));
+        assertEquals(Decision.ALREADY_LOADED, loader.loadIfNeeded().decision());
+    }
+
+    @Test
     void localSeedRowsDoNotCountAsData() {
         long regionId = jdbcTemplate.queryForObject("SELECT id FROM regions WHERE ldong_regn_code = '11'", Long.class);
         Timestamp now = Timestamp.from(Instant.now());

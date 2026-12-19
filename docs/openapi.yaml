@@ -691,7 +691,8 @@ paths:
       summary: List regions for selection
       description: |
         Flat list sorted by numeric `code`, then `id`. Hierarchy is expressed by
-        `parentId` (null for the 17 top-level TourAPI areas). Clients must use
+        `parentId` (null for the 16 top-level areas; Gwangju and Jeonnam
+        are the single region `전남광주통합특별시`, decision D35). Clients must use
         the returned `id` values, not fixed numbers.
       responses:
         '200':

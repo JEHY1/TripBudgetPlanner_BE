@@ -1,6 +1,7 @@
 package com.ssafy.planner.model;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 관광정보 동기화 한 번의 결과. 부분 실패나 호출 한도로 끝나지 못한 범위가 있으면 COMPLETED가 아니다.
@@ -9,7 +10,9 @@ public record AttractionSyncResult(
         long runId,
         Status status,
         int apiCalls,
-        List<ScopeResult> scopes) {
+        List<ScopeResult> scopes,
+        /* 지역을 찾지 못해 건너뛴 관광지 수. 키는 법정동 시도 코드이고, 코드가 없는 항목은 "(none)"이다. */
+        Map<String, Integer> unmappedRegions) {
 
     public enum Status {
         /** 서비스 키가 없거나 스케줄이 꺼져 있어 실행하지 않음. */

@@ -67,7 +67,12 @@ public class HttpTourApiClient implements TourApiClient {
         params.put("numOfRows", Integer.toString(query.numOfRows()));
         params.put("pageNo", Integer.toString(query.pageNo()));
         params.put("arrange", query.arrange());
-        params.put("contentTypeId", query.contentTypeId());
+        if (query.contentTypeId() != null) {
+            params.put("contentTypeId", query.contentTypeId());
+        }
+        if (query.lDongRegnCd() != null) {
+            params.put("lDongRegnCd", query.lDongRegnCd());
+        }
         if (query.modifiedDate() != null) {
             params.put("modifiedtime", query.modifiedDate());
         }

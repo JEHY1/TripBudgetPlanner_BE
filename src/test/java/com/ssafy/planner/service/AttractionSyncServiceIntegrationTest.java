@@ -25,8 +25,11 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -386,6 +389,132 @@ class AttractionSyncServiceIntegrationTest {
 
         assertEquals(0, result.deactivatedCount());
         assertEquals(Boolean.TRUE, attraction(prefix + "B").get("is_active"));
+    }
+
+    /** 광주·전남(12)과 세종(36110)은 옛 코드(29, 46, 36)로 와도 같은 지역에 저장하고, 못 찾은 코드는 요약에 경고로 남긴다. */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void mergedAndLegacyRegionCodesShareARegionAndUnknownCodesAreReported(CapturedOutput output) {
+        List<String> codes = List.of("12", "29", "46", "36110", "36", "99", "99", "");
+        properties.setPageSize(10);
+        SERVER.handler(request -> {
+            if ("ldongCode2".equals(request.operation())) {
+                return Response.json(TourApiMockServer.okBody(1, 100, 3, "[{\"code\": \"12\", \"name\": \"전남광주통합특별시\"},"
+                        + "{\"code\": \"29\", \"name\": \"광주광역시\"}, {\"code\": \"36110\", \"name\": \"세종특별자치시\"}]"));
+            }
+            if (request.params().containsKey("modifiedtime")) {
+                return Response.json(TourApiMockServer.okBody(1, 10, 0, null));
+            }
+            List<String> items = new java.util.ArrayList<>();
+            for (int i = 0; i < codes.size(); i++) {
+                items.add(item(prefix + i, "장소" + i, codes.get(i), "1"));
+            }
+            return Response.json(TourApiMockServer.okBody(1, 10, codes.size(), items.toString()));
+        });
+
+        AttractionSyncResult result;
+        try {
+            result = syncService.syncAll();
+        } finally {
+            properties.setPageSize(2);
+        }
+
+        assertEquals(AttractionSyncResult.Status.COMPLETED, result.status());
+        for (int i = 0; i < 5; i++) {
+            assertEquals(regionIdByCode(i < 3 ? "38" : "8"), ((Number) attraction(prefix + i).get("region_id")).longValue());
+        }
+        assertEquals("전남광주통합특별시", jdbcTemplate.queryForObject(
+                "SELECT name FROM regions WHERE code = '38'", String.class));
+        assertEquals(3, result.skipCount());
+        assertEquals(Map.of("99", 2, "(none)", 1), result.unmappedRegions());
+        assertTrue(output.getAll().contains("skipped 3 attractions whose region code is not mapped: {(none)=1, 99=2}"));
+        assertFalse(output.getAll().contains("is not mapped to a region"));
+    }
+
+    /** 적재를 마친 뒤의 지역 다시 받기: 한도에서 멈춰도 이어서 끝내고, 관광타입 커서와 다른 관광지는 건드리지 않는다. */
+    @Test
+    void regionBackfillResumesWithinTheCallBudgetAndRunsOnce() {
+        String today = LocalDate.now(clock).format(DateTimeFormatter.BASIC_ISO_DATE);
+        properties.setDeactivationMaxRatio(1.0);
+        jdbcTemplate.update("INSERT INTO attractions (external_content_id, external_content_type, region_id, name, is_active,"
+                + " synced_at, created_at, updated_at) VALUES (?, ?, ?, '기존', TRUE, '2020-01-01', '2020-01-01', '2020-01-01')",
+                prefix + "OLD", TEST_TYPE, regionIdByCode("1"));
+        insertState("contentType:" + TEST_TYPE, "INCR:" + today + ":1:" + today, "2026-01-01");
+        insertState("regionBackfill:12", null, null);
+        properties.setMaxCallsPerRun(2);
+        SERVER.handler(route(this::regionBackfillPages));
+
+        AttractionSyncResult first = syncService.syncAll();
+
+        assertEquals(2, first.apiCalls());
+        assertEquals(AttractionSyncResult.Status.PARTIAL, first.status());
+        assertEquals("regionBackfill:12", first.scopes().get(0).scopeKey());
+        assertEquals(ScopeStatus.INCOMPLETE, first.scopes().get(0).status());
+        assertEquals("FULL:" + today + ":2", cursor("regionBackfill:12"));
+
+        properties.setMaxCallsPerRun(50);
+        SERVER.requests().clear();
+        AttractionSyncResult second = syncService.syncAll();
+
+        assertEquals(AttractionSyncResult.Status.COMPLETED, second.status());
+        assertEquals(0, second.deactivatedCount());
+        List<Request> backfill = SERVER.requests().stream().filter(r -> r.params().containsKey("lDongRegnCd")).toList();
+        assertEquals(1, backfill.size());
+        assertEquals("2", backfill.get(0).params().get("pageNo"));
+        assertEquals("12", backfill.get(0).params().get("lDongRegnCd"));
+        assertEquals("1", backfill.get(0).params().get("showflag"));
+        assertFalse(backfill.get(0).params().containsKey("contentTypeId"));
+        for (String id : List.of("A", "B", "C")) {
+            assertEquals(regionIdByCode("38"), ((Number) attraction(prefix + id).get("region_id")).longValue());
+        }
+        assertEquals(0, count(prefix + "OTHER"), "동기화 대상이 아닌 관광타입은 저장하지 않는다");
+        assertEquals(Boolean.TRUE, attraction(prefix + "OLD").get("is_active"));
+        assertEquals("INCR:" + today + ":1:" + today, cursor("contentType:" + TEST_TYPE));
+
+        SERVER.requests().clear();
+        assertEquals(1, syncService.syncAll().scopes().size());
+        assertTrue(SERVER.requests().stream().noneMatch(r -> r.params().containsKey("lDongRegnCd")));
+    }
+
+    /** 첫 적재가 진행 중일 때: 새로 채운 관광지는 이어지는 전체 스캔 끝의 비활성화 대상이 아니다. */
+    @Test
+    void regionBackfillDuringTheFirstLoadIsNotDeactivatedWhenTheScanEnds() {
+        properties.setDeactivationMaxRatio(1.0);
+        String started = LocalDate.now(clock).minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE);
+        insertState("contentType:" + TEST_TYPE, "FULL:" + started + ":2", null);
+        insertState("regionBackfill:12", null, null);
+        SERVER.handler(route(this::regionBackfillPages));
+
+        AttractionSyncResult result = syncService.syncAll();
+
+        assertEquals(AttractionSyncResult.Status.COMPLETED, result.status());
+        assertEquals(0, result.deactivatedCount());
+        assertEquals(4, activeCount());
+    }
+
+    /** 지역 12는 2페이지(대상 유형 3건과 다른 유형 1건), 관광타입 전체 스캔은 마지막 2페이지 1건, 증분은 빈 응답. */
+    private Response regionBackfillPages(Request request) {
+        if (request.params().containsKey("modifiedtime")) {
+            return Response.json(TourApiMockServer.okBody(1, 2, 0, null));
+        }
+        if (!request.params().containsKey("lDongRegnCd")) {
+            return Response.json(TourApiMockServer.okBody(2, 2, 3, item(prefix + "SEOUL", "서울", "11", "1")));
+        }
+        return "1".equals(request.params().get("pageNo"))
+                ? Response.json(TourApiMockServer.okBody(1, 2, 4,
+                        "[" + item(prefix + "A", "목포", "12", "1") + "," + item(prefix + "B", "광주 북구", "12", "1") + "]"))
+                : Response.json(TourApiMockServer.okBody(2, 2, 4, "[" + item(prefix + "C", "여수", "12", "1") + ","
+                        + TourApiMockServer.item(prefix + "OTHER", "zz", "다른 유형", "12", "1") + "]"));
+    }
+
+    private void insertState(String scopeKey, String cursor, String lastSuccessAt) {
+        jdbcTemplate.update("INSERT INTO attraction_sync_state (source, scope_key, last_modified_cursor, last_success_at,"
+                + " updated_at) VALUES (?, ?, ?, ?, NOW())", source, scopeKey, cursor, lastSuccessAt);
+    }
+
+    private String cursor(String scopeKey) {
+        return jdbcTemplate.queryForObject("SELECT last_modified_cursor FROM attraction_sync_state"
+                + " WHERE source = ? AND scope_key = ?", String.class, source, scopeKey);
     }
 
     private long activeCount() {

@@ -17,6 +17,9 @@ public class AttractionSyncRepository {
     /** local 프로필 선택 시드(`db/local-seed/local_attractions.sql`)의 콘텐츠 ID 접두사. TourAPI 데이터가 아니다. */
     public static final String LOCAL_SEED_ID_PREFIX = "LOCAL-SEED-";
 
+    /** 한 지역만 다시 받는 범위 키의 접두사. 뒤에 법정동 시도 코드가 붙는다(V10). */
+    public static final String REGION_BACKFILL_PREFIX = "regionBackfill:";
+
     private final JdbcTemplate jdbcTemplate;
 
     AttractionSyncRepository(JdbcTemplate jdbcTemplate) {
@@ -172,6 +175,14 @@ public class AttractionSyncRepository {
                 "SELECT scope_key FROM attraction_sync_state WHERE source = ? AND last_success_at IS NULL"
                         + " AND scope_key IN (" + placeholders(scopeKeys.size()) + ") ORDER BY scope_key",
                 String.class, args(List.of(source), scopeKeys));
+    }
+
+    /** migration이 다시 받으라고 표시했지만 아직 끝나지 않은 지역의 범위 키(결정 D35). */
+    public List<String> pendingRegionBackfills(String source) {
+        return jdbcTemplate.queryForList(
+                "SELECT scope_key FROM attraction_sync_state WHERE source = ? AND last_success_at IS NULL"
+                        + " AND scope_key LIKE ? ORDER BY scope_key",
+                String.class, source, REGION_BACKFILL_PREFIX + "%");
     }
 
     /** 주어진 관광타입의 활성 관광지 수를 지역 이름별로 센다(진행 로그용). */
