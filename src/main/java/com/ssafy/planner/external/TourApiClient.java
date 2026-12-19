@@ -14,11 +14,24 @@ public interface TourApiClient {
     TourApiPage fetchSyncPage(SyncPageQuery query);
 
     /**
+     * @param contentTypeId 관광타입. null이면 모든 유형
      * @param modifiedDate 수정일(yyyyMMdd). null이면 수정일 조건 없음
      * @param showflag "1"이면 표출 콘텐츠만, null이면 표출·비표출 모두
      * @param arrange 정렬(A=제목순, C=수정일순, D=생성일순)
+     * @param lDongRegnCd 법정동 시도 코드. null이면 전국
      */
-    record SyncPageQuery(String contentTypeId, String modifiedDate, String showflag, String arrange, int pageNo, int numOfRows) {
+    record SyncPageQuery(
+            String contentTypeId,
+            String modifiedDate,
+            String showflag,
+            String arrange,
+            int pageNo,
+            int numOfRows,
+            String lDongRegnCd) {
+        public SyncPageQuery(
+                String contentTypeId, String modifiedDate, String showflag, String arrange, int pageNo, int numOfRows) {
+            this(contentTypeId, modifiedDate, showflag, arrange, pageNo, numOfRows, null);
+        }
     }
 
     record TourApiRegion(String code, String name) {

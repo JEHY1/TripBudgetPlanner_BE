@@ -6,6 +6,7 @@ import com.ssafy.planner.repository.AttractionSyncRepository;
 
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Component;
  *       커서, 호출 한도, 재시도, 잠금(인스턴스 안 중복 실행 방지 + 범위 행 `FOR UPDATE`·커서 비교)이 모두 같다.</li>
  *   <li>{@link ApplicationReadyEvent} 뒤 별도 데몬 스레드에서 돌아 기동을 막지 않는다.</li>
  *   <li>실행 조건: 동기화 대상 관광타입의 관광지가 하나도 없거나(local 시드 행 제외), 최초 적재를 시작했지만 한 번도
- *       끝내지 못한 범위(`last_success_at` 없음)가 있을 때. 뒤 조건 덕분에 적재가 중간에 멈춰 행이 일부만 들어가도
+ *       끝내지 못한 범위(`last_success_at` 없음, 지역 다시 받기 포함)가 있을 때. 뒤 조건 덕분에 적재가 중간에 멈춰 행이 일부만 들어가도
  *       다음 시작에서 이어서 한다(02:00 실행도 같은 커서를 이어 받는다).</li>
  *   <li>키가 없거나 호출이 실패해도 경고 로그만 남기고 서버는 계속 동작한다. 키는 로그에 남기지 않는다.</li>
  * </ul>
@@ -49,7 +50,7 @@ public class AttractionInitialLoader {
         DISABLED,
         /** 서비스 키가 없어 호출하지 않음. */
         NO_SERVICE_KEY,
-        /** 이미 관광지가 있고 모든 범위가 한 번 이상 끝까지 동기화됨. */
+        /** 이미 관광지가 있고 다시 받을 지역이 없으며 모든 범위가 한 번 이상 끝까지 동기화됨. */
         ALREADY_LOADED,
         /** 02:00 동기화 등 같은 인스턴스의 다른 동기화가 실행 중이라 건너뜀. */
         LOCKED,
@@ -86,7 +87,8 @@ public class AttractionInitialLoader {
             List<String> contentTypeIds = properties.getContentTypeIds().stream().map(String::strip).toList();
             List<String> scopeKeys = contentTypeIds.stream().map(AttractionSyncService::scopeKey).toList();
             long existing = repository.countSyncedAttractions(contentTypeIds);
-            List<String> unfinished = repository.scopesNeverCompleted(properties.getSource(), scopeKeys);
+            List<String> unfinished = new ArrayList<>(repository.pendingRegionBackfills(properties.getSource()));
+            unfinished.addAll(repository.scopesNeverCompleted(properties.getSource(), scopeKeys));
             if (existing > 0 && unfinished.isEmpty()) {
                 LOGGER.info("Attraction initial load skipped: {} attractions already loaded", existing);
                 return new Outcome(Decision.ALREADY_LOADED, null);

@@ -31,6 +31,23 @@ confirmed receipts to their linked expenses. It does not change `version` or
 `updated_at`. The previous application version keeps working with the column,
 but expenses it confirms after V9 runs get no merchant name snapshot.
 
+## V10 contents
+
+`V10__merge_gwangju_jeonnam_region.sql` changes data only (no DDL), so MySQL
+applies it in one transaction. It repoints `trips`, `attractions`, and child
+regions from 광주광역시 (`code` 5) to the 전라남도 row (`code` 38), deletes the
+unreferenced 광주 row, and turns the 전라남도 row into `전남광주통합특별시` with
+`ldong_regn_code` 12. 세종 (`code` 8) changes from 36 to 36110. There are now 16
+top-level regions. Trip `data_version` and `updated_at` do not change. If an
+attraction load has ever started, it also inserts `regionBackfill:12` and
+`regionBackfill:36110` rows into `attraction_sync_state`, which the next sync
+consumes once.
+
+The previous application version runs on the migrated data and maps the new
+codes, but it ignores pending backfill rows and skips old codes. After V10 the
+database no longer records which trips had chosen 광주 rather than 전남; only the
+pre-deployment backup has that.
+
 ## V1 delta
 
 The checked-in V1 actively creates `reports` and `ai_summaries` (they are not
