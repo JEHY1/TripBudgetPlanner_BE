@@ -203,7 +203,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 리포트 summary 응답은 `asOf`(기본값 Asia/Seoul 오늘), `currency`(`KRW`), `initialBudget`, `currentBudget`, `spentTotal`, `remaining`, `spentRate`, `initialBudgetDiff`(`spentTotal - initialBudget`), `today`(`{ date, amount, count, byCategory[] }`), `byCategory[]`(`{ category, amount, count }`), `byPlace[]`(`{ tripPlaceId, commonCostType, name, amount, count }`), `byDay[]`(`{ date, outsideTrip, amount, count }`; 여행 기간의 모든 날짜 + 기간 외 1행), `remainingDays`(`asOf` 당일부터 `endDate`까지 양끝 포함), `dailyRecommendedAmount`를 포함한다. 각 그룹의 합은 `spentTotal`과 같다. `dailyRecommendedAmount = floor(max(currentBudget - spentTotal, 0) / remainingDays)`, 예산 미정 또는 `remainingDays = 0`이면 null. 원장 기반 집계가 기준 데이터이며 저장된 23시 스냅샷(`numericSnapshot`, summary와 같은 구조)은 발송 시점의 기록으로 별도 조회한다.
 
-MVP 알림 채널은 인앱이다. 웹 푸시는 보조 채널로, 사용자가 `webPushEnabled`를 켜고 브라우저 구독을 등록한 경우에만 보낸다(`GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`). 토글을 끌 때는 `unsubscribe()` → 구독 DELETE(404면 계속) → `webPushEnabled: false` 저장 순서이고, 로그아웃은 앞의 두 단계만 한다(결정 D22). notification type, dedupe key, 읽음 처리, push delivery 재시도, cursor 목록 규칙은 상세 계약 문서를 따른다.
+일일 리포트 알림은 매일 23:00, 예산 80%·초과와 오늘 권장액 초과 알림은 지출 저장 직후 만든다(결정 D37). MVP 알림 채널은 인앱이다. 웹 푸시는 보조 채널로, 사용자가 `webPushEnabled`를 켜고 브라우저 구독을 등록한 경우에만 보낸다(`GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`). 토글을 끌 때는 `unsubscribe()` → 구독 DELETE(404면 계속) → `webPushEnabled: false` 저장 순서이고, 로그아웃은 앞의 두 단계만 한다(결정 D22). notification type, dedupe key, 읽음 처리, push delivery 재시도, cursor 목록 규칙은 상세 계약 문서를 따른다.
 
 ## 6. 영수증 업로드/OCR
 

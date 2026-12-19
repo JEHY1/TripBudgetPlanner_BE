@@ -29,16 +29,19 @@ public class BudgetService {
     private final BudgetRepository budgetRepository;
     private final TripRepository tripRepository;
     private final TripAccess tripAccess;
+    private final BudgetAlertService budgetAlertService;
     private final Clock clock;
 
     BudgetService(
             BudgetRepository budgetRepository,
             TripRepository tripRepository,
             TripAccess tripAccess,
+            BudgetAlertService budgetAlertService,
             Clock clock) {
         this.budgetRepository = budgetRepository;
         this.tripRepository = tripRepository;
         this.tripAccess = tripAccess;
+        this.budgetAlertService = budgetAlertService;
         this.clock = clock;
     }
 
@@ -76,6 +79,9 @@ public class BudgetService {
         }
         if (changed) {
             tripRepository.bumpTripVersion(tripId, userId, now);
+        }
+        if (budgetChanged) {
+            budgetAlertService.budgetChanged(tripId);
         }
         return summarize(tripAccess.reload(userId, tripId));
     }

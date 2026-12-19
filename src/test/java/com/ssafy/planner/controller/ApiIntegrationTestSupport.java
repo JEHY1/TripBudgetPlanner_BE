@@ -4,6 +4,7 @@ import com.ssafy.planner.model.UserAccount;
 import com.ssafy.planner.repository.AuthRepository;
 import com.ssafy.planner.security.JwtService;
 import com.ssafy.planner.security.SecretDigests;
+import com.ssafy.planner.service.BudgetAlertService;
 
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -11,12 +12,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -41,6 +47,9 @@ abstract class ApiIntegrationTestSupport {
     @Autowired
     private SecretDigests secretDigests;
 
+    @Autowired
+    private BudgetAlertService budgetAlertService;
+
     protected long userId;
     protected long otherUserId;
     protected String bearer;
@@ -64,7 +73,8 @@ abstract class ApiIntegrationTestSupport {
     }
 
     @AfterEach
-    void cleanUp() {
+    void cleanUp() throws Exception {
+        awaitBudgetAlerts();
         for (long id : new long[] {userId, otherUserId}) {
             String trips = "SELECT id FROM trips WHERE user_id = " + id;
             jdbcTemplate.update("DELETE FROM notification_deliveries WHERE notification_id IN "
@@ -82,6 +92,18 @@ abstract class ApiIntegrationTestSupport {
             jdbcTemplate.update("DELETE FROM refresh_sessions WHERE user_id = ? ORDER BY id", id);
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);
         }
+    }
+
+    /** 지금까지 커밋된 저장의 예산 알림 판정이 모두 끝날 때까지 기다린다(모든 작업 스레드가 장벽에 모이면 끝난 것). */
+    protected void awaitBudgetAlerts() throws Exception {
+        ThreadPoolExecutor executor =
+                (ThreadPoolExecutor) ReflectionTestUtils.getField(budgetAlertService, "executor");
+        CyclicBarrier barrier = new CyclicBarrier(executor.getMaximumPoolSize());
+        Future<?> last = null;
+        for (int i = 0; i < barrier.getParties(); i++) {
+            last = executor.submit(() -> barrier.await(20, TimeUnit.SECONDS));
+        }
+        last.get(30, TimeUnit.SECONDS);
     }
 
     protected long insertUser() {

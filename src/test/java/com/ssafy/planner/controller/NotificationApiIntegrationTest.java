@@ -61,10 +61,12 @@ class NotificationApiIntegrationTest extends ApiIntegrationTestSupport {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"budget\":40000,\"commonCosts\":{\"transport\":null,\"lodging\":null,\"etc\":null}}"))
                 .andExpect(status().isOk());
+        awaitBudgetAlerts();
         dailyReportService.generateFor(tripId, today().plusDays(1));
-        assertEquals(1L, count(tripId, "trip:" + tripId + ":budget:v1:threshold:80"));
+        // 80%와 100%를 함께 넘었으면 초과 알림 하나만 만든다(D37).
+        assertEquals(0L, count(tripId, "trip:" + tripId + ":budget:v1:threshold:80"));
         assertEquals(1L, count(tripId, "trip:" + tripId + ":budget:v1:threshold:100"));
-        assertEquals(7, types(tripId).size());
+        assertEquals(6, types(tripId).size());
     }
 
     @Test

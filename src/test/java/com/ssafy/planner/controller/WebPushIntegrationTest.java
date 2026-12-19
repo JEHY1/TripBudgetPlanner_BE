@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -340,6 +341,33 @@ class WebPushIntegrationTest extends ApiIntegrationTestSupport {
         mockMvc.perform(get("/api/v1/notifications").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(Long.toString(notificationId)));
+    }
+
+    @Test
+    void savingExpensePushesOneBudgetExceededAlertWithoutReport() throws Exception {
+        register(bearer, PUSH_SERVICE.newSubscription());
+        enableWebPush(bearer, true);
+        // 어제 지출이라 오늘 권장액은 판정하지 않는다. 80%와 100%를 한 번에 넘는다.
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tripPlaceId\":null,\"category\":\"food\",\"amount\":60000,\"spentOn\":\""
+                                + today().minusDays(1) + "\"}"))
+                .andExpect(status().isCreated());
+        awaitBudgetAlerts();
+
+        long notificationId = jdbcTemplate.queryForObject(
+                "SELECT id FROM notifications WHERE trip_id = ?", Long.class, tripId);
+        await(() -> "SENT".equals(deliveryStatus(notificationId)));
+        assertEquals(1, PUSH_SERVICE.requests().size());
+        Map<String, Object> message = JsonPath.read(PUSH_SERVICE.decrypt(PUSH_SERVICE.requests().get(0)), "$");
+        assertEquals("BUDGET_EXCEEDED", message.get("type"));
+        assertEquals(Long.toString(tripId), message.get("tripId"));
+        assertTrue(message.containsKey("reportId"), "required by WebPushMessage");
+        assertNull(message.get("reportId"));
     }
 
     @Test

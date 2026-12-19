@@ -21,7 +21,8 @@ import tools.jackson.databind.ObjectMapper;
  * 23:00 Asia/Seoul 일일 리포트 스냅샷 생성(FR-RPT-01, FR-RPT-05).
  * 대상은 삭제·완료되지 않았고 기준일이 현재 여행 기간 안인 여행이다. 여행 행을 잠근 뒤
  * 같은 날짜의 daily 리포트가 이미 있으면 다시 만들지 않는다(재실행 멱등).
- * 리포트와 인앱 알림은 같은 트랜잭션에서 저장한다.
+ * 리포트와 인앱 알림은 같은 트랜잭션에서 저장한다. 예산·권장액 알림은 지출 저장 직후 만들고
+ * ({@link BudgetAlertService}) 여기서는 놓친 것만 만든다.
  */
 @Service
 public class DailyReportService {

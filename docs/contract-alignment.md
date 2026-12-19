@@ -247,6 +247,24 @@
 |---|---|---|---|
 | D36 | 배포 직전 DB 백업 | 자동 배포를 켜면 merge가 곧 migration 적용이 되므로 `deploy.sh be <SHA>`가 **새 이미지를 받은 뒤 컨테이너를 바꾸기 전에 DB를 백업**한다. D30의 매일 1회 백업에 더하는 것이다. 백업이 실패하거나 15분을 넘기면 배포를 멈추고 실행 중인 서비스는 바꾸지 않는다. `BACKUP_BUCKET`이 없으면 백업을 켜지 않은 기존 설치가 막히지 않게 경고만 내고 계속한다. 테이블이 없는 DB(첫 배포)는 빈 백업이 `latest`가 되지 않게 건너뛴다. 같은 SHA가 이미 실행 중이거나 FE 배포면 백업하지 않는다. migration이 있는지는 따로 판별하지 않고 BE 버전이 바뀔 때마다 백업한다. 다른 백업이 진행 중이면 배포만 최대 5분 기다리고, 수동과 타이머 실행은 전처럼 바로 실패한다. Actions 로그가 공개되므로 백업 출력은 VM의 `deploy/.deploy.log`에만 남긴다. Release의 배포 제한 시간은 40분에서 60분으로 늘린다. 자동 배포는 `deploy/` 파일을 바꾸지 않으므로 merge 뒤 VM에서 `git pull --ff-only`를 한 번 해야 새 `deploy.sh`가 쓰인다. API·DB 변경 없음 | `docs/배포_안내서.md` 8~10장, A10, A11, `deploy/deploy.sh`, `deploy/backup-db.sh`, `.github/workflows/release.yml` |
 
+### 11.16 예산 알림 시점 (2026-12-20)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D37 | 예산 알림 시점 | `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 밤 11시가 아니라 **지출 저장 직후 바로** 만들고 웹 푸시로 보낸다(소유자 결정). `DAILY_REPORT`는 매일 23:00 그대로다. 세부 동작은 아래 "예산 알림 즉시 판정" 참고 | openapi `NotificationType`·`Notification.reportId`·예산 PUT, 계약 문서 6.1·6.2, 데이터 모델 3.5·4.2, 요구사항 FR-RPT-04, API 초안 |
+
+**예산 알림 즉시 판정(D37)**
+
+1. 판정 시점: 지출 생성, 영수증 확정으로 생긴 지출, 지출 수정(금액이 늘거나 날짜를 오늘로 옮긴 경우), 전체 예산 값 변경. 삭제, 금액 감소, 메모·유형·장소만 바꾼 수정, 장소별·공통 비용 계획 변경은 새로 기준을 넘길 수 없어 판정하지 않는다. 지출을 일괄 저장하거나 동기화하는 API는 없다.
+2. 예산 변경: 예산을 줄여 이미 기준을 넘었으면 **바로 알린다**. 예산 값이 바뀌면 `budgetVersion`이 올라 새 임계 사이클이 되는 기존 규칙(계약 6.2)을 그대로 쓰며, 미루면 다음에 적은 작은 지출이나 밤 11시에 뒤늦게 알림이 와서 원인을 알기 어렵다. 예산을 늘렸는데도 80% 이상이면 같은 규칙으로 새 버전에서 한 번 알린다. 예산 변경으로는 오늘 권장액을 판정하지 않는다(오늘 쓴 돈이 늘지 않았다).
+3. 계산: 리포트와 같은 `ReportCalculator` 결과와 같은 판정 코드를 쓴다(D7, D12). 오늘 권장액은 **지출 날짜가 저장 시점의 오늘(Asia/Seoul)** 일 때만 판정한다. 과거 지출은 권장액을 낮추더라도 즉시 알림을 만들지 않고, 미래 지출은 저장되지 않는다(D6).
+4. 여행 시작 전·종료 후: 총예산은 여행 전체 기준이고 기간 밖 지출도 합계에 들어가므로 80%·초과는 시작 전과 종료 후에도 알린다. 오늘 권장액은 오늘이 여행 기간 안일 때만 판정한다. 완료·삭제된 여행은 판정하지 않는다.
+5. 80%와 100%를 한 번에 넘으면 **초과 알림 하나만** 만든다. 같은 예산 버전에서 초과를 알린 뒤 지출이 줄어도 80% 알림을 다시 보내지 않는다. 초과 알림을 끄고 80%만 켠 사용자에게는 80% 알림을 보낸다. 23:00에도 같은 규칙을 쓴다. 예산 알림과 오늘 권장액 알림은 뜻이 달라 함께 올 수 있다.
+6. 실행: 저장 트랜잭션이 커밋된 뒤 별도 스레드의 새 트랜잭션에서 여행 행을 잠그고 원장을 다시 집계한다. 저장이 롤백되면 판정하지 않고, 판정·푸시가 실패하거나 늦어도 저장 응답은 그대로다. 동시에 저장한 지출과 23:00 배치는 여행 행 잠금으로 차례로 판정하고 dedupe key unique가 최종 중복 방지자다. 멱등 replay는 다시 판정하지 않는다.
+7. 23:00 배치는 안전망이다. 여행 기간 안에서 판정이 실패했거나 커밋 직후 서버가 꺼져 놓친 알림만 만든다. 그날 최종 상태로 판정하므로 과거 지출이나 예산·일정 변경 때문에 오늘 사용액이 권장액을 넘게 된 경우도 이때 만든다(기존 동작). 여행 기간 밖에서 놓친 알림은 다음 지출 저장 때 만든다.
+8. `reportId`: 저장 직후 만든 알림은 리포트가 없어 null이다. DB(`notifications.report_id` nullable), `Notification.reportId`, `WebPushMessage.reportId`는 이미 null을 허용하므로 migration이 없다.
+9. 배포 전 알림: dedupe key가 그대로라 이미 알린 여행은 다시 알리지 않는다. 80%를 넘었지만 아직 알림이 없는 여행은 배포 뒤 첫 지출 저장 때 한 번 알린다.
+
 **일정 변경 시 동작(D4)**
 
 1. `status`는 새 일정과 Asia/Seoul 오늘로 다시 계산한다. 진행 중 여행의 시작일을 미래로 옮기면 다시 `PLANNING`이 된다.
@@ -286,7 +304,7 @@
 
 **반영 완료**(알림 PR, migration 없음)
 
-- `GET /notifications`(opaque cursor), `GET /notifications/{id}`, `PATCH /notifications/{id}/read`, `GET/PUT /users/me/notification-preferences`(J1): 23:00 일일 리포트와 같은 트랜잭션에서 `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 dedupe key로 한 번만 생성. 삭제된 여행은 리포트 대상에서 빠지므로 알림도 만들지 않음
+- `GET /notifications`(opaque cursor), `GET /notifications/{id}`, `PATCH /notifications/{id}/read`, `GET/PUT /users/me/notification-preferences`(J1): 23:00 일일 리포트와 같은 트랜잭션에서 `DAILY_REPORT`, `BUDGET_80_PERCENT`, `BUDGET_EXCEEDED`, `DAILY_TARGET_EXCEEDED`를 dedupe key로 한 번만 생성(뒤의 세 종류는 이후 결정 D37로 지출 저장 직후 생성, 아래). 삭제된 여행은 리포트 대상에서 빠지므로 알림도 만들지 않음
 
 **반영 완료**(결정 D9~D12 반영 PR, migration `V6__add_expense_place_name_snapshot.sql`)
 
@@ -306,7 +324,7 @@
 
 - `GET /push/vapid-public-key`, `PUT /users/me/push-subscriptions`, `DELETE /users/me/push-subscriptions/{subscriptionId}`, `NotificationPreferences.webPushEnabled`(D18~D20)
 - `push_subscriptions`(endpoint HMAC 해시 unique, endpoint·키 AES-GCM 암호화), `notification_deliveries`(알림 x 구독, unique), `notification_preferences.web_push_enabled`
-- 23:00 리포트 알림 생성 트랜잭션 커밋 뒤 발송, 1분 주기 재시도 워커(D21). VAPID 키(`WEB_PUSH_VAPID_*`)가 없으면 발송을 건너뛰고 기동 시 경고만 남긴다
+- 알림 생성 트랜잭션(23:00 리포트, 지출 저장 직후 판정 D37) 커밋 뒤 발송, 1분 주기 재시도 워커(D21). VAPID 키(`WEB_PUSH_VAPID_*`)가 없으면 발송을 건너뛰고 기동 시 경고만 남긴다
 
 **반영 완료**(관광지 최초 적재 PR, migration 없음)
 
@@ -349,6 +367,10 @@
   - 실제 영수증 정확도를 확인한다(아직 하지 않음). PoC 도구를 `--providers azure`로 실행할 수 있다
 - 영수증 이미지 저장소 운영 설정(S3 호환 구현은 완료): 비공개 버킷·IAM 권한·수명 주기 규칙을 준비하고 `RECEIPT_STORAGE_TYPE=s3`, `RECEIPT_S3_BUCKET`, `RECEIPT_S3_REGION`(D34)을 설정한다(`docs/영수증_이미지_저장소_운영_가이드.md`)
 - 웹 푸시 운영: VAPID 키 생성·비밀 저장소 등록, 서버 아웃바운드 허용(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`), 실기기 QA(Chrome·Firefox·macOS Safari·iOS 16.4+ 홈 화면 앱)
+
+**반영 완료**(예산 알림 즉시 발송 PR, migration 없음)
+
+- 예산·오늘 권장액 알림을 지출 저장·예산 변경 커밋 직후 생성(D37, `BudgetAlertService`). 요청·응답 형식 변경 없음. 23:00 배치는 `DAILY_REPORT`와 놓친 알림만 생성
 
 ## 13. FE 쪽에 적용할 변경 목록
 
@@ -393,3 +415,4 @@
 29. 소비 상호(D28): 내역·검색·수정 화면은 `Expense.merchantName`을 보여 준다(null이면 지금처럼 장소 이름이나 유형). 수정 요청에는 넣지 않는다. 배포 전에 저장된 멱등 replay 응답에는 이 키가 없을 수 있으므로 없으면 null로 본다.
 30. 방문 여부(D29): `visitedOn`이 있다고 방문으로 보지 않는다. Asia/Seoul 오늘(완료한 여행은 `completedAt`의 Asia/Seoul 날짜)보다 뒤면 "방문 예정"으로 표시하고 리포트의 방문 장소에서 뺀다.
 31. 지역 짧은 이름(D35): `src/domains/place/regionName.ts`에 `전남광주통합특별시: '전남광주'`를 추가하고 `광주광역시`, `전라남도`를 지운다.
+32. 예산 알림 시점(D37): 필수 변경은 없다(알림 클릭은 이미 `type`·`tripId`로 이동). 저장 직후 온 알림은 `reportId`가 null이므로 리포트 ID로 화면을 열지 않는다. 알림은 저장 응답 뒤 비동기로 생기므로 안 읽은 개수를 바로 보여 주려면 지출 저장·영수증 확정·예산 변경 뒤 잠시 후 `GET /notifications`를 다시 부른다. 알림함 빈 화면 문구 "매일 23시 소비 리포트와 예산 알림이 여기에 모여요"는 예산 알림도 23시에 오는 것처럼 읽히므로 "매일 23시 소비 리포트와, 예산을 넘을 때 바로 오는 알림이 여기에 모여요"처럼 나눠 적는다.
