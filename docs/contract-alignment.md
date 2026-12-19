@@ -221,13 +221,19 @@
 |---|---|---|---|
 | D30 | 배포 구성 | Oracle Cloud Always Free(서울, A1 VM 1대 2 OCPU/12GB)에서 Docker Compose로 Caddy와 Spring Boot를 띄우고, DB는 같은 VCN의 MySQL HeatWave Always Free를 쓴다(소유자 결정). HeatWave를 못 쓰면 compose `mysql` profile로 대체한다. 먼저 AWS 무료 플랜으로 시작하는 구성은 D32. FE와 API는 **같은 주소**다(FE `VITE_API_BASE_URL=/api/v1`, 쿠키 Secure·Strict 유지). Caddy는 `/api/v1`만 접두어 그대로 백엔드에 넘기고, ETag가 바뀌지 않게 API 응답은 압축하지 않는다. 이미지는 GHCR에 전체 commit SHA 태그로만 올린다(`latest` 없음). 배포는 VM의 `deploy/deploy.sh be|fe <SHA>`가 잠금, 헬스체크, 이전 이미지로 되돌리기를 맡고, GitHub Actions는 이 스크립트만 실행할 수 있는 SSH 키로 부른다. DB 구조는 되돌리지 않으므로 migration은 추가만 하는 것을 원칙으로 한다. 백업은 매일 1회, 14일 보관이다. 영수증 저장소 기준은 AWS S3 그대로이고 처음에는 VM 볼륨도 허용한다. `/actuator/health`만 인증 없이 열고 UP/DOWN만 보여 주며 밖에서는 404다 | `docs/배포_안내서.md`, `deploy/`, `.github/workflows/` |
 | D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다 | `application.properties` |
-| D32 | AWS 무료 플랜 배포 | 오사카 A1 자리가 없어 소유자가 **AWS 무료 플랜**(서울, EC2 t4g.small, ARM64 2 vCPU/2GB, 최대 6개월)으로 먼저 배포하기로 했다. D30을 대체하지 않는다. A1 자리가 나면 D30 구성으로 옮기므로 Oracle 구성과 기본값은 그대로 유지한다. 한 서버에서 Caddy, Spring Boot, MySQL 컨테이너(D30의 `mysql` profile)를 함께 띄우고, `.env`의 `SERVER_SIZE=small`이 `deploy/compose.small.yaml`을 더해 메모리 상한을 줄인다(합계 1,446MB, 힙 480MB). DB 백업은 `BACKUP_STORAGE=s3`로 S3에 두고, 백업과 영수증 저장은 액세스 키 대신 EC2 IAM 역할(IMDSv2, hop limit 2)을 쓴다. 무료 플랜이 끝나면 계정이 닫히고 S3까지 접근할 수 없으므로 종료 전에 DB와 영수증을 계정 밖으로 옮긴다. 작은 서버를 위해 영수증 이미지 검증은 줄여서 읽고 WebP 변환은 한 번에 한 장만 한다. API·DB 변경 없음 | `docs/배포_안내서.md` A, `deploy/compose.small.yaml`, `deploy/lib.sh`, `ReceiptService`, `ReceiptOcrImageConverter` |
+| D32 | AWS 무료 플랜 배포 | 오사카 A1 자리가 없어 소유자가 **AWS 무료 플랜**(서울, 리전은 D34에서 바꿈, EC2 t4g.small, ARM64 2 vCPU/2GB, 최대 6개월)으로 먼저 배포하기로 했다. D30을 대체하지 않는다. A1 자리가 나면 D30 구성으로 옮기므로 Oracle 구성과 기본값은 그대로 유지한다. 한 서버에서 Caddy, Spring Boot, MySQL 컨테이너(D30의 `mysql` profile)를 함께 띄우고, `.env`의 `SERVER_SIZE=small`이 `deploy/compose.small.yaml`을 더해 메모리 상한을 줄인다(합계 1,446MB, 힙 480MB). DB 백업은 `BACKUP_STORAGE=s3`로 S3에 두고, 백업과 영수증 저장은 액세스 키 대신 EC2 IAM 역할(IMDSv2, hop limit 2)을 쓴다. 무료 플랜이 끝나면 계정이 닫히고 S3까지 접근할 수 없으므로 종료 전에 DB와 영수증을 계정 밖으로 옮긴다. 작은 서버를 위해 영수증 이미지 검증은 줄여서 읽고 WebP 변환은 한 번에 한 장만 한다. API·DB 변경 없음 | `docs/배포_안내서.md` A, `deploy/compose.small.yaml`, `deploy/lib.sh`, `ReceiptService`, `ReceiptOcrImageConverter` |
 
 ### 11.12 영수증 사진 화소 제한 (2026-12-19)
 
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
 | D33 | 업로드 화소 제한 | 가로 x 세로가 **40,000,000을 넘는 사진은 업로드에서 거절**한다(소유자 결정, 정확히 40,000,000은 받음). 2GB 서버(D32)에서 큰 사진을 펼치다 backend가 다시 시작되는 것을 막는다. JPEG·PNG·WebP 모두 `413 IMAGE_DIMENSIONS_TOO_LARGE`이며, 파일 용량 초과(`413 FILE_TOO_LARGE`)나 손상(`400 INVALID_IMAGE`)과 코드로 구분한다. 픽셀을 펼치거나 저장하기 전에 파일 머리말의 크기만 읽어 판단하므로 거절된 파일은 DB와 저장소에 남지 않고 같은 멱등 키도 쓰이지 않은 상태다. WebP는 캔버스, 애니메이션 프레임, 실제 비트스트림에 적힌 크기를 모두 보고 하나라도 넘으면 거절한다(디코더는 캔버스가 아니라 비트스트림 크기로 메모리를 잡는다). 크기를 읽을 수 없는 WebP는 이제 업로드에서 `INVALID_IMAGE`다(전에는 받은 뒤 OCR에서 실패). 한 변이 65,535픽셀을 넘어도 같은 코드로 거절한다: 40,000,000 x 1 PNG는 화소 수가 제한 안이어도 한 줄을 펼치다 힙 480MB를 넘기는 것을 확인했다. 전에 저장된 큰 WebP의 OCR 재시도는 변환 전에 같은 제한으로 `FAILED`(`OCR_IMAGE_CONVERSION_FAILED`)가 되고 원본은 지우지 않는다. 저장된 JPEG·PNG는 서버가 펼치지 않고 그대로 OCR 공급자에 보내므로 영향이 없다. DB 변경 없음 | openapi 영수증 업로드, 계약 문서 5.3·오류 표, 요구사항 FR-REC-02, 배포 안내서, `ReceiptImageSize` |
+
+### 11.13 AWS 리전 (2026-12-19)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D34 | AWS 리전 | **AWS가 가입 때 자동으로 배정한 리전을 그대로 쓴다**(소유자 결정). 새 가입 방식은 연락처 국가로 리전을 배정하고 연락처를 바꿔도 바뀌지 않는다. 한국은 시드니 `ap-southeast-2`다. D32와 영수증 이미지 저장소(AWS S3)에서 서울로 적었던 리전만 바꾸고 나머지 결정은 유지한다. EC2, 두 버킷, `BACKUP_S3_REGION`, `RECEIPT_S3_REGION`에 같은 리전을 쓴다. 코드와 스크립트의 기본값은 서울(`ap-northeast-2`) 그대로이므로 `.env`에 두 값을 꼭 넣는다. 빠뜨려 리전이 어긋났을 때의 동작은 [미확인]이다. 시드니 예상 비용은 월 약 $22.1이다. 실제 사용자의 데이터가 배정된 리전의 국가(시드니면 호주)에 저장되므로 처리방침에 적는다. 법적 요건은 따로 확인한다. Oracle 리전(D30)과 Azure Korea Central(D24)은 그대로다. 코드·API·DB 변경 없음 | `docs/배포_안내서.md` A, `docs/영수증_이미지_저장소_운영_가이드.md`, `deploy/.env.example` |
 
 **일정 변경 시 동작(D4)**
 
@@ -264,7 +270,7 @@
 
 **반영 완료**(영수증 PR, migration 없음)
 
-- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스 뒤에 로컬(기본값)·Azure·CLOVA 구현이 있고 `RECEIPT_OCR_PROVIDER`로 선택하며, 운영 공급자는 Azure로 확정(D24, `docs/영수증_OCR_PoC_가이드.md`). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
+- `POST /trips/{tripId}/receipts`, `GET/DELETE .../receipts/{receiptId}`, `POST .../retry`, `POST .../confirm`, `GET/DELETE .../image`(I1~I4): 업로드·재시도·확정 `Idempotency-Key`, 413/415/400 파일 검사, 확정 시 소비 1건 생성·연결, 이미지 비공개 스트리밍과 `410 RECEIPT_IMAGE_EXPIRED`, 미확정 7일·확정 30일 보존 정리. OCR은 인터페이스 뒤에 로컬(기본값)·Azure·CLOVA 구현이 있고 `RECEIPT_OCR_PROVIDER`로 선택하며, 운영 공급자는 Azure로 확정(D24, `docs/영수증_OCR_PoC_가이드.md`). 이미지 저장소는 로컬 구현과 S3 호환 구현(AWS S3 서울 기준으로 정했고 실제 리전은 D34, `RECEIPT_STORAGE_TYPE`으로 선택)이 있음(`docs/영수증_이미지_저장소_운영_가이드.md`)
 
 **반영 완료**(알림 PR, migration 없음)
 
@@ -313,14 +319,15 @@
 
 **남은 후속**
 
-- 소유자가 AWS 계정, EC2, S3, IAM 역할(D32. 나중에 Oracle Cloud로 이전)과 GitHub secrets를 만들고 `docs/배포_안내서.md` 순서대로 첫 배포를 한다. 실제 AWS와 Oracle Cloud에서는 아직 확인하지 않았다
+- 소유자가 AWS 계정, EC2, S3, IAM 역할(D32. 나중에 Oracle Cloud로 이전)과 GitHub secrets를 만들고 `docs/배포_안내서.md` 순서대로 첫 배포를 한다. 소유자가 AWS 자원 생성, 첫 배포, 백업, 복원 연습, 재부팅을 마쳤다고 알려 왔다(2026-12-19, 소유자 보고). GitHub secrets 등록 여부와 Oracle Cloud는 아직 확인하지 않았다
+- 실제 사용자를 받기 전에 개인정보 처리방침에 데이터가 배정된 AWS 리전의 국가(시드니면 호주)에 저장된다는 점을 적는다(D34). 법적 요건은 따로 확인한다
 
 - 운영자 `admin/batches` API는 MVP 범위 밖으로 정리해 openapi에서 제거(D13)
 - 영수증 OCR 운영 전 할 일(D24, 구현은 완료)
   - 개인정보 처리방침에 영수증 이미지 OCR 처리의 Microsoft 위탁을 추가한다. Azure가 입력 이미지와 분석 결과를 최대 24시간 보관한다는 점을 반영한다
   - 운영 비밀 저장소에 `AZURE_DOCINTEL_ENDPOINT`, `AZURE_DOCINTEL_KEY`를 등록하고 `RECEIPT_OCR_PROVIDER=azure`로 설정한다(설정하지 않으면 `local`이라 값을 추출하지 않음)
   - 실제 영수증 정확도를 확인한다(아직 하지 않음). PoC 도구를 `--providers azure`로 실행할 수 있다
-- 영수증 이미지 저장소 운영 설정(S3 호환 구현은 완료): 비공개 버킷·IAM 권한·수명 주기 규칙을 준비하고 `RECEIPT_STORAGE_TYPE=s3`, `RECEIPT_S3_BUCKET`을 설정한다(`docs/영수증_이미지_저장소_운영_가이드.md`)
+- 영수증 이미지 저장소 운영 설정(S3 호환 구현은 완료): 비공개 버킷·IAM 권한·수명 주기 규칙을 준비하고 `RECEIPT_STORAGE_TYPE=s3`, `RECEIPT_S3_BUCKET`, `RECEIPT_S3_REGION`(D34)을 설정한다(`docs/영수증_이미지_저장소_운영_가이드.md`)
 - 웹 푸시 운영: VAPID 키 생성·비밀 저장소 등록, 서버 아웃바운드 허용(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`), 실기기 QA(Chrome·Firefox·macOS Safari·iOS 16.4+ 홈 화면 앱)
 
 ## 13. FE 쪽에 적용할 변경 목록
