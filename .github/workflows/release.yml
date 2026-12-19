@@ -73,7 +73,8 @@ jobs:
     needs: [image, deploy-configured]
     if: needs.deploy-configured.outputs.ready == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # VM의 상한 합계: 다른 배포 대기 15분 + 백업 15분 + 교체 8분 + 되돌리기 8분 + 이미지 받기
+    timeout-minutes: 60
     steps:
       - name: Run deploy.sh over SSH
         env:

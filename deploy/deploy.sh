@@ -7,6 +7,7 @@
 # 접속한 쪽이 보낸 문자열(예: "be <SHA>")은 명령으로 실행하지 않고 인자로만 해석한다.
 #   command="/opt/tripbudgetplanner/deploy/deploy.sh --ssh be",restrict ssh-ed25519 AAAA...
 #
+# backend는 새 이미지로 바꾸기 직전에 DB를 백업하고, 백업에 실패하면 아무것도 바꾸지 않고 멈춘다.
 # Flyway migration은 되돌리지 않는다. 한계는 docs/배포_안내서.md "되돌리기" 참고.
 set -euo pipefail
 umask 077
@@ -14,8 +15,10 @@ umask 077
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 allowed="be fe"
+warning="경고: "
 if [[ ${1:-} == --ssh ]]; then
     allowed=${2:?--ssh 뒤에 be 또는 fe가 필요합니다}
+    warning="::warning::" # Actions가 실행 요약에 경고로 띄운다
     read -r -a words <<<"${SSH_ORIGINAL_COMMAND:-}" || true
     # "deploy/deploy.sh fe <SHA>"처럼 스크립트 이름을 붙여 보내도 받는다
     [[ ${words[0]:-} == deploy/deploy.sh || ${words[0]:-} == deploy.sh ]] && words=("${words[@]:1}")
@@ -104,6 +107,36 @@ healthy() {
     fi
 }
 
+# 새 backend는 뜨면서 migration을 적용하고, 이미지를 되돌려도 DB는 되돌아가지 않는다. 그래서 바꾸기 직전의 DB를 남긴다.
+# 백업 출력에는 버킷과 DB 이름이 있으므로 VM의 파일에만 남기고 여기서는 결과만 알린다.
+backup_before_migration() {
+    local container status=0
+    container=$(dc ps -q --status running "$service" 2>/dev/null) || container=
+    if [[ -n $container && $(docker inspect -f '{{.Config.Image}}' "$container" 2>/dev/null) == "$repository:$tag" ]]; then
+        say "이미 실행 중인 버전이라 DB를 백업하지 않습니다."
+        return 0
+    fi
+    if [[ -z $(env_get BACKUP_BUCKET) ]]; then
+        say "${warning}DB를 백업하지 않고 배포합니다. VM의 deploy/.env에 BACKUP_BUCKET이 없습니다. docs/배포_안내서.md 10장을 보고 백업을 켜세요."
+        return 0
+    fi
+    say "DB를 백업합니다"
+    # timeout이 백업을 다른 프로세스 그룹에서 돌려 Ctrl+C가 백업에 닿지 않는다. 백업이 끝난 뒤 배포로 넘어가지 않고 멈춘다
+    trap 'die "중단했습니다. 실행 중인 서비스는 바꾸지 않았습니다."' INT
+    # 9>&-: 이 스크립트가 죽어도 남은 백업이 배포 잠금을 쥐고 있지 않게 한다. 백업끼리는 .backup.lock이 막는다
+    BACKUP_LOCK_WAIT=${DEPLOY_BACKUP_LOCK_WAIT:-300} timeout --kill-after=30 "${DEPLOY_BACKUP_TIMEOUT:-900}" \
+        "$DEPLOY_DIR/backup-db.sh" --skip-empty </dev/null >>"$log" 2>&1 9>&- || status=$?
+    trap - INT
+    case $status in
+        0) say "DB 백업 완료" ;;
+        100) say "DB가 비어 있어 백업하지 않았습니다(첫 배포)." ;;
+        *)
+            echo "배포 전 백업 실패: 종료 코드 $status (124는 시간 초과)" >>"$log"
+            die "DB 백업에 실패해 배포를 멈췄습니다. 실행 중인 서비스는 바꾸지 않았습니다. 원인은 VM의 $log 에 있습니다."
+            ;;
+    esac
+}
+
 previous=$(tag_get "${key}_TAG")
 date -u +"=== %FT%TZ $component $tag (이전: ${previous:-없음})" >"$log"
 
@@ -111,6 +144,8 @@ say "이미지를 준비합니다: $repository:$tag"
 # 태그가 커밋 SHA라 내용이 바뀌지 않는다. 이미 있으면 다시 받지 않는다(되돌리기가 빠르다).
 docker image inspect "$repository:$tag" >/dev/null 2>&1 || docker pull --quiet "$repository:$tag" >>"$log" 2>&1 \
     || die "이미지를 받지 못했습니다. 태그와 GHCR 패키지 공개 여부를 확인하세요. 실행 중인 서비스는 바꾸지 않았습니다."
+
+[[ $component != be ]] || backup_before_migration
 
 say "교체하고 헬스체크합니다: $service"
 if start "$tag" && healthy; then
