@@ -32,8 +32,18 @@ public record ChatProperties(
             /* AI 호출 한 번의 제한 시간. */
             @DefaultValue("PT30S") @NotNull Duration callTimeout,
             @DefaultValue("4000") @Min(1) int maxCompletionTokens,
-            /* 비우면 보내지 않는다(모델 기본값). */
-            @DefaultValue("") String reasoningEffort) {
+            /* 비우면 none. 이 값을 받지 않는 모델이면 omit(보내지 않음). */
+            @DefaultValue("none") String reasoningEffort) {
+        private static final String OMIT_REASONING_EFFORT = "omit";
+
+        public Ai {
+            // compose가 빈 환경변수를 넘겨도 기본값을 쓴다.
+            reasoningEffort = reasoningEffort == null || reasoningEffort.isBlank() ? "none" : reasoningEffort.strip();
+        }
+
+        public boolean sendsReasoningEffort() {
+            return !OMIT_REASONING_EFFORT.equalsIgnoreCase(reasoningEffort);
+        }
 
         public boolean configured() {
             return !apiKey.isBlank() && !baseUrl.isBlank() && !model.isBlank();

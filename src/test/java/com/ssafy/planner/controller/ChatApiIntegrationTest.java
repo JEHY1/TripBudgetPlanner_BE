@@ -113,6 +113,8 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
         registry.add("ssafy.chat.ai.api-key", () -> API_KEY);
         registry.add("ssafy.chat.ai.model", () -> "it-model");
         registry.add("ssafy.chat.ai.call-timeout", () -> "PT2S");
+        // compose가 빈 값을 넘긴 상황. 그래도 none을 보내야 목 서버가 받는다.
+        registry.add("OPENAI_REASONING_EFFORT", () -> "");
         registry.add("ssafy.chat.max-concurrent", () -> "2");
         registry.add("ssafy.chat.concurrency-wait", () -> "PT0.2S");
         registry.add("ssafy.kma.short-term-base-url", SERVER::kmaBaseUrl);

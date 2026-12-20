@@ -9,6 +9,9 @@ import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -36,6 +39,10 @@ public class OpenAiChatAiClient implements ChatAiClient {
                  "type": "object", "additionalProperties": false, "required": ["id", "reason"],
                  "properties": {"id": {"type": "string"}, "reason": {"type": "string"}}}}}}
             """;
+
+    /** 예: invalid_request_error, messages[3].content. 대문자, 공백, 하이픈, 슬래시가 든 값은 남기지 않는다. */
+    private static final Pattern ERROR_IDENTIFIER =
+            Pattern.compile("(?=.{1,64}\\z)[a-z0-9_]+(?:\\[\\d+])*(?:\\.[a-z0-9_]+(?:\\[\\d+])*)*");
 
     private final ChatProperties.Ai properties;
     private final OpenAiChatModel model;
@@ -80,8 +87,8 @@ public class OpenAiChatAiClient implements ChatAiClient {
                 .store(false)
                 .maxCompletionTokens(properties.maxCompletionTokens())
                 .responseFormat(OpenAiChatModel.ResponseFormat.builder().jsonSchema(ANSWER_SCHEMA).strict(true).build());
-        if (!properties.reasoningEffort().isBlank()) {
-            options.reasoningEffort(properties.reasoningEffort().strip());
+        if (properties.sendsReasoningEffort()) {
+            options.reasoningEffort(properties.reasoningEffort());
         }
         if (!tools.isEmpty()) {
             options.toolCallbacks(tools.stream().<ToolCallback>map(DefinitionOnly::new).toList());
@@ -91,6 +98,7 @@ public class OpenAiChatAiClient implements ChatAiClient {
         try {
             response = model.call(new Prompt(messages, options.build()));
         } catch (OpenAIServiceException exception) {
+            logRefusal(exception);
             throw new ChatAiException(ChatAiException.Kind.REFUSED, "HTTP_" + exception.statusCode());
         } catch (OpenAIIoException exception) {
             throw ioFailure(exception);
@@ -104,6 +112,22 @@ public class OpenAiChatAiClient implements ChatAiClient {
         AssistantMessage message = response.getResult().getOutput();
         Usage usage = response.getMetadata().getUsage();
         return new Reply(message, tokens(usage.getPromptTokens()), tokens(usage.getCompletionTokens()));
+    }
+
+    /** 원인을 찾을 수 있게 오류 식별자만 남긴다. message와 본문에는 대화, 키, 주소가 들어 있을 수 있다. */
+    private static void logRefusal(OpenAIServiceException exception) {
+        LOGGER.warn("AI refused: status={} code={} type={} param={}", exception.statusCode(),
+                identifier(exception::code), identifier(exception::type), identifier(exception::param));
+    }
+
+    /** 없으면 "-", 식별자 모양이 아니면 값 대신 "invalid". */
+    private static String identifier(Supplier<Optional<String>> field) {
+        try {
+            return field.get().map(value -> ERROR_IDENTIFIER.matcher(value).matches() ? value : "invalid").orElse("-");
+        } catch (RuntimeException exception) {
+            // SDK는 문자열이 아닌 값을 읽을 때 예외를 던진다.
+            return "invalid";
+        }
     }
 
     /** 연결하지 못한 것과, 연결은 됐지만 시간이 넘은 것(이미 비용이 들었을 수 있음)을 나눈다. */

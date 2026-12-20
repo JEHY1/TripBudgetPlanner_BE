@@ -27,6 +27,11 @@ public final class ChatMockServer implements AutoCloseable {
     public record KmaRequest(String operation, Map<String, String> params) {
     }
 
+    private static final Response REASONING_REJECTED = new Response(400, """
+            {"error": {"message": "Function tools require reasoning_effort none.",
+             "type": "invalid_request_error", "param": "reasoning_effort", "code": null}}
+            """);
+
     private final HttpServer server;
     private final List<JsonNode> aiRequests = new CopyOnWriteArrayList<>();
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
@@ -45,7 +50,7 @@ public final class ChatMockServer implements AutoCloseable {
             JsonNode request = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
             aiRequests.add(request);
             authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
-            send(exchange, ai.apply(request));
+            send(exchange, rejectsReasoning(request) ? REASONING_REJECTED : ai.apply(request));
         });
         server.createContext("/kma/", exchange -> {
             String path = exchange.getRequestURI().getPath();
@@ -59,6 +64,11 @@ public final class ChatMockServer implements AutoCloseable {
             send(exchange, kma.apply(request));
         });
         server.start();
+    }
+
+    /** gpt-6-luna처럼 도구가 있는 요청은 reasoning_effort가 none일 때만 받는다(보내지 않아도 거절). */
+    private static boolean rejectsReasoning(JsonNode request) {
+        return !request.path("tools").isEmpty() && !"none".equals(request.path("reasoning_effort").asString(""));
     }
 
     private static void send(com.sun.net.httpserver.HttpExchange exchange, Response response) throws IOException {
