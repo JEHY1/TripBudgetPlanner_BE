@@ -1,7 +1,10 @@
 package com.ssafy.planner.repository;
 
+import java.math.BigDecimal;
+import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -62,15 +65,15 @@ public class AttractionSyncRepository {
     }
 
     /**
-     * external content ID 기준 upsert. 소개(description)는 동기화 목록 응답에 없으므로 갱신하지 않는다.
+     * external content ID 기준 upsert. 소개(description)와 축제 기간은 동기화 목록 응답에 없으므로 갱신하지 않는다.
      * @return 1이면 새 행, 2면 값이 바뀐 갱신, 0이면 변경 없음(MySQL affected rows 규칙)
      */
     public int upsertAttraction(AttractionUpsert row, Instant now) {
         Timestamp timestamp = Timestamp.from(now);
         return jdbcTemplate.update(
                 "INSERT INTO attractions (external_content_id, external_content_type, region_id, place_type_id, name,"
-                        + " description, address, image_url, is_active, synced_at, created_at, updated_at)"
-                        + " VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)"
+                        + " description, address, image_url, longitude, latitude, is_active, synced_at, created_at, updated_at)"
+                        + " VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)"
                         + " ON DUPLICATE KEY UPDATE"
                         + " external_content_type = VALUES(external_content_type),"
                         + " region_id = VALUES(region_id),"
@@ -78,11 +81,26 @@ public class AttractionSyncRepository {
                         + " name = VALUES(name),"
                         + " address = VALUES(address),"
                         + " image_url = VALUES(image_url),"
+                        + " longitude = COALESCE(VALUES(longitude), longitude),"
+                        + " latitude = COALESCE(VALUES(latitude), latitude),"
                         + " is_active = VALUES(is_active),"
                         + " synced_at = VALUES(synced_at),"
                         + " updated_at = VALUES(updated_at)",
                 row.externalContentId(), row.externalContentType(), row.regionId(), row.placeTypeId(), row.name(),
-                row.address(), row.imageUrl(), row.active(), timestamp, timestamp, timestamp);
+                row.address(), row.imageUrl(), row.longitude(), row.latitude(), row.active(), timestamp, timestamp, timestamp);
+    }
+
+    /** 축제 기간만 바꾼다. 아직 적재되지 않은 콘텐츠면 0. */
+    public int updateEventPeriod(String externalContentId, LocalDate start, LocalDate end, Instant now) {
+        return jdbcTemplate.update(
+                "UPDATE attractions SET event_start_date = ?, event_end_date = ?, updated_at = ?"
+                        + " WHERE external_content_id = ?"
+                        + " AND NOT (event_start_date <=> ? AND event_end_date <=> ?)",
+                date(start), date(end), Timestamp.from(now), externalContentId, date(start), date(end));
+    }
+
+    private static Date date(LocalDate value) {
+        return value == null ? null : Date.valueOf(value);
     }
 
     public long countActive(String contentTypeId) {
@@ -228,6 +246,8 @@ public class AttractionSyncRepository {
             String name,
             String address,
             String imageUrl,
+            BigDecimal longitude,
+            BigDecimal latitude,
             boolean active) {
     }
 }

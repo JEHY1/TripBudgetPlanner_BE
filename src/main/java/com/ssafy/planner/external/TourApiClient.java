@@ -1,5 +1,6 @@
 package com.ssafy.planner.external;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -12,6 +13,15 @@ public interface TourApiClient {
 
     /** 관광정보 동기화 목록(`areaBasedSyncList2`) 한 페이지. */
     TourApiPage fetchSyncPage(SyncPageQuery query);
+
+    /**
+     * 행사 정보 목록(`searchFestival2`) 한 페이지. 축제의 기간은 이 목록에만 있다.
+     * @param eventStartDate 행사 시작일 하한(yyyyMMdd)
+     */
+    TourApiFestivalPage fetchFestivalPage(String eventStartDate, int pageNo, int numOfRows);
+
+    /** 공통 정보(`detailCommon2`)의 개요 원문. HTML 태그가 섞일 수 있다. 없으면 null. */
+    String fetchOverview(String contentId, Duration timeout);
 
     /**
      * @param contentTypeId 관광타입. null이면 모든 유형
@@ -50,6 +60,15 @@ public interface TourApiClient {
             String firstImage,
             String lDongRegnCd,
             String showflag,
-            String modifiedTime) {
+            String modifiedTime,
+            String mapX,
+            String mapY) {
+    }
+
+    record TourApiFestivalPage(List<TourApiFestival> items, int totalCount) {
+    }
+
+    /** 기간은 yyyyMMdd 원문 그대로다. */
+    record TourApiFestival(String contentId, String startDate, String endDate) {
     }
 }
