@@ -45,7 +45,7 @@ class NotificationApiIntegrationTest extends ApiIntegrationTestSupport {
                         .value("trip:" + tripId + ":daily-report:" + today()))
                 .andExpect(jsonPath("$.items[?(@.type == 'DAILY_REPORT')].reportId").value(reportId))
                 .andExpect(jsonPath("$.items[?(@.type == 'DAILY_TARGET_EXCEEDED')].payload.recommendedAmount")
-                        .value(2500))
+                        .value(25000))
                 .andExpect(jsonPath("$.items[0].tripId").value(Long.toString(tripId)))
                 .andExpect(jsonPath("$.items[0].payloadVersion").value(1))
                 .andExpect(jsonPath("$.items[0].readAt").isEmpty());

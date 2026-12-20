@@ -226,8 +226,8 @@ public class TripService {
         }
         repository.completeTrip(tripId, userId, clock.instant());
         TripRecord completed = requireTrip(userId, tripId, true);
-        // 최종 리포트는 완료와 같은 트랜잭션에서 한 번만 만든다(재완료 시 다시 만들지 않음).
-        finalReportService.createIfAbsent(completed, lifecycleService.today());
+        // 최종 리포트는 완료와 같은 트랜잭션에서 저장한다. 재개 뒤 다시 완료하면 새 집계로 바꾼다.
+        finalReportService.save(completed, lifecycleService.today());
         return toTripResponse(completed, lifecycleService.today());
     }
 

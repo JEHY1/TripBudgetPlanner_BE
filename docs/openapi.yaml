@@ -437,9 +437,13 @@ paths:
         Completing the trip creates the trip's `final` report in the same
         transaction (`reportDate` = Asia/Seoul completion date,
         `sourceVersion` = the completed trip version, snapshot = the
-        `ReportSummary` as of that date). A trip has at most one final report:
-        it is not recreated when completion is repeated or when the trip is
-        reopened and completed again. No notification is created for it.
+        `ReportSummary` as of that date). A trip has at most one final report.
+        Completing a reopened trip again replaces that report's `reportDate`,
+        `sourceVersion`, `numericSnapshot` and `generatedAt` while its `id`
+        stays the same, so reload it after every successful completion and do
+        not reuse a copy cached by report id (decision D39). Repeating the
+        call on an already completed trip does not change the report. No
+        notification is created for it.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
       responses:
@@ -457,7 +461,10 @@ paths:
     post:
       tags: [Trips]
       summary: Reopen a completed trip
-      description: Repeating the call on a trip that is not completed returns 200 with the same trip.
+      description: |
+        Repeating the call on a trip that is not completed returns 200 with the
+        same trip. The `final` report of the previous completion stays in the
+        report history unchanged until the trip is completed again.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
       responses:
@@ -942,7 +949,9 @@ paths:
       description: |
         Sorted by `reportDate DESC, id DESC`. `daily` reports are saved at
         23:00 Asia/Seoul; the single `final` report is saved when the trip is
-        completed (see `POST /trips/{tripId}/complete`).
+        completed and replaced in place (same `id`) when a reopened trip is
+        completed again (see `POST /trips/{tripId}/complete`). While a trip is
+        reopened, its `final` report still shows the previous completion.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - name: kind
@@ -1982,8 +1991,12 @@ components:
         `BUDGET_EXCEEDED` is created, and `BUDGET_80_PERCENT` no longer
         follows for the same budget version (unless the user disabled
         `BUDGET_EXCEEDED`).
-        `DAILY_TARGET_EXCEEDED`: today's spending > the daily recommended
-        amount (which includes today). Checked on save only for expenses dated
+        `DAILY_TARGET_EXCEEDED`: today's spending > the daily target before
+        today's spending, `floor(max(currentBudget - expenses dated before
+        today, 0) / remaining days including today)` (decision D40). The body
+        and `payload.recommendedAmount` show this target, which is not
+        `ReportSummary.dailyRecommendedAmount`. Not created when the target is
+        0 or the budget is null. Checked on save only for expenses dated
         today (Asia/Seoul), and only while today is inside the trip period.
     Notification:
       type: object
@@ -2245,6 +2258,9 @@ components:
           description: |
             `max(currentBudget - spentTotal, 0) / remainingDays`, floored to an
             integer won. Null when currentBudget is null or remainingDays is 0.
+            This is what can still be spent per day from now on, so it drops
+            as today's expenses are added; `DAILY_TARGET_EXCEEDED` compares
+            with a different value (see `NotificationType`).
           anyOf:
             - { type: integer, minimum: 0 }
             - { type: 'null' }
@@ -2261,7 +2277,7 @@ components:
             - { $ref: '#/components/schemas/ReportSummary' }
           description: |
             ReportSummary values as of `reportDate`: computed at 23:00
-            Asia/Seoul for `daily`, at trip completion for `final`.
+            Asia/Seoul for `daily`, at the latest trip completion for `final`.
         generatedAt: { $ref: '#/components/schemas/Timestamp' }
     ReportPage:
       allOf:

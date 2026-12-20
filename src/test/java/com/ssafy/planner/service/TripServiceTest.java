@@ -150,7 +150,7 @@ class TripServiceTest {
 
         assertEquals("COMPLETED", response.status());
         verify(repository).completeTrip(eq(TRIP_ID), eq(USER_ID), any());
-        verify(finalReportService).createIfAbsent(completedTrip, TODAY);
+        verify(finalReportService).save(completedTrip, TODAY);
     }
 
     @Test
@@ -162,7 +162,7 @@ class TripServiceTest {
 
         service.completeTrip(USER_ID, TRIP_ID);
 
-        verify(finalReportService, never()).createIfAbsent(any(), any());
+        verify(finalReportService, never()).save(any(), any());
         verify(repository, never()).completeTrip(anyLong(), anyLong(), any());
     }
 

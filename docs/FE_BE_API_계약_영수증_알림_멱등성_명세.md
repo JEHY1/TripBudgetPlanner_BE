@@ -287,7 +287,7 @@ Content-Type: application/json
 
 - 일일 리포트: `trip:{tripId}:daily-report:{YYYY-MM-DD}` — trip/현지 기준일마다 하나.
 - 예산 80%/100%: `trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100}` — 예산 버전마다 임계 유형별 한 번. 소비가 감소했다가 다시 올라와도 같은 버전에서는 재알림하지 않는다. 현재 예산이 수정되어 `budgetVersion`이 증가하면 새 임계 사이클로 판단한다.
-- 당일 권장액 초과: `trip:{tripId}:daily-target:{YYYY-MM-DD}` — 여행/현지 일자마다 한 번.
+- 당일 권장액 초과: `trip:{tripId}:daily-target:{YYYY-MM-DD}` — 여행/현지 일자마다 한 번. 비교 기준은 오늘 지출 전 권장액 `floor(max(현재 예산 - 오늘보다 앞선 날짜의 지출 합, 0) / 오늘을 포함한 남은 일수)`이고, 오늘 지출 합이 이보다 클 때만 만든다. 기준이 0원이거나 예산이 미정이면 만들지 않는다(결정 D40). 본문과 `payload.recommendedAmount`도 이 값이며 리포트의 `dailyRecommendedAmount`와 다르다.
 - `budgetVersion`은 전체 `trip.data_version`이 아니라 **예산 값 변경 때만 증가하는 버전**이다. 예산 수정으로 이미 임계값을 넘었으면 수정 직후 새 버전 알림을 만든다(결정 D37).
 - 80%와 100%를 한 번에 넘으면 `BUDGET_EXCEEDED` 하나만 만들고, 같은 버전에서 초과를 알린 뒤에는 `BUDGET_80_PERCENT`를 만들지 않는다. 초과 알림을 끈 사용자에게는 80% 알림을 만든다.
 - 당일 권장액은 지출 날짜가 Asia/Seoul 오늘이고 오늘이 여행 기간 안일 때만 저장 직후 판정한다. 예산 알림은 여행 시작 전·종료 후 지출에도 만든다.

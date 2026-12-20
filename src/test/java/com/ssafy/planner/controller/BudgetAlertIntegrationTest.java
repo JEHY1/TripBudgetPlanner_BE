@@ -2,6 +2,7 @@ package com.ssafy.planner.controller;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -108,11 +109,11 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
     @Test
     void dailyTargetIsCheckedOnlyForTodaysExpenseDuringTheTrip() throws Exception {
         long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
-        // 남은 2일. 오늘 10,000 / 권장액 (50,000 - 10,000) / 2 = 20,000
-        create(tripId, 10_000, today());
+        // 남은 2일. 오늘 지출 전 권장액 50,000 / 2 = 25,000
+        create(tripId, 20_000, today());
         assertEquals(List.of(), alerts(tripId));
-        // 어제 지출로 권장액이 10,000 아래로 내려가도 오늘 알림은 보내지 않는다.
-        create(tripId, 25_000, today().minusDays(1));
+        // 어제 지출로 권장액이 19,999로 내려가 오늘 지출이 넘게 돼도 저장 직후에는 알리지 않는다.
+        create(tripId, 10_001, today().minusDays(1));
         assertEquals(List.of(), alerts(tripId));
         create(tripId, 1, today());
         assertEquals(List.of("DAILY_TARGET_EXCEEDED"), alerts(tripId));
@@ -138,11 +139,92 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
         update(expense, 1, "{\"amount\":29000}");
         verify(calculator, never()).summarize(any(), any());
 
-        // 오늘로 옮기면 오늘 29,000 > 권장액 10,500
+        // 오늘로 옮기면 오늘 29,000 > 오늘 지출 전 권장액 25,000
         update(expense, 2, "{\"spentOn\":\"" + today() + "\"}");
         assertEquals(List.of("DAILY_TARGET_EXCEEDED"), alerts(tripId));
         update(expense, 3, "{\"amount\":40000}");
         assertEquals(List.of("BUDGET_80_PERCENT", "DAILY_TARGET_EXCEEDED"), alerts(tripId));
+    }
+
+    /** 사용성 시험 5번 재현(결정 D40): 홈이 안내한 하루 100,000원 안에서 쓰면 알리지 않는다. */
+    @Test
+    void dailyTargetIsComparedWithAllowanceBeforeTodaysSpending() throws Exception {
+        long tripId = insertTrip(userId, today(), today().plusDays(2), 300_000L);
+        String expense = create(tripId, 80_000, today());
+        assertEquals(List.of(), alerts(tripId));
+        update(expense, 0, "{\"amount\":100000}");
+        assertEquals(List.of(), alerts(tripId), "spent == target is not exceeded");
+        update(expense, 1, "{\"amount\":100001}");
+        assertEquals(List.of("DAILY_TARGET_EXCEEDED"), alerts(tripId));
+        assertEquals("오늘 사용액 100,001원 · 권장액 100,000원", dailyTargetBody(tripId));
+        mockMvc.perform(get("/api/v1/notifications").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.items[0].payload.spentAmount").value(100_001))
+                .andExpect(jsonPath("$.items[0].payload.recommendedAmount").value(100_000));
+        // 홈이 쓰는 값은 지금 남은 돈 기준 그대로다.
+        mockMvc.perform(get("/api/v1/trips/" + tripId + "/reports/summary").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$.dailyRecommendedAmount").value(66_666));
+
+        // 지우고 다시 넘거나 밤 11시가 돼도 같은 날에는 한 번만 알린다.
+        mockMvc.perform(delete(expense).header(HttpHeaders.AUTHORIZATION, bearer).header(HttpHeaders.IF_MATCH, "\"2\""))
+                .andExpect(status().isNoContent());
+        create(tripId, 150_000, today());
+        dailyReportService.generateFor(tripId, today());
+        assertEquals(List.of("DAILY_REPORT", "DAILY_TARGET_EXCEEDED"), alerts(tripId));
+    }
+
+    @Test
+    void nightlyBatchUsesTheSameDailyTarget() throws Exception {
+        long within = insertTrip(userId, today(), today().plusDays(2), 300_000L);
+        insertExpense(within, null, "food", 100_000, today());
+        dailyReportService.generateFor(within, today());
+        assertEquals(List.of("DAILY_REPORT"), alerts(within));
+
+        long over = insertTrip(userId, today(), today().plusDays(2), 300_000L);
+        insertExpense(over, null, "food", 100_001, today());
+        dailyReportService.generateFor(over, today());
+        assertEquals(List.of("DAILY_REPORT", "DAILY_TARGET_EXCEEDED"), alerts(over));
+        assertEquals("오늘 사용액 100,001원 · 권장액 100,000원", dailyTargetBody(over));
+    }
+
+    @Test
+    void zeroOrMissingDailyTargetIsNeverAlerted() throws Exception {
+        long spentAll = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        insertExpense(spentAll, null, "food", 50_000, today().minusDays(1));
+        create(spentAll, 1_000, today());
+        dailyReportService.generateFor(spentAll, today());
+        assertEquals(List.of("BUDGET_EXCEEDED", "DAILY_REPORT"), alerts(spentAll));
+
+        for (Long budget : new Long[] {null, 0L, 1L}) {
+            // 1원은 이틀로 나누면 버림으로 0원이다.
+            long tripId = insertTrip(userId, today(), today().plusDays(1), budget);
+            create(tripId, 1, today());
+            dailyReportService.generateFor(tripId, today());
+            assertFalse(alerts(tripId).contains("DAILY_TARGET_EXCEEDED"), "budget " + budget);
+        }
+    }
+
+    /** 앞선 지출은 여행 시작 전이라도 빼고, 기준일 뒤의 지출은 빼지 않는다. */
+    @Test
+    void dailyTargetSubtractsOnlyEarlierSpending() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1), 300_000L);
+        insertExpense(tripId, null, "food", 60_000, today().minusDays(5));
+        insertExpense(tripId, null, "food", 80_001, today().minusDays(1));
+        insertExpense(tripId, null, "food", 30_000, today());
+        // 어제: (300,000 - 60,000) / 3 = 80,000
+        dailyReportService.generateFor(tripId, today().minusDays(1));
+        assertEquals(List.of("DAILY_REPORT", "DAILY_TARGET_EXCEEDED"), alerts(tripId));
+        assertEquals("오늘 사용액 80,001원 · 권장액 80,000원", dailyTargetBody(tripId));
+    }
+
+    @Test
+    void dailyTargetUsesTheBudgetChangedOnTheSameDay() throws Exception {
+        long tripId = insertTrip(userId, today(), today().plusDays(1), 200_000L);
+        create(tripId, 60_000, today());
+        putBudget(tripId, "100000", "null");
+        assertEquals(List.of(), alerts(tripId), "daily target is not checked for budget changes");
+        create(tripId, 1, today());
+        assertEquals(List.of("DAILY_TARGET_EXCEEDED"), alerts(tripId));
+        assertEquals("오늘 사용액 60,001원 · 권장액 50,000원", dailyTargetBody(tripId));
     }
 
     @Test
@@ -357,6 +439,12 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
     private static String expenseJson(long amount, LocalDate spentOn) {
         return "{\"tripPlaceId\":null,\"category\":\"food\",\"amount\":" + amount
                 + ",\"spentOn\":\"" + spentOn + "\"}";
+    }
+
+    private String dailyTargetBody(long tripId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT body FROM notifications WHERE trip_id = ? AND type = 'DAILY_TARGET_EXCEEDED'",
+                String.class, tripId);
     }
 
     private List<String> alerts(long tripId) {

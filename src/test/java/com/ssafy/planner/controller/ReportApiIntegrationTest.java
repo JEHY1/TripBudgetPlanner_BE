@@ -1,5 +1,6 @@
 package com.ssafy.planner.controller;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -7,10 +8,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import com.ssafy.planner.service.DailyReportService;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -128,7 +140,7 @@ class ReportApiIntegrationTest extends ApiIntegrationTestSupport {
         assertTrue(dailyReportService.generateFor(tripId, today()));
         mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer)).andExpect(status().isOk());
         String reports = body(trip + "/reports");
-        assertEquals(2, com.jayway.jsonpath.JsonPath.<Integer>read(reports, "$.totalElements"));
+        assertEquals(2, JsonPath.<Integer>read(reports, "$.totalElements"));
         assertFalse(reports.contains("visit"));
     }
 
@@ -220,18 +232,116 @@ class ReportApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(jsonPath("$.items[0].numericSnapshot.asOf").value(today().toString()))
                 .andExpect(jsonPath("$.items[0].numericSnapshot.spentTotal").value(7000));
 
-        // 반복 완료, 재개 뒤 다시 완료해도 final 리포트는 하나뿐이다.
+        // 이미 완료된 여행의 반복 완료는 리포트를 바꾸지 않는다.
+        String before = body(reports + "?kind=final");
         mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk());
-        mockMvc.perform(post(trip + "/reopen").header(HttpHeaders.AUTHORIZATION, bearer))
-                .andExpect(status().isOk());
-        insertExpense(tripId, null, "food", 1_000, today());
-        mockMvc.perform(post(trip + "/complete").header(HttpHeaders.AUTHORIZATION, bearer))
-                .andExpect(status().isOk());
+        assertEquals(before, body(reports + "?kind=final"));
+    }
+
+    /** 사용성 시험 1번 재현(결정 D39): 30,000원으로 결산하고 재개해 90,000원을 더 쓴 뒤 다시 결산한다. */
+    @Test
+    void completingReopenedTripReplacesFinalReport() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(2), today(), 100_000L);
+        String trip = "/api/v1/trips/" + tripId;
+        String finalReports = trip + "/reports?kind=final";
+        createExpense(tripId, 30_000);
+        assertTrue(dailyReportService.generateFor(tripId, today()));
+        String dailyBefore = body(trip + "/reports?kind=daily");
+        complete(tripId, "first");
+        // 처음 결산이 어제였던 상태로 만든다.
+        jdbcTemplate.update(
+                "UPDATE reports SET report_date = ? WHERE trip_id = ? AND kind = 'final'",
+                java.sql.Date.valueOf(today().minusDays(1)), tripId);
+        String first = body(finalReports);
+        assertEquals(30_000, JsonPath.<Integer>read(first, "$.items[0].numericSnapshot.spentTotal"));
+
+        mockMvc.perform(post(trip + "/reopen").header(HttpHeaders.AUTHORIZATION, bearer)).andExpect(status().isOk());
+        createExpense(tripId, 90_000);
+        assertEquals(first, body(finalReports), "kept until the trip is completed again");
+        complete(tripId, "second");
+
+        String second = body(finalReports);
+        assertEquals(1, JsonPath.<Integer>read(second, "$.totalElements"));
+        assertEquals(JsonPath.<String>read(first, "$.items[0].id"), JsonPath.<String>read(second, "$.items[0].id"));
+        assertEquals(today().toString(), JsonPath.read(second, "$.items[0].reportDate"));
+        assertEquals(tripVersion(tripId), JsonPath.<Integer>read(second, "$.items[0].sourceVersion").longValue());
+        assertEquals(today().toString(), JsonPath.read(second, "$.items[0].numericSnapshot.asOf"));
+        assertEquals(120_000, JsonPath.<Integer>read(second, "$.items[0].numericSnapshot.spentTotal"));
+        assertEquals(20_000, JsonPath.<Integer>read(second, "$.items[0].numericSnapshot.initialBudgetDiff"));
+
+        // 같은 요청을 다시 보내도 그대로이고, 일일 리포트와 그 알림도 바뀌지 않는다.
+        complete(tripId, "second");
+        assertEquals(second, body(finalReports));
+        assertEquals(dailyBefore, body(trip + "/reports?kind=daily"));
         assertEquals(1L, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM reports WHERE trip_id = ? AND kind = 'final'", Long.class, tripId));
-        mockMvc.perform(get(reports).param("kind", "final").header(HttpHeaders.AUTHORIZATION, bearer))
-                .andExpect(jsonPath("$.items[0].numericSnapshot.spentTotal").value(7000));
+                """
+                SELECT COUNT(*) FROM notifications n JOIN reports r ON r.id = n.report_id
+                WHERE n.trip_id = ? AND n.type = 'DAILY_REPORT' AND r.kind = 'daily'
+                """, Long.class, tripId));
+    }
+
+    @Test
+    void concurrentCompletionsAfterReopenKeepOneUpdatedFinalReport() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        complete(tripId, "first");
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/reopen").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        insertExpense(tripId, null, "food", 9_000, today());
+        long reopenedVersion = tripVersion(tripId);
+
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService clients = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<?>> results = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                String key = "concurrent-" + i;
+                results.add(clients.submit(() -> {
+                    start.await();
+                    complete(tripId, key);
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> result : results) {
+                result.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            clients.shutdownNow();
+        }
+        String reports = body("/api/v1/trips/" + tripId + "/reports?kind=final");
+        assertEquals(1, JsonPath.<Integer>read(reports, "$.totalElements"));
+        assertEquals(9_000, JsonPath.<Integer>read(reports, "$.items[0].numericSnapshot.spentTotal"));
+        assertEquals(reopenedVersion + 1, tripVersion(tripId), "only one request completed the trip");
+        assertEquals(reopenedVersion + 1,
+                JsonPath.<Integer>read(reports, "$.items[0].sourceVersion").longValue());
+    }
+
+    /** 갱신한 final 리포트를 브라우저가 HTTP 캐시에서 옛 값으로 읽지 않는다. */
+    @Test
+    void reportsAreNotCachedByTheBrowser() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        mockMvc.perform(get("/api/v1/trips/" + tripId + "/reports").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")));
+    }
+
+    private void complete(long tripId, String key) throws Exception {
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/complete")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header("Idempotency-Key", key))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+
+    private void createExpense(long tripId, long amount) throws Exception {
+        mockMvc.perform(post("/api/v1/trips/" + tripId + "/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tripPlaceId\":null,\"category\":\"food\",\"amount\":" + amount
+                                + ",\"spentOn\":\"" + today() + "\"}"))
+                .andExpect(status().isCreated());
+        awaitBudgetAlerts();
     }
 
     @Test
