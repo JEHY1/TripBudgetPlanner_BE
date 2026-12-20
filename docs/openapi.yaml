@@ -6,8 +6,8 @@ info:
     Design-first contract for the agreed `/api/v1` API. Authentication, user
     (including account withdrawal),
     region, trip (including soft delete), trip-place, attraction read, budget,
-    expense, report, receipt, notification, web push subscription, and
-    idempotency lookup operations are implemented. Admin batch APIs are out of
+    expense, report, receipt, notification, web push subscription, travel
+    assistant chat (decision D42), and idempotency lookup operations are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -47,7 +47,7 @@ info:
       receipts) returns 409 `TRIP_COMPLETED` until the trip is reopened.
     - Offset lists use `page` (0-based) and `size` (default 20, max 100).
       Out-of-range values return 400 `INVALID_PAGE`; they are not clamped.
-    - Cursor lists (notifications, receipts) use an opaque `cursor` and
+    - Cursor lists (notifications, receipts, chat) use an opaque `cursor` and
       `limit` (1-100, default 20) and return `nextCursor` (null on the last
       page). Out-of-range `limit` returns 400 `VALIDATION_ERROR` (field
       `limit`, code `RANGE`); a malformed cursor returns 400
@@ -65,6 +65,7 @@ tags:
   - name: Receipts
   - name: Notifications
   - name: Idempotency
+  - name: Chat
 paths:
   /auth/register:
     post:
@@ -242,8 +243,8 @@ paths:
       description: |
         Decision D38. Takes effect immediately; there is no grace period and no undo. Deleted: the account,
         every session, trips (including soft-deleted ones) with places, budgets, expenses, reports, receipts and
-        OCR results, notifications, notification preferences, push subscriptions, and stored idempotency
-        responses. Receipt images are removed from storage right after the commit, normally within a few minutes,
+        OCR results, notifications, notification preferences, push subscriptions, chat conversations and usage, and
+        stored idempotency responses. Receipt images are removed from storage right after the commit, normally within a few minutes,
         and retried until they are gone. Database backups keep the data until they expire (14 days by default).
 
         On 204 every access token and refresh token of the user, on all devices, is rejected with 401, the refresh
@@ -1340,6 +1341,167 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /chat/status:
+    get:
+      tags: [Chat]
+      summary: Whether the travel assistant can be used now, limits, and quick questions
+      description: |
+        Decision D42. Always 200 for a signed-in user. Call it when the chat screen opens. When `available` is
+        false, hide or disable the input and explain with `unavailableReason`; the rest of the app is unaffected.
+        Conversation history stays readable and deletable while the assistant is unavailable.
+      responses:
+        '200':
+          description: Assistant status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /chat/messages:
+    post:
+      tags: [Chat]
+      summary: Ask the travel assistant one question and get the complete answer
+      description: |
+        Decision D42. The answer is returned once, when complete (no streaming). It normally takes a few seconds
+        and at most about 60 seconds; use a client timeout of at least 75 seconds and show a waiting state.
+
+        `conversationId: null` starts a conversation, which is created only when the answer succeeds. `tripId` is
+        the trip selected for this question; send it with every question (null when no trip is selected). It may
+        change within a conversation. A conversation or trip that does not exist, was deleted or expired, or
+        belongs to another user returns 404 `RESOURCE_NOT_FOUND`. `errors[0].field` tells which id it was
+        (`conversationId` or `tripId`, `errors[0].code` = `NOT_FOUND`); the cases themselves are not distinguished.
+
+        The assistant only recommends. It never changes a trip. To save a card, call
+        `POST /trips/{tripId}/places` with the card's `attractionId` after the user presses the button.
+
+        Retry: if the outcome is unknown (timeout, network error), resend the identical body with the same
+        `Idempotency-Key`. A finished question returns the stored answer with `Idempotency-Replayed: true` and is
+        neither processed nor counted again. While it is still running the result is 409
+        `IDEMPOTENCY_IN_PROGRESS` with `Retry-After`. A question that failed after the AI was called replays the same 502 or
+        504; use a new key to ask again. The same key with a different body returns 409
+        `IDEMPOTENCY_KEY_REUSED`. This operation is not covered by `/idempotency-operations/{key}`.
+
+        The stored answer is returned before the assistant's availability, capacity, and limits are checked, so a
+        retry works even when the assistant was turned off or today's limit was used up in the meantime. A question
+        rejected before the AI is called (400, 404, 409 `CHAT_IN_PROGRESS`, 429, 503) and a 502 that was not
+        counted leave nothing behind: the same key can be used again later.
+
+        After an unexpected 5xx without one of the codes below (for example 500 `INTERNAL_ERROR` or a proxy error),
+        resend with the same key. If the answer was already stored it is returned; if nothing was stored the
+        question is processed. A question interrupted by a server stop never stays `IDEMPOTENCY_IN_PROGRESS`:
+        75 seconds after it was accepted the same key returns 504 `CHAT_TIMEOUT`, and then a new key is needed.
+        It does not block the user's other questions after that time either.
+
+        Keys are kept for 30 days. If the conversation (or all conversations) was deleted, also while the question
+        was being answered, the same key returns 404 (`conversationId`) and no conversation is created again.
+
+        Daily limit: 30 questions per user per Asia/Seoul calendar day by default, plus a limit for the whole
+        service. A question is counted just before the AI is called. It is not counted when it is
+        rejected before that (400, 404, 409, 429, 503), when it is a replay, or when the AI service refuses or
+        cannot be reached on the first call. It is counted when the answer succeeds, and when it fails later
+        (time limit, unusable answer).
+
+        Errors: 400 `VALIDATION_ERROR` (`message`: `NOT_BLANK`, `SIZE`; `conversationId`, `tripId`: `INVALID_ID`),
+        `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`; 404 `RESOURCE_NOT_FOUND`; 409
+        `CHAT_IN_PROGRESS` (another question of the same user is being answered), `IDEMPOTENCY_IN_PROGRESS`,
+        `IDEMPOTENCY_KEY_REUSED`; 429 `CHAT_DAILY_LIMIT_EXCEEDED` (this user), `CHAT_SERVICE_LIMIT_EXCEEDED`
+        (whole service), both with `Retry-After` until Asia/Seoul midnight; 502 `CHAT_AI_ERROR`; 503
+        `CHAT_UNAVAILABLE` (assistant is turned off), `CHAT_BUSY` (too many questions at once, with
+        `Retry-After`); 504 `CHAT_TIMEOUT`.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatMessageCreate' }
+      responses:
+        '200':
+          description: Answered question
+          headers:
+            Idempotency-Replayed: { schema: { type: string, enum: ['true'] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatMessageResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429':
+          description: Daily limit reached
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+        '504': { $ref: '#/components/responses/Problem' }
+  /chat/conversations:
+    get:
+      tags: [Chat]
+      summary: List the caller's conversations
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Conversations ordered by lastMessageAt DESC, id DESC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatConversationPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Chat]
+      summary: Permanently delete all of the caller's conversations
+      description: |
+        A question still being answered, including the first question of a conversation that does not exist yet, ends
+        with 404 and its answer is not stored. No conversation appears afterwards. Daily usage is not given back.
+      responses:
+        '204': { description: Deleted (also when there was nothing to delete) }
+        '401': { $ref: '#/components/responses/Problem' }
+  /chat/conversations/{conversationId}:
+    parameters:
+      - { $ref: '#/components/parameters/ConversationId' }
+    delete:
+      tags: [Chat]
+      summary: Permanently delete a conversation
+      description: |
+        Cannot be undone. A question still being answered in this conversation ends with 404 and its answer is
+        not stored. Daily usage is not given back.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /chat/conversations/{conversationId}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/ConversationId' }
+    get:
+      tags: [Chat]
+      summary: List answered questions of a conversation, newest first
+      description: |
+        Each item is one question with its answer. Failed questions are not stored. Cards are rebuilt from the
+        current catalog, so a place that is no longer offered disappears from old answers.
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Answered questions ordered by createdAt DESC, id DESC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatMessagePage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /idempotency-operations/{key}:
     get:
       tags: [Idempotency]
@@ -1448,6 +1610,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
     Page:
       name: page
       in: query
@@ -1464,7 +1631,7 @@ components:
       required: true
       description: |
         Required only for trip creation, trip-place addition, expense creation,
-        receipt upload, OCR retry, and receipt confirmation. Reuse the same
+        receipt upload, OCR retry, receipt confirmation, and chat messages. Reuse the same
         lowercase UUID v4 only for retries of the same user intent and identical
         request; never resend changed data with the same key.
       schema:
@@ -1519,7 +1686,8 @@ components:
         traceId: { type: string }
         errors:
           type: array
-          description: Optional field-level details for 400 `VALIDATION_ERROR`.
+          description: |
+            Optional field-level details for 400 `VALIDATION_ERROR`. Also present with 404 of `POST /chat/messages`.
           items:
             type: object
             required: [field, code]
@@ -2109,6 +2277,176 @@ components:
           $ref: '#/components/schemas/NullableId'
         title: { type: string }
         body: { type: string }
+    ChatStatus:
+      type: object
+      required: [available, unavailableReason, weatherAvailable, maxMessageLength, retentionDays, usage, quickQuestions]
+      properties:
+        available: { type: boolean }
+        unavailableReason:
+          description: |
+            `NOT_CONFIGURED`: the server has no AI key or the assistant is turned off. `SERVICE_LIMIT_REACHED`: the
+            whole service used today's limit; it recovers at `usage.resetsAt`. null when available. The caller's own
+            limit does not change `available`; check `usage.remaining`.
+          anyOf:
+            - { type: string, enum: [NOT_CONFIGURED, SERVICE_LIMIT_REACHED] }
+            - { type: 'null' }
+        weatherAvailable:
+          type: boolean
+          description: |
+            False when the server has no weather key, or for about 10 minutes after the weather service rejected the
+            key or its limit. Answers then leave out the weather and say so.
+        maxMessageLength: { type: integer, examples: [500] }
+        retentionDays:
+          type: integer
+          description: A conversation is deleted this many days after its last message.
+          examples: [30]
+        usage: { $ref: '#/components/schemas/ChatUsage' }
+        quickQuestions:
+          type: array
+          description: Buttons to show in this order. Send `text` unchanged as `message`.
+          items:
+            type: object
+            required: [id, text, requiresTrip]
+            properties:
+              id: { type: string, examples: [RAINY_DAY] }
+              text: { type: string }
+              requiresTrip:
+                type: boolean
+                description: Show only while a trip is selected.
+    ChatUsage:
+      type: object
+      required: [dailyLimit, remaining, resetsAt]
+      properties:
+        dailyLimit: { type: integer, minimum: 0, examples: [30] }
+        remaining: { type: integer, minimum: 0 }
+        resetsAt:
+          description: Next Asia/Seoul midnight.
+          allOf: [{ $ref: '#/components/schemas/Timestamp' }]
+    ChatMessageCreate:
+      type: object
+      required: [conversationId, tripId, message]
+      additionalProperties: false
+      properties:
+        conversationId: { $ref: '#/components/schemas/NullableId' }
+        tripId: { $ref: '#/components/schemas/NullableId' }
+        message: { type: string, minLength: 1, maxLength: 500 }
+    ChatMessageResult:
+      type: object
+      required: [conversation, message, usage]
+      properties:
+        conversation: { $ref: '#/components/schemas/ChatConversation' }
+        message: { $ref: '#/components/schemas/ChatMessage' }
+        usage: { $ref: '#/components/schemas/ChatUsage' }
+    ChatConversation:
+      type: object
+      required: [id, title, tripId, createdAt, lastMessageAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title:
+          type: string
+          description: Beginning of the first question (at most 60 characters). Plain text.
+        tripId:
+          description: Trip of the last question; null when none was selected or the trip was deleted.
+          allOf: [{ $ref: '#/components/schemas/NullableId' }]
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        lastMessageAt: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+    ChatConversationPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ChatConversation' }
+        nextCursor:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+    ChatMessage:
+      type: object
+      required: [id, question, answer, places, notices, sources, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        question: { type: string, description: The user's question. Plain text. }
+        answer:
+          type: string
+          description: |
+            Plain text (may contain line breaks). Render it as text, never as HTML or Markdown. The server removes
+            URLs and control characters.
+        places:
+          type: array
+          maxItems: 5
+          description: Recommended places. Only places the server verified against its catalog are included.
+          items: { $ref: '#/components/schemas/ChatPlaceCard' }
+        notices:
+          type: array
+          description: |
+            Facts the server knows about this answer; show a short fixed text for each known code and ignore
+            unknown codes. `WEATHER_UNAVAILABLE`: the forecast could not be read. `WEATHER_OUT_OF_RANGE`: no
+            forecast exists for a requested date. `EVENT_PERIOD_UNKNOWN`: the period of a recommended festival
+            is not known and must be checked. `PLACES_REMOVED`: a place in the draft answer was left out because
+            it could not be verified.
+          items:
+            type: string
+            enum: [WEATHER_UNAVAILABLE, WEATHER_OUT_OF_RANGE, EVENT_PERIOD_UNKNOWN, PLACES_REMOVED]
+        sources:
+          type: array
+          description: Data sources to credit below the answer. Show `label`, and `issuedAt` when present.
+          items:
+            type: object
+            required: [code, label, issuedAt]
+            properties:
+              code: { type: string, enum: [KTO_TOURAPI, KMA_SHORT_TERM, KMA_MID_TERM] }
+              label: { type: string, examples: ['관광정보 출처: 한국관광공사(TourAPI)', '날씨 출처: 기상청 단기예보'] }
+              issuedAt:
+                description: Forecast issue time; null for tourism data.
+                allOf: [{ $ref: '#/components/schemas/NullableTimestamp' }]
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    ChatMessagePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        nextCursor:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+    ChatPlaceCard:
+      type: object
+      required: [attractionId, name, typeId, typeName, regionId, regionName, address, imageUrl, eventStartDate, eventEndDate, eventStatus, reason]
+      description: |
+        Everything except `reason` comes from the server's catalog. The image rules of `Attraction.imageUrl` apply.
+        Whether the place is already saved is decided by the client from the trip's places.
+      properties:
+        attractionId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        typeId: { $ref: '#/components/schemas/NullableId' }
+        typeName:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        regionId: { $ref: '#/components/schemas/Id' }
+        regionName: { type: string }
+        address:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        imageUrl:
+          anyOf:
+            - { type: string, format: uri }
+            - { type: 'null' }
+        eventStartDate: { $ref: '#/components/schemas/NullableDate' }
+        eventEndDate: { $ref: '#/components/schemas/NullableDate' }
+        eventStatus:
+          description: |
+            Festivals only, null for other types. Calculated when the response is made. `UNKNOWN` means the period
+            is not known; show that it must be checked. `ENDED` appears only in old answers.
+          anyOf:
+            - { type: string, enum: [UPCOMING, ONGOING, ENDED, UNKNOWN] }
+            - { type: 'null' }
+        reason: { type: string, description: Short reason written by the AI. Plain text, may be empty. }
     IdempotencyOperation:
       type: object
       required: [state, resourceType, resourceId, resourceLocation, completedAt, replayAvailableUntil]

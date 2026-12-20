@@ -90,6 +90,9 @@ abstract class ApiIntegrationTestSupport {
             jdbcTemplate.update("DELETE FROM expenses WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM trip_common_budgets WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (" + trips + ")");
+            jdbcTemplate.update("DELETE FROM chat_turns WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM chat_daily_usage WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM trips WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM refresh_sessions WHERE user_id = ? ORDER BY id", id);
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);

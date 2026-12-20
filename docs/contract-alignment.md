@@ -220,7 +220,7 @@
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
 | D30 | 배포 구성 | Oracle Cloud Always Free(서울, A1 VM 1대 2 OCPU/12GB)에서 Docker Compose로 Caddy와 Spring Boot를 띄우고, DB는 같은 VCN의 MySQL HeatWave Always Free를 쓴다(소유자 결정). HeatWave를 못 쓰면 compose `mysql` profile로 대체한다. 먼저 AWS 무료 플랜으로 시작하는 구성은 D32. FE와 API는 **같은 주소**다(FE `VITE_API_BASE_URL=/api/v1`, 쿠키 Secure·Strict 유지). Caddy는 `/api/v1`만 접두어 그대로 백엔드에 넘기고, ETag가 바뀌지 않게 API 응답은 압축하지 않는다. 이미지는 GHCR에 전체 commit SHA 태그로만 올린다(`latest` 없음). 배포는 VM의 `deploy/deploy.sh be|fe <SHA>`가 잠금, 헬스체크, 이전 이미지로 되돌리기를 맡고, GitHub Actions는 이 스크립트만 실행할 수 있는 SSH 키로 부른다. DB 구조는 되돌리지 않으므로 migration은 추가만 하는 것을 원칙으로 한다. 백업은 매일 1회, 14일 보관이다. 영수증 저장소 기준은 AWS S3 그대로이고 처음에는 VM 볼륨도 허용한다. `/actuator/health`만 인증 없이 열고 UP/DOWN만 보여 주며 밖에서는 404다 | `docs/배포_안내서.md`, `deploy/`, `.github/workflows/` |
-| D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다 | `application.properties` |
+| D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다. **D42에서 바뀜**: 챗봇은 자동 구성을 켜지 않고 모델을 직접 만들며, 키는 선택이고 없으면 챗봇만 꺼진다 | `application.properties` |
 | D32 | AWS 무료 플랜 배포 | 오사카 A1 자리가 없어 소유자가 **AWS 무료 플랜**(서울, 리전은 D34에서 바꿈, EC2 t4g.small, ARM64 2 vCPU/2GB, 최대 6개월)으로 먼저 배포하기로 했다. D30을 대체하지 않는다. A1 자리가 나면 D30 구성으로 옮기므로 Oracle 구성과 기본값은 그대로 유지한다. 한 서버에서 Caddy, Spring Boot, MySQL 컨테이너(D30의 `mysql` profile)를 함께 띄우고, `.env`의 `SERVER_SIZE=small`이 `deploy/compose.small.yaml`을 더해 메모리 상한을 줄인다(합계 1,446MB, 힙 480MB). DB 백업은 `BACKUP_STORAGE=s3`로 S3에 두고, 백업과 영수증 저장은 액세스 키 대신 EC2 IAM 역할(IMDSv2, hop limit 2)을 쓴다. 무료 플랜이 끝나면 계정이 닫히고 S3까지 접근할 수 없으므로 종료 전에 DB와 영수증을 계정 밖으로 옮긴다. 작은 서버를 위해 영수증 이미지 검증은 줄여서 읽고 WebP 변환은 한 번에 한 장만 한다. API·DB 변경 없음 | `docs/배포_안내서.md` A, `deploy/compose.small.yaml`, `deploy/lib.sh`, `ReceiptService`, `ReceiptOcrImageConverter` |
 
 ### 11.12 영수증 사진 화소 제한 (2026-12-19)
@@ -305,6 +305,29 @@
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
 | D41 | 축제 기간, 좌표, 소개 | 챗봇(D42)이 쓸 값을 TourAPI에서 채운다. **축제 기간**은 매일 02:00 동기화 뒤 `searchFestival2` 목록으로 전체를 다시 받아 채운다. 배포 뒤 첫 기동 때도 한 번도 끝낸 적이 없으면 바로 받는다. **좌표**는 기존 동기화 목록(`areaBasedSyncList2`)의 `mapx`, `mapy`로 채우고, 이미 적재된 행은 V12가 관광타입 커서를 비워 다음 02:00 동기화부터 전체를 한 번 다시 받는다(호출 한도 안에서 며칠에 나뉠 수 있다). **소개**는 챗봇 대화에 필요한 장소만 `detailCommon2`로 받아 `attractions.description`에 저장하고 다시 쓴다. **하루 호출 수**는 DB에서 Asia/Seoul 날짜별로 센다: 축제 60, 소개 100, 동기화는 나머지 840(재시도, 재시작 포함)이라 합이 1,000을 넘지 않는다. API 형식 변경 없음(`Attraction.description`이 채워지는 장소가 생긴다). migration `V12__enrich_attractions.sql` | openapi `Attraction.description`, 데이터 모델 3.3·4.1, 배포 안내서 |
+
+### 11.20 여행 도우미 챗봇 (2026-12-21)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D42 | 여행 도우미 챗봇 | 앱 사용법과 국내 관광 질문에 답하고 장소를 **추천만 한다**(소유자 결정). AI는 SSAFY GMS의 `gpt-6-luna`이고 주소, 모델, 키는 환경변수로 바꾼다. 비 올 때 대안 추천과 빠른 질문 버튼이 첫 버전 범위이고 하루 일정 초안은 범위 밖이다. 대화는 마지막 메시지 뒤 30일에 지우며 사용자가 직접 지울 수 있다. migration `V13__add_chat.sql`. 세부 동작은 아래 "챗봇 동작" 참고 | openapi `Chat`, 요구사항 FR-CHAT, 데이터 모델 3.9·4.4, 배포 안내서 |
+
+**챗봇 동작(D42)**
+
+1. 사용 대상: 로그인한 사용자. 여행을 고르지 않아도 된다. 다른 사람의 여행이나 대화, 지워졌거나 기한이 지난 대화는 `404`다. 질문의 `404`는 `errors[0].field`가 `conversationId`인지 `tripId`인지로 어느 쪽인지 알린다(없는 것과 남의 것은 구분하지 않는다).
+2. 추천만: 챗봇의 도구는 모두 읽기 전용이다. 여행에 담기는 사용자가 카드의 버튼을 눌러 `POST /trips/{tripId}/places`를 부를 때만 일어난다.
+3. AI에 보내는 정보: 질문, 같은 대화의 최근 질문과 답, 선택한 여행의 지역, 기간, 담은 장소 이름, 예산과 남은 금액. **보내지 않는 정보**: 여행 이름, 방문 예정일, 지출 내역, 메모, 상호, 영수증, 로그인 아이디, 닉네임, 사용자 id, 여행 id. 사용자가 질문에 직접 적은 내용은 그대로 전달된다.
+4. 장소 검증: 모델이 돌려준 장소 id는 이번 대화에서 서버가 찾아 준 적이 있고 지금 활성인 것만 카드로 만든다. 카드의 이름, 주소, 사진, 기간은 DB 값이다. 걸러진 장소가 있으면 `notices`에 `PLACES_REMOVED`를 넣는다.
+5. 축제: 여행을 골랐으면 여행 기간(지난 날은 제외), 아니면 질문의 날짜나 오늘 이후와 겹치는 것만 추천한다. 끝난 축제는 추천하지 않는다. 기간을 모르는 축제는 `eventStatus=UNKNOWN`과 `EVENT_PERIOD_UNKNOWN`으로 표시한다.
+6. 날씨: 기상청 단기예보를 먼저 쓰고 없는 날짜는 중기예보를 쓴다. 둘 다 없는 날짜는 예보가 없다고 답한다(`WEATHER_OUT_OF_RANGE`). 조회에 실패하면 날씨 없이 답한다(`WEATHER_UNAVAILABLE`). 예보 발표 시각은 `sources[].issuedAt`에 준다.
+7. 횟수: 한 사람 하루 30번, 서비스 전체 하루 300번(모두 설정, Asia/Seoul 자정 기준). AI를 부르기 직전에 센다. 그 전에 거절된 요청, 같은 키의 재전송, AI가 첫 호출부터 거절했거나 연결되지 않은 요청은 세지 않는다. 답한 요청과 AI가 응답하기 시작한 뒤 실패한 요청, 시간 초과는 센다. 대화를 지워도 횟수는 돌아오지 않는다.
+8. 동시성: 한 사람은 한 번에 질문 하나(`409 CHAT_IN_PROGRESS`), 서버 전체는 동시에 4개(`503 CHAT_BUSY`)다. AI와 외부 API를 부르는 동안 DB 트랜잭션과 연결을 잡지 않는다.
+9. 재전송: 기존 멱등 저장소(`idempotency_operations`)는 처리하는 동안 DB 트랜잭션을 잡고 응답을 90일 보관하므로 쓰지 않는다. 헤더와 오류 코드는 같게 하고 기록은 챗봇 표에 둔다.
+    - 이미 만든 답은 꺼짐, 혼잡, 한도 검사보다 **먼저** 돌려준다. AI를 부르기 전에 거절한 질문(400, 404, 409 `CHAT_IN_PROGRESS`, 429, 503)과 세지 않은 502는 키를 남기지 않아 나중에 같은 키로 다시 보낼 수 있다.
+    - 코드가 없는 5xx(예상하지 못한 500, 프록시 오류) 뒤에는 **같은 키**로 다시 보낸다. 답이 저장됐으면 그 답을, 아무것도 저장되지 않았으면 새로 처리한 답을 받는다. 서버가 멈춰 처리 중으로 남은 질문은 접수 75초 뒤부터 `504 CHAT_TIMEOUT`이 되어 새 키로 물을 수 있고, 다른 질문도 막지 않는다.
+    - 대화를 하나 또는 모두 지우면 질문, 답, 추천 장소를 지우고 키의 해시만 남긴다. 답하는 중이던 질문(아직 대화가 없는 첫 질문 포함)과 같은 키의 재전송은 `404`이고 새 대화가 생기지 않는다. 남은 해시는 30일 뒤나 탈퇴할 때 지운다.
+10. 장애: AI 키가 없으면 `GET /chat/status`가 `available=false`이고 질문은 `503 CHAT_UNAVAILABLE`이다. AI, 날씨, 관광 API가 멈춰도 서버 기동과 다른 기능은 그대로다.
+11. 로그: 질문, 답, 도구 인자와 결과, 키, 요청 주소를 남기지 않는다. 결과 코드, 토큰 수, 걸린 시간, 도구 호출 수만 남긴다.
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
 
@@ -415,6 +438,12 @@
 
 - 축제 기간, 좌표, 소개와 TourAPI 하루 호출 한도(D41). API 형식 변경 없음
 
+**반영 완료**(여행 도우미 챗봇 PR, migration `V13__add_chat.sql`)
+
+- `GET /chat/status`, `POST /chat/messages`, 대화 목록, 지난 메시지, 대화 삭제(D42). 30일 정리와 회원 탈퇴 삭제 포함
+- Spring AI의 JDBC 대화 기록 표는 어느 환경에서도 만들지 않는다. AI 관련 debug 로그를 껐다
+- 실제 AI와 기상청을 부른 확인은 하지 않았다. 키를 넣은 뒤 배포 안내서 11장의 순서로 확인한다
+
 ## 13. FE 쪽에 적용할 변경 목록
 
 다음 단계에서 같은 결정안으로 FE 저장소에 반영한다.
@@ -470,3 +499,12 @@
     - `500`: 아무것도 지워지지 않았다. 잠시 뒤 다시 시도하게 한다. 응답을 받지 못했으면(연결 끊김, 시간 초과) 탈퇴됐는지 알 수 없으므로 `GET /users/me`로 확인한다. refresh까지 401이면 탈퇴된 것으로 보고 성공과 같이 정리한다.
 34. 다시 결산한 리포트(D39): 완료가 성공할 때마다 `GET /trips/{tripId}/reports?kind=final`을 다시 부른다. 재결산해도 리포트 `id`가 같으므로 `id`만으로 캐시하거나 바뀌었는지 판단하지 않는다. `sourceVersion`은 다시 완료할 때마다 커진다. API 응답은 `Cache-Control: no-store`라 브라우저 HTTP 캐시에는 남지 않는다. 재개 중(`Trip.status`가 `COMPLETED`가 아님)에 받은 final 리포트는 이전 결산 값이므로 현재 금액으로 보여 주지 말고 `/reports/summary`를 쓴다. 배포 전에 이미 재결산한 여행은 옛 값이 남아 있다. 완료된 여행에서 리포트 `sourceVersion`이 `Trip.version`보다 작으면 옛 값이다.
 35. 하루 권장액 초과 알림(D40): 응답 형식은 그대로다. 알림의 금액은 본문이나 `payload.recommendedAmount`를 그대로 보여 주고 `dailyRecommendedAmount`로 다시 계산하지 않는다(지출을 저장하면 둘이 달라진다). 홈이 첫 지출 전에 안내한 하루 금액과 그날 알림의 권장액이 같다(그 사이 예산·일정·앞선 날짜 지출이 바뀌지 않은 경우). 이미 만들어진 알림은 예전 문구 그대로 남는다.
+36. 여행 도우미 챗봇(D42): 대화 화면을 추가한다.
+    - 들어올 때 `GET /chat/status`. `available=false`면 입력을 막고 `unavailableReason`으로 안내한다(지난 대화는 볼 수 있다). 빠른 질문은 `quickQuestions`를 그대로 버튼으로 만들고 `requiresTrip`이면 여행을 골랐을 때만 보여 준다. 누르면 `text`를 그대로 보낸다.
+    - 질문: `POST /chat/messages`, `Idempotency-Key`, 본문 `{ conversationId, tripId, message }`(세 값 모두 필수, 없으면 null). 첫 응답의 `conversation.id`를 다음 질문에 쓴다. `tripId`는 질문마다 지금 고른 여행을 보낸다. 응답은 한 번에 오고 최대 60초쯤 걸리므로 제한 시간을 75초 이상으로 두고 중복 전송을 막는다.
+    - 응답을 못 받았으면 같은 키와 같은 본문으로 다시 보낸다. `409 IDEMPOTENCY_IN_PROGRESS`면 `Retry-After` 뒤 다시 보낸다. 코드가 없는 5xx도 같은 키로 다시 보낸다. `502 CHAT_AI_ERROR`, `504 CHAT_TIMEOUT`은 새 키로 다시 묻는다. `404`는 `errors[0].field`가 `conversationId`면 새 대화로, `tripId`면 여행을 다시 고르게 한다.
+    - `question`, `answer`, `reason`, `title`은 **일반 텍스트**로만 그린다(`v-html`과 마크다운 변환 금지, 줄바꿈은 CSS로).
+    - 카드의 담기 버튼: 여행이 있을 때 `POST /trips/{tripId}/places`에 `attractionId`와 새 `Idempotency-Key`를 보낸다. 이미 담겼는지는 여행의 장소 목록으로 판단한다. 여행이 없으면 먼저 고르게 한다.
+    - `notices`는 코드마다 고정 문구로 보여 주고 모르는 코드는 무시한다. `sources`는 답 아래에 `label`과 `issuedAt`을 보여 준다. 카드 사진에는 D15 규칙을 지킨다.
+    - 남은 횟수는 `usage.remaining`. `429`는 코드로 구분한다: `CHAT_DAILY_LIMIT_EXCEEDED`(내 한도), `CHAT_SERVICE_LIMIT_EXCEEDED`(서비스 전체).
+    - 안내 문구에 넣을 사실: AI 답은 틀릴 수 있다. 질문과 선택한 여행의 지역, 기간, 담은 장소, 예산과 남은 금액이 AI 서비스로 전달되므로 개인정보를 적지 않게 안내한다. 대화는 마지막 메시지 뒤 30일에 지워지고 직접 지울 수 있다.

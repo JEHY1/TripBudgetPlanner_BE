@@ -84,6 +84,15 @@ services:
       WEB_PUSH_VAPID_SUBJECT:
       WEB_PUSH_TTL:
       OPENAI_API_KEY:
+      OPENAI_BASE_URL:
+      OPENAI_CHAT_MODEL:
+      OPENAI_MAX_COMPLETION_TOKENS:
+      OPENAI_REASONING_EFFORT:
+      CHAT_ENABLED:
+      CHAT_DAILY_LIMIT_PER_USER:
+      CHAT_DAILY_LIMIT_TOTAL:
+      CHAT_MAX_CONCURRENT:
+      KMA_SERVICE_KEY:
       GOOGLE_API_KEY:
     volumes:
       - receipts:/data/receipts
