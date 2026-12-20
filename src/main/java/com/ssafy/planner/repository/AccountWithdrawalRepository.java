@@ -29,6 +29,9 @@ public class AccountWithdrawalRepository {
             "DELETE e FROM expenses e JOIN trips t ON t.id = e.trip_id WHERE t.user_id = ?",
             "DELETE b FROM trip_common_budgets b JOIN trips t ON t.id = b.trip_id WHERE t.user_id = ?",
             "DELETE p FROM trip_places p JOIN trips t ON t.id = p.trip_id WHERE t.user_id = ?",
+            "DELETE FROM chat_turns WHERE user_id = ?",
+            "DELETE FROM chat_conversations WHERE user_id = ?",
+            "DELETE FROM chat_daily_usage WHERE user_id = ?",
             "DELETE FROM trips WHERE user_id = ?",
             "DELETE FROM idempotency_operations WHERE user_id = ?",
             // 회전한 세션은 다음 세션을 가리킨다(replaced_by_id). 참조를 먼저 끊어야 순서와 관계없이 지워진다.

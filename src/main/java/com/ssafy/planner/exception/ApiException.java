@@ -138,6 +138,57 @@ public class ApiException extends RuntimeException {
                 HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many requests", detail, retryAfterSeconds);
     }
 
+    public static ApiException validation(String field, String code, String message) {
+        return validation(java.util.List.of(new ProblemResponse.FieldErrorDetail(field, code, message)));
+    }
+
+    /** 503 CHAT_UNAVAILABLE: AI 키가 없거나 챗봇을 껐다. */
+    public static ApiException chatUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_UNAVAILABLE", "Service unavailable",
+                "여행 도우미를 지금 사용할 수 없습니다.", 0);
+    }
+
+    /** 503 CHAT_BUSY: 동시에 처리할 수 있는 질문 수를 넘었다. 하루 횟수에 세지 않는다. */
+    public static ApiException chatBusy() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_BUSY", "Service unavailable",
+                "질문이 많아 지금 답할 수 없습니다. 잠시 후 다시 시도해 주세요.", 5);
+    }
+
+    /** 409 CHAT_IN_PROGRESS: 같은 사용자의 다른 질문에 답하는 중이다. */
+    public static ApiException chatInProgress() {
+        return conflict("CHAT_IN_PROGRESS", "앞 질문에 답하는 중입니다. 답변이 끝난 뒤 다시 보내 주세요.");
+    }
+
+    /** 409 IDEMPOTENCY_IN_PROGRESS: 같은 키의 질문을 처리하는 중이다. */
+    public static ApiException chatSameRequestInProgress() {
+        return new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_IN_PROGRESS", "Conflict",
+                "같은 요청을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.", 2);
+    }
+
+    /** 429 CHAT_DAILY_LIMIT_EXCEEDED: 이 사용자의 오늘 질문 수를 다 썼다. */
+    public static ApiException chatDailyLimitExceeded(long retryAfterSeconds) {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "CHAT_DAILY_LIMIT_EXCEEDED", "Too many requests",
+                "오늘 물어볼 수 있는 횟수를 모두 썼습니다. 내일 다시 이용해 주세요.", retryAfterSeconds);
+    }
+
+    /** 429 CHAT_SERVICE_LIMIT_EXCEEDED: 서비스 전체의 오늘 질문 수를 다 썼다. */
+    public static ApiException chatServiceLimitExceeded(long retryAfterSeconds) {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "CHAT_SERVICE_LIMIT_EXCEEDED", "Too many requests",
+                "오늘은 여행 도우미 이용이 많아 더 답할 수 없습니다. 내일 다시 이용해 주세요.", retryAfterSeconds);
+    }
+
+    /** 502 CHAT_AI_ERROR. */
+    public static ApiException chatAiError() {
+        return new ApiException(HttpStatus.BAD_GATEWAY, "CHAT_AI_ERROR", "Bad gateway",
+                "답변을 만들지 못했습니다. 잠시 후 다시 물어봐 주세요.", 0);
+    }
+
+    /** 504 CHAT_TIMEOUT. */
+    public static ApiException chatTimeout() {
+        return new ApiException(HttpStatus.GATEWAY_TIMEOUT, "CHAT_TIMEOUT", "Gateway timeout",
+                "답변이 너무 오래 걸려 멈췄습니다. 다시 물어봐 주세요.", 0);
+    }
+
     public HttpStatus status() {
         return status;
     }

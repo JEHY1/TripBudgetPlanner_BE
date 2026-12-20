@@ -32,7 +32,10 @@ Copy-Item .env.example .env
 | `AUTH_LOGIN_MAX_ATTEMPTS` | 아이디 하나의 로그인 실패 한도(15분) | `5` |
 | `AUTH_LOGIN_IP_MAX_ATTEMPTS` | 클라이언트 IP 하나의 로그인 실패 한도(15분, 아이디 합산). 아이디 한도보다 커야 함(아니면 기동 실패) | `100` |
 | `AUTH_TRUSTED_PROXIES` | `X-Forwarded-For`를 믿을 리버스 프록시의 IP/CIDR(쉼표 구분). 아래 [리버스 프록시 뒤 배포](#리버스-프록시-뒤-배포) 참고 | 비어 있음(헤더 무시, 직접 연결한 주소 사용) |
-| `OPENAI_API_KEY` | OpenAI 모델 연동 키 | OpenAI 기능을 사용할 때 입력 |
+| `OPENAI_API_KEY` | 여행 도우미 챗봇의 AI 키(기본은 SSAFY GMS 키) | 비우면 챗봇만 꺼짐 |
+| `OPENAI_BASE_URL`, `OPENAI_CHAT_MODEL` | 챗봇 AI의 주소와 모델. OpenAI 공식 키로 옮길 때 함께 바꾼다 | GMS 주소, `gpt-6-luna` |
+| `KMA_SERVICE_KEY` | 기상청 단기예보, 중기예보 키(공공데이터포털에서 각각 활용신청) | `TOUR_API_SERVICE_KEY`와 같은 값. 둘 다 없으면 챗봇이 날씨 없이 답함 |
+| `CHAT_ENABLED`, `CHAT_DAILY_LIMIT_PER_USER`, `CHAT_DAILY_LIMIT_TOTAL`, `CHAT_MAX_CONCURRENT` | 챗봇 사용 여부, 한 사람과 서비스 전체의 하루 질문 수, 동시 처리 수. 자세한 내용은 `docs/배포_안내서.md` 11장 | `true`, `30`, `300`, `4` |
 | `GOOGLE_API_KEY` | Google Gemini 모델 연동 키 | Gemini 기능을 사용할 때 입력 |
 | `TOUR_API_SERVICE_KEY` | 한국관광공사 TourAPI(KorService2) 서비스 키(공공데이터포털 발급, Encoding/Decoding 키 모두 가능) | 비우면 기동 시 최초 적재와 매일 02:00 관광정보 동기화를 건너뛰고 경고만 남김(서버는 계속 동작) |
 | `TOUR_API_SYNC_ENABLED` | 02:00 관광정보 동기화 스케줄 사용 여부 | `true` |

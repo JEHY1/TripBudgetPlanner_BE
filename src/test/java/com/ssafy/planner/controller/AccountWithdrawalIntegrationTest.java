@@ -114,6 +114,9 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
                 "notification_id IN (SELECT id FROM notifications WHERE user_id = ?)");
         tables.put("push_subscriptions", "user_id = ?");
         tables.put("idempotency_operations", "user_id = ?");
+        tables.put("chat_conversations", "user_id = ?");
+        tables.put("chat_turns", "user_id = ?");
+        tables.put("chat_daily_usage", "user_id = ?");
         return tables;
     }
 
@@ -608,11 +611,35 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
                     VALUES (?, ?, ?, ?, 'IN_PROGRESS', ?)
                     """,
                     id, "it:trip:" + tripId, new byte[32], new byte[32], now);
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)
+                    VALUES (?, ?, 'it', ?, ?)
+                    """,
+                    id, tripId, now, now);
+            // 대화에 속한 질문과, 대화 없이 처리 중인 질문
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO chat_turns
+                        (user_id, conversation_id, key_digest, request_fingerprint, state, question, created_at)
+                    SELECT user_id, id, UNHEX(SHA2(CONCAT('it', id), 256)), ?, 'SUCCEEDED', 'it', ?
+                    FROM chat_conversations WHERE trip_id = ?
+                    """,
+                    new byte[32], now, tripId);
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO chat_turns (user_id, key_digest, request_fingerprint, state, created_at)
+                    VALUES (?, UNHEX(SHA2(?, 256)), ?, 'IN_PROGRESS', ?)
+                    """,
+                    id, "it-running" + tripId, new byte[32], now);
             if (deleted) {
                 jdbcTemplate.update("UPDATE trips SET deleted_at = ? WHERE id = ?", now, tripId);
             }
         }
         jdbcTemplate.update("INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)", id, now);
+        jdbcTemplate.update(
+                "INSERT INTO chat_daily_usage (user_id, usage_date, request_count) VALUES (?, ?, 1)",
+                id, java.sql.Date.valueOf(today()));
         // 앞 세션이 뒤 세션을 가리키는 회전 이력과, 방향이 거꾸로인 참조
         UUID family = UUID.randomUUID();
         Instant issued = Instant.now();

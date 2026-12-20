@@ -168,6 +168,19 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 외부 TourAPI 호출은 서버 내부 스케줄러/서비스만 수행한다. 비활성 관광지(원본 비표출·삭제)는 검색에서 빠지고 상세·담기는 404이며, 저장된 여행 장소는 스냅샷을 유지한다. 관광정보·이미지를 보여 주는 화면에는 `관광정보 출처: 한국관광공사(TourAPI)`를 표시한다(데이터 모델 4.1, 결정 D14·D15). 관광지 응답은 `id`, `externalContentId`, `name`, `description`(소개, 없으면 null), `regionId`, `typeId`(nullable), `address`, `imageUrl`을 포함한다. 검색은 `isActive=true` 데이터에 한정하고 `page` 0부터, `size` 기본 20/최대 100이다. 정렬은 `name ASC, id ASC`로 고정한다. `keyword`는 앞뒤 공백을 제거한 뒤 이름 부분 일치(대소문자 무시)로 검색하며 빈 값은 무시한다. 장소 유형 필터 값은 `GET /attraction-types`의 `id`를 쓴다.
 
+### 4.1 여행 도우미 챗봇
+
+| Method | Path | 인증 | 목적 |
+|---|---|---|---|
+| GET | `/chat/status` | 필요 | 사용 가능 여부, 남은 횟수, 빠른 질문 |
+| POST | `/chat/messages` | 필요 | 질문하고 완성된 답을 한 번에 받기(`Idempotency-Key` 필수) |
+| GET | `/chat/conversations?cursor=&limit=` | 필요 | 내 대화 목록 |
+| DELETE | `/chat/conversations` | 필요 | 내 대화 모두 삭제 |
+| DELETE | `/chat/conversations/{conversationId}` | 필요 | 대화 하나 삭제 |
+| GET | `/chat/conversations/{conversationId}/messages?cursor=&limit=` | 필요 | 지난 질문과 답변 |
+
+상세 계약은 openapi `Chat`, 동작은 `contract-alignment.md` 11.20(결정 D42)이 기준이다.
+
 ## 5. 소비 및 리포트
 
 | Method | Path | 목적 |

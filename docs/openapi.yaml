@@ -2274,7 +2274,9 @@ components:
             - { type: 'null' }
         weatherAvailable:
           type: boolean
-          description: False when the server has no weather key. Answers then leave out the weather and say so.
+          description: |
+            False when the server has no weather key, or for about 10 minutes after the weather service rejected the
+            key or its limit. Answers then leave out the weather and say so.
         maxMessageLength: { type: integer, examples: [500] }
         retentionDays:
           type: integer

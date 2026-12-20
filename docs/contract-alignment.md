@@ -220,7 +220,7 @@
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
 | D30 | 배포 구성 | Oracle Cloud Always Free(서울, A1 VM 1대 2 OCPU/12GB)에서 Docker Compose로 Caddy와 Spring Boot를 띄우고, DB는 같은 VCN의 MySQL HeatWave Always Free를 쓴다(소유자 결정). HeatWave를 못 쓰면 compose `mysql` profile로 대체한다. 먼저 AWS 무료 플랜으로 시작하는 구성은 D32. FE와 API는 **같은 주소**다(FE `VITE_API_BASE_URL=/api/v1`, 쿠키 Secure·Strict 유지). Caddy는 `/api/v1`만 접두어 그대로 백엔드에 넘기고, ETag가 바뀌지 않게 API 응답은 압축하지 않는다. 이미지는 GHCR에 전체 commit SHA 태그로만 올린다(`latest` 없음). 배포는 VM의 `deploy/deploy.sh be|fe <SHA>`가 잠금, 헬스체크, 이전 이미지로 되돌리기를 맡고, GitHub Actions는 이 스크립트만 실행할 수 있는 SSH 키로 부른다. DB 구조는 되돌리지 않으므로 migration은 추가만 하는 것을 원칙으로 한다. 백업은 매일 1회, 14일 보관이다. 영수증 저장소 기준은 AWS S3 그대로이고 처음에는 VM 볼륨도 허용한다. `/actuator/health`만 인증 없이 열고 UP/DOWN만 보여 주며 밖에서는 404다 | `docs/배포_안내서.md`, `deploy/`, `.github/workflows/` |
-| D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다 | `application.properties` |
+| D31 | 쓰지 않는 AI 모델 | 지금 기능은 OpenAI·Gemini를 쓰지 않는데 `GOOGLE_API_KEY`가 비어 있으면 자동 구성이 실패해 서버가 기동하지 않았다. `spring.ai.model.*=none`으로 자동 구성을 끈다. 모델을 쓰는 기능을 만들 때 해당 줄을 켜고 키를 필수로 문서화한다. **D42에서 바뀜**: 챗봇은 자동 구성을 켜지 않고 모델을 직접 만들며, 키는 선택이고 없으면 챗봇만 꺼진다 | `application.properties` |
 | D32 | AWS 무료 플랜 배포 | 오사카 A1 자리가 없어 소유자가 **AWS 무료 플랜**(서울, 리전은 D34에서 바꿈, EC2 t4g.small, ARM64 2 vCPU/2GB, 최대 6개월)으로 먼저 배포하기로 했다. D30을 대체하지 않는다. A1 자리가 나면 D30 구성으로 옮기므로 Oracle 구성과 기본값은 그대로 유지한다. 한 서버에서 Caddy, Spring Boot, MySQL 컨테이너(D30의 `mysql` profile)를 함께 띄우고, `.env`의 `SERVER_SIZE=small`이 `deploy/compose.small.yaml`을 더해 메모리 상한을 줄인다(합계 1,446MB, 힙 480MB). DB 백업은 `BACKUP_STORAGE=s3`로 S3에 두고, 백업과 영수증 저장은 액세스 키 대신 EC2 IAM 역할(IMDSv2, hop limit 2)을 쓴다. 무료 플랜이 끝나면 계정이 닫히고 S3까지 접근할 수 없으므로 종료 전에 DB와 영수증을 계정 밖으로 옮긴다. 작은 서버를 위해 영수증 이미지 검증은 줄여서 읽고 WebP 변환은 한 번에 한 장만 한다. API·DB 변경 없음 | `docs/배포_안내서.md` A, `deploy/compose.small.yaml`, `deploy/lib.sh`, `ReceiptService`, `ReceiptOcrImageConverter` |
 
 ### 11.12 영수증 사진 화소 제한 (2026-12-19)
@@ -434,6 +434,12 @@
 **반영 완료**(장소 데이터 보강 PR, migration `V12__enrich_attractions.sql`)
 
 - 축제 기간, 좌표, 소개와 TourAPI 하루 호출 한도(D41). API 형식 변경 없음
+
+**반영 완료**(여행 도우미 챗봇 PR, migration `V13__add_chat.sql`)
+
+- `GET /chat/status`, `POST /chat/messages`, 대화 목록, 지난 메시지, 대화 삭제(D42). 30일 정리와 회원 탈퇴 삭제 포함
+- Spring AI의 JDBC 대화 기록 표는 어느 환경에서도 만들지 않는다. AI 관련 debug 로그를 껐다
+- 실제 AI와 기상청을 부른 확인은 하지 않았다. 키를 넣은 뒤 배포 안내서 11장의 순서로 확인한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 
