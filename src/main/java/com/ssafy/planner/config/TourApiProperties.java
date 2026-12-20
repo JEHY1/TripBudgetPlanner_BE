@@ -14,6 +14,9 @@ public class TourApiProperties {
     private boolean syncEnabled = true;
     private boolean initialLoadEnabled = true;
     private int maxCallsPerRun = 800;
+    private int maxCallsPerDay = 1000;
+    private int festivalMaxCallsPerDay = 60;
+    private int detailMaxCallsPerDay = 100;
     private int pageSize = 100;
     private int maxAttempts = 3;
     private Duration initialBackoff = Duration.ofSeconds(2);
@@ -99,6 +102,31 @@ public class TourApiProperties {
 
     public void setMaxCallsPerRun(int maxCallsPerRun) {
         this.maxCallsPerRun = maxCallsPerRun;
+    }
+
+    /** 모든 용도를 합친 하루 호출 한도. 축제와 소개의 몫을 뺀 나머지가 동기화 몫이다(결정 D41). */
+    public int getMaxCallsPerDay() {
+        return maxCallsPerDay;
+    }
+
+    public void setMaxCallsPerDay(int maxCallsPerDay) {
+        this.maxCallsPerDay = maxCallsPerDay;
+    }
+
+    public int getFestivalMaxCallsPerDay() {
+        return festivalMaxCallsPerDay;
+    }
+
+    public void setFestivalMaxCallsPerDay(int festivalMaxCallsPerDay) {
+        this.festivalMaxCallsPerDay = festivalMaxCallsPerDay;
+    }
+
+    public int getDetailMaxCallsPerDay() {
+        return detailMaxCallsPerDay;
+    }
+
+    public void setDetailMaxCallsPerDay(int detailMaxCallsPerDay) {
+        this.detailMaxCallsPerDay = detailMaxCallsPerDay;
     }
 
     public int getPageSize() {

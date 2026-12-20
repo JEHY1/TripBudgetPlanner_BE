@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -91,7 +92,9 @@ public class HttpTourApiClient implements TourApiClient {
                     text(item, "firstimage"),
                     text(item, "lDongRegnCd"),
                     text(item, "showflag"),
-                    text(item, "modifiedtime")));
+                    text(item, "modifiedtime"),
+                    text(item, "mapx"),
+                    text(item, "mapy")));
         }
         return new TourApiPage(
                 items,
@@ -100,10 +103,37 @@ public class HttpTourApiClient implements TourApiClient {
                 intValue(body, "totalCount", items.size()));
     }
 
-    /** 오퍼레이션을 호출하고 정상 응답의 `response.body` 노드를 돌려준다. 데이터 없음(03)은 빈 body로 본다. */
+    @Override
+    public TourApiFestivalPage fetchFestivalPage(String eventStartDate, int pageNo, int numOfRows) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("numOfRows", Integer.toString(numOfRows));
+        params.put("pageNo", Integer.toString(pageNo));
+        params.put("arrange", "A");
+        params.put("eventStartDate", eventStartDate);
+        JsonNode body = call("searchFestival2", params);
+        List<TourApiFestival> items = new ArrayList<>();
+        for (JsonNode item : items(body)) {
+            items.add(new TourApiFestival(
+                    text(item, "contentid"), text(item, "eventstartdate"), text(item, "eventenddate")));
+        }
+        return new TourApiFestivalPage(items, intValue(body, "totalCount", items.size()));
+    }
+
+    @Override
+    public String fetchOverview(String contentId, Duration timeout) {
+        JsonNode body = call("detailCommon2", Map.of("contentId", contentId), timeout);
+        List<JsonNode> items = items(body);
+        return items.isEmpty() ? null : text(items.get(0), "overview");
+    }
+
     private JsonNode call(String operation, Map<String, String> params) {
+        return call(operation, params, properties.getReadTimeout());
+    }
+
+    /** 오퍼레이션을 호출하고 정상 응답의 `response.body` 노드를 돌려준다. 데이터 없음(03)은 빈 body로 본다. */
+    private JsonNode call(String operation, Map<String, String> params, Duration timeout) {
         HttpRequest request = HttpRequest.newBuilder(uri(operation, params))
-                .timeout(properties.getReadTimeout())
+                .timeout(timeout)
                 .header("Accept", "application/json")
                 .GET()
                 .build();

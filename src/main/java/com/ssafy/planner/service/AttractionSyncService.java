@@ -13,7 +13,10 @@ import com.ssafy.planner.model.AttractionSyncResult.ScopeStatus;
 import com.ssafy.planner.repository.AttractionSyncRepository;
 import com.ssafy.planner.repository.AttractionSyncRepository.AttractionUpsert;
 import com.ssafy.planner.repository.AttractionSyncRepository.SyncState;
+import com.ssafy.planner.service.TourApiCallBudget.Purpose;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -50,7 +53,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       upsert와 커서 이동을 같이 커밋한다. 다른 인스턴스가 먼저 커서를 옮겼으면 이 범위를 멈춘다.</li>
  *   <li>timeout·429·5xx·일시 오류 코드는 지수 backoff로 제한 횟수만 재시도한다. 인증 실패·일일 한도 초과는
  *       이번 실행을 멈춘다. 한 실행의 호출 수(재시도 포함)는 `max-calls-per-run`을 넘지 않으며, 다 쓰면 커서를 남기고
- *       다음 실행이 이어 받는다.</li>
+ *       다음 실행이 이어 받는다. 축제·소개와 나눠 쓰는 하루 한도({@link TourApiCallBudget})를 다 써도 같다.</li>
  * </ul>
  * 서비스 키가 없으면 아무 호출도 하지 않고 경고만 남긴다.
  */
@@ -73,6 +76,7 @@ public class AttractionSyncService {
     private final TourApiClient client;
     private final TourApiProperties properties;
     private final AttractionSyncRepository repository;
+    private final TourApiCallBudget budget;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean();
@@ -81,11 +85,13 @@ public class AttractionSyncService {
             TourApiClient client,
             TourApiProperties properties,
             AttractionSyncRepository repository,
+            TourApiCallBudget budget,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.client = client;
         this.properties = properties;
         this.repository = repository;
+        this.budget = budget;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -368,6 +374,8 @@ public class AttractionSyncService {
                 truncate(item.title(), NAME_MAX),
                 address == null ? null : truncate(address, ADDRESS_MAX),
                 image,
+                coordinate(item.mapX(), 124, 132),
+                coordinate(item.mapY(), 32, 39.5),
                 !"0".equals(item.showflag()));
     }
 
@@ -379,7 +387,7 @@ public class AttractionSyncService {
         long backoffMillis = Math.max(0, properties.getInitialBackoff().toMillis());
         int maxAttempts = Math.max(1, properties.getMaxAttempts());
         for (int attempt = 1; ; attempt++) {
-            if (run.calls >= properties.getMaxCallsPerRun()) {
+            if (run.calls >= properties.getMaxCallsPerRun() || !budget.tryAcquire(Purpose.SYNC)) {
                 throw new CallBudgetExhausted();
             }
             run.calls++;
@@ -402,7 +410,7 @@ public class AttractionSyncService {
         }
     }
 
-    private static void sleep(long millis) {
+    static void sleep(long millis) {
         if (millis <= 0) {
             return;
         }
@@ -425,6 +433,20 @@ public class AttractionSyncService {
         return addr2 == null ? addr1 : addr1 + " " + addr2;
     }
 
+    /** 빈 값이나 0처럼 국내 범위를 벗어난 좌표는 모르는 것으로 둔다. */
+    private static BigDecimal coordinate(String value, double min, double max) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            double number = Double.parseDouble(value);
+            return number >= min && number <= max
+                    ? BigDecimal.valueOf(number).setScale(7, RoundingMode.HALF_UP) : null;
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
     private static String imageUrl(String url) {
         if (url == null || url.length() > IMAGE_URL_MAX) {
             return null;
@@ -432,7 +454,7 @@ public class AttractionSyncService {
         return url.startsWith("http://") || url.startsWith("https://") ? url : null;
     }
 
-    private static String truncate(String value, int maxCodePoints) {
+    static String truncate(String value, int maxCodePoints) {
         if (value.codePointCount(0, value.length()) <= maxCodePoints) {
             return value;
         }
