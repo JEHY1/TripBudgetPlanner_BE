@@ -177,6 +177,17 @@ public class ApiException extends RuntimeException {
                 "오늘은 여행 도우미 이용이 많아 더 답할 수 없습니다. 내일 다시 이용해 주세요.", retryAfterSeconds);
     }
 
+    /**
+     * 404 RESOURCE_NOT_FOUND와 함께 어느 ID인지 {@code errors[].field}(conversationId, tripId)로 알린다.
+     * 없는 것, 지운 것, 다른 사용자의 것은 구분하지 않는다.
+     */
+    public static ApiException chatNotFound(String field) {
+        return new ApiException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Not found",
+                "요청한 리소스를 찾을 수 없습니다.", 0,
+                ProblemExtensions.fieldErrors(java.util.List.of(new ProblemResponse.FieldErrorDetail(
+                        field, "NOT_FOUND", "찾을 수 없습니다."))));
+    }
+
     /** 502 CHAT_AI_ERROR. */
     public static ApiException chatAiError() {
         return new ApiException(HttpStatus.BAD_GATEWAY, "CHAT_AI_ERROR", "Bad gateway",

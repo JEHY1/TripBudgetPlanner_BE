@@ -570,6 +570,20 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
                 String.class, userId, new byte[32]));
     }
 
+    /** 처리 중에 서버가 멈춘 질문을 같은 키로 다시 보내면 잠시 409였다가 504로 끝난다. */
+    @Test
+    void interruptedQuestionEndsAsTimeoutForTheSameKey() throws Exception {
+        SERVER.aiReplies(answer("답"));
+        String key = key();
+        ask(bearer, key, body(null, null, "질문")).andExpect(status().isOk());
+        for (int[] expected : new int[][] {{60, 409}, {80, 504}}) {
+            jdbcTemplate.update("UPDATE chat_turns SET state = 'IN_PROGRESS', created_at = ? WHERE user_id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(expected[0])), userId);
+            ask(bearer, key, body(null, null, "질문")).andExpect(status().is(expected[1]));
+        }
+        assertEquals(1, SERVER.aiRequests().size());
+    }
+
     // ---- 한도 ----
 
     @Test
@@ -577,10 +591,16 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
         jdbcTemplate.update("INSERT INTO chat_daily_usage (user_id, usage_date, request_count) VALUES (?, ?, 29)",
                 userId, Date.valueOf(today()));
         SERVER.aiReplies(answer("마지막 답"));
-        ask(bearer, null, null, "질문").andExpect(status().isOk()).andExpect(jsonPath("$.usage.remaining").value(0));
-        ask(bearer, null, null, "질문").andExpect(status().isTooManyRequests())
+        String answered = key();
+        ask(bearer, answered, body(null, null, "질문")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.usage.remaining").value(0));
+        String rejected = key();
+        ask(bearer, rejected, body(null, null, "질문")).andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("CHAT_DAILY_LIMIT_EXCEEDED"))
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+        // 이미 만든 답은 한도를 다 썼어도 다시 받을 수 있다.
+        ask(bearer, answered, body(null, null, "질문")).andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Replayed", "true"));
 
         resetServiceCount(300);
         ask(otherBearer, null, null, "질문").andExpect(status().isTooManyRequests())
@@ -590,6 +610,13 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
                 .andExpect(jsonPath("$.unavailableReason").value("SERVICE_LIMIT_REACHED"))
                 .andExpect(jsonPath("$.usage.remaining").value(30));
         assertEquals(1, SERVER.aiRequests().size());
+
+        // 거절된 키는 남지 않아 한도가 풀린 뒤 그대로 다시 쓴다.
+        resetServiceCount(0);
+        jdbcTemplate.update("UPDATE chat_daily_usage SET request_count = 0 WHERE user_id = ?", userId);
+        SERVER.aiReplies(answer("다음 날의 답"));
+        ask(bearer, rejected, body(null, null, "질문")).andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Idempotency-Replayed"));
     }
 
     @Test
@@ -650,10 +677,12 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
         long deletedTrip = insertTrip(userId, today(), today());
         jdbcTemplate.update("UPDATE trips SET deleted_at = NOW() WHERE id = ?", deletedTrip);
 
-        ask(bearer, null, otherTrip, "질문").andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
-        ask(bearer, null, deletedTrip, "질문").andExpect(status().isNotFound());
-        ask(bearer, conversationId, null, "질문").andExpect(status().isNotFound());
+        // 남의 것, 지운 것, 없는 것의 응답이 같다.
+        for (long trip : new long[] {otherTrip, deletedTrip, Long.MAX_VALUE}) {
+            notFound(ask(bearer, null, trip, "질문"), "tripId");
+        }
+        notFound(ask(bearer, conversationId, null, "질문"), "conversationId");
+        notFound(ask(bearer, Long.toString(Long.MAX_VALUE), null, "질문"), "conversationId");
         mockMvc.perform(get("/api/v1/chat/conversations/" + conversationId + "/messages")
                 .header(HttpHeaders.AUTHORIZATION, bearer)).andExpect(status().isNotFound());
         mockMvc.perform(delete("/api/v1/chat/conversations/" + conversationId)
@@ -693,24 +722,42 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
     // ---- 삭제와 보관 ----
 
     @Test
-    void deletingTheConversationWhileAnsweringStoresNothing() throws Exception {
+    void deletingWhileAnsweringStoresNothingAndTheSameKeyCannotBringItBack() throws Exception {
         SERVER.aiReplies(answer("첫 답"));
-        String conversationId = json(ask(bearer, null, null, "질문")).at("/conversation/id").asString();
+        String firstKey = key();
+        String conversationId = json(ask(bearer, firstKey, body(null, null, "질문"))).at("/conversation/id").asString();
         SERVER.ai(request -> {
-            jdbcTemplate.update("DELETE FROM chat_conversations WHERE id = ?", conversationId);
+            turnStore.delete(userId, Long.parseLong(conversationId));
             return answer("지운 뒤의 답");
         });
-        ask(bearer, conversationId, null, "이어서").andExpect(status().isNotFound());
+        notFound(ask(bearer, conversationId, null, "이어서"), "conversationId");
+        // 답은 받지 못했지만 저장됐던 질문을 대화를 지운 뒤 다시 보낸 경우
+        notFound(ask(bearer, firstKey, body(null, null, "질문")), "conversationId");
+
         SERVER.ai(request -> {
             turnStore.deleteAll(userId);
             return answer("모두 지운 뒤의 답");
         });
-        ask(bearer, null, null, "새 질문").andExpect(status().isNotFound());
+        String newKey = key();
+        notFound(ask(bearer, newKey, body(null, null, "새 질문")), "conversationId");
+        notFound(ask(bearer, newKey, body(null, null, "새 질문")), "conversationId");
 
+        assertEquals(3, SERVER.aiRequests().size());
         assertEquals(0, conversations(userId));
         assertEquals(0, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM chat_turns WHERE user_id = ?", Integer.class, userId));
+                """
+                SELECT COUNT(*) FROM chat_turns WHERE user_id = ?
+                AND (question IS NOT NULL OR answer IS NOT NULL OR places IS NOT NULL OR state <> 'FAILED')
+                """,
+                Integer.class, userId));
         assertEquals(27, remaining(bearer));
+    }
+
+    private static void notFound(ResultActions actions, String field) throws Exception {
+        actions.andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(jsonPath("$.errors[0].field").value(field))
+                .andExpect(jsonPath("$.errors[0].code").value("NOT_FOUND"));
     }
 
     @Test

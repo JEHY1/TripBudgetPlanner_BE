@@ -60,7 +60,8 @@ public class ChatTurnStore {
     }
 
     public ChatConversationRecord requireConversation(long userId, long conversationId) {
-        return repository.findConversation(conversationId, userId, aliveAfter()).orElseThrow(ApiException::notFound);
+        return repository.findConversation(conversationId, userId, aliveAfter())
+                .orElseThrow(() -> ApiException.chatNotFound("conversationId"));
     }
 
     /** 같은 키의 질문이 있으면: 성공은 저장된 답, 실패는 같은 오류, 처리 중이면 409. */
@@ -80,7 +81,11 @@ public class ChatTurnStore {
     }
 
     static ApiException failure(String errorCode) {
-        return "CHAT_TIMEOUT".equals(errorCode) ? ApiException.chatTimeout() : ApiException.chatAiError();
+        return switch (errorCode) {
+            case "CHAT_TIMEOUT" -> ApiException.chatTimeout();
+            case "DELETED" -> ApiException.chatNotFound("conversationId");
+            default -> ApiException.chatAiError();
+        };
     }
 
     /** 한도를 확인하고 세면서 질문을 접수한다. 거절하면 모두 되돌아가 횟수가 늘지 않는다. */
@@ -102,7 +107,7 @@ public class ChatTurnStore {
             }
             repository.failTurn(running.id(), "CHAT_TIMEOUT", now());
         }
-        TripRecord trip = request.tripId() == null ? null : tripAccess.requireOwned(userId, request.tripId());
+        TripRecord trip = request.tripId() == null ? null : requireTrip(userId, request.tripId());
         if (request.conversationId() != null) {
             requireConversation(userId, request.conversationId());
         }
@@ -119,6 +124,14 @@ public class ChatTurnStore {
         return new Started(turnId, today, trip, null);
     }
 
+    private TripRecord requireTrip(long userId, long tripId) {
+        try {
+            return tripAccess.requireOwned(userId, tripId);
+        } catch (ApiException exception) {
+            throw ApiException.chatNotFound("tripId");
+        }
+    }
+
     /** 답하는 동안 대화를 지웠으면 404, 탈퇴했으면 401이고 아무것도 저장하지 않는다. */
     @Transactional
     public void complete(Request request, Started started, String title, CompletedTurn turn) {
@@ -130,10 +143,10 @@ public class ChatTurnStore {
         if (conversationId == null) {
             conversationId = repository.insertConversation(request.userId(), request.tripId(), title, now);
         } else if (!repository.touchConversation(conversationId, request.userId(), request.tripId(), now)) {
-            throw ApiException.notFound();
+            throw ApiException.chatNotFound("conversationId");
         }
         if (!repository.completeTurn(started.turnId(), conversationId, turn, now)) {
-            throw ApiException.notFound();
+            throw ApiException.chatNotFound("conversationId");
         }
     }
 
@@ -153,10 +166,19 @@ public class ChatTurnStore {
         counters.decrement(SERVICE_COUNTER, started.usageDate());
     }
 
-    /** 답하는 중인 질문까지 지워, 그 답이 나중에 새 대화로 저장되지 않게 한다. */
+    @Transactional
+    public void delete(long userId, long conversationId) {
+        if (!repository.lockUserShared(userId)
+                || !repository.lockConversation(conversationId, userId, aliveAfter())) {
+            throw ApiException.notFound();
+        }
+        repository.deleteConversation(conversationId);
+    }
+
     @Transactional
     public void deleteAll(long userId) {
         if (repository.lockUserShared(userId)) {
+            repository.lockConversations(userId);
             repository.deleteAllConversations(userId);
         }
     }

@@ -9,7 +9,7 @@ import java.util.Map;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
-/** 앱 사용 안내문(chat/help.md). 챗봇은 여기 있는 기능만 설명한다. 화면이나 기능이 바뀌면 이 파일도 고친다. */
+/** 앱 사용 안내문(chat/app-guide.md). 챗봇은 여기 있는 기능만 설명한다. 화면이나 기능이 바뀌면 이 파일도 고친다. */
 @Component
 class ChatHelp {
     private final Map<String, String> sections = new LinkedHashMap<>();
@@ -17,7 +17,7 @@ class ChatHelp {
     ChatHelp() {
         String text;
         try {
-            text = new ClassPathResource("chat/help.md").getContentAsString(StandardCharsets.UTF_8);
+            text = new ClassPathResource("chat/app-guide.md").getContentAsString(StandardCharsets.UTF_8);
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }

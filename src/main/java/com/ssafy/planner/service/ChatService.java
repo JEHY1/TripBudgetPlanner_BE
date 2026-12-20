@@ -137,7 +137,8 @@ public class ChatService {
                 return new AskResult(result(userId, started.replay()), true);
             }
             answer(request, started, body.message().strip());
-            return new AskResult(result(userId, store.replay(request).orElseThrow(ApiException::notFound)), false);
+            return new AskResult(result(userId, store.replay(request)
+                    .orElseThrow(() -> ApiException.chatNotFound("conversationId"))), false);
         } finally {
             slots.release();
         }
@@ -307,9 +308,7 @@ public class ChatService {
     }
 
     public void deleteConversation(long userId, long conversationId) {
-        if (!repository.deleteConversation(conversationId, userId, store.aliveAfter())) {
-            throw ApiException.notFound();
-        }
+        store.delete(userId, conversationId);
     }
 
     public void deleteAllConversations(long userId) {

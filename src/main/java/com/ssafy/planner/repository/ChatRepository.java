@@ -36,6 +36,11 @@ public class ChatRepository {
             rs.getString("notices"),
             rs.getString("sources"),
             rs.getTimestamp("created_at").toInstant());
+    private static final String ERASE_TURNS = """
+            UPDATE chat_turns
+            SET state = 'FAILED', error_code = 'DELETED', conversation_id = NULL, question = NULL, answer = NULL,
+                places = NULL, notices = NULL, sources = NULL
+            """;
     private static final String CONVERSATION_SELECT = """
             SELECT c.id, t.id AS trip_id, c.title, c.created_at, c.last_message_at
             FROM chat_conversations c
@@ -195,16 +200,30 @@ public class ChatRepository {
                 TURN_MAPPER, arguments.toArray());
     }
 
-    /** 질문은 외래키가 함께 지운다. */
-    public boolean deleteConversation(long conversationId, long userId, Instant aliveAfter) {
-        return jdbcTemplate.update(
-                "DELETE FROM chat_conversations WHERE id = ? AND user_id = ? AND last_message_at > ?",
-                conversationId, userId, Timestamp.from(aliveAfter)) > 0;
+    /** 대화를 잠근다. 답변 저장과 같은 순서(대화 → 질문)로 잠가 교착을 피한다. 없으면 false. */
+    public boolean lockConversation(long conversationId, long userId, Instant aliveAfter) {
+        return !jdbcTemplate.queryForList(
+                "SELECT id FROM chat_conversations WHERE id = ? AND user_id = ? AND last_message_at > ? FOR UPDATE",
+                Long.class, conversationId, userId, Timestamp.from(aliveAfter)).isEmpty();
     }
 
-    /** 첫 질문에 답하는 중인 새 대화도 저장되지 않게 처리 중인 질문까지 지운다. */
+    public void lockConversations(long userId) {
+        jdbcTemplate.queryForList(
+                "SELECT id FROM chat_conversations WHERE user_id = ? ORDER BY id FOR UPDATE", Long.class, userId);
+    }
+
+    /**
+     * 대화를 지운다. 질문, 답변, 추천 장소는 모두 지우고 키의 해시만 {@code DELETED}로 남긴다. 처리 중이던 답이 저장되거나
+     * 같은 키로 다시 보낸 질문이 새 대화를 만드는 것을 막기 위해서다. 남은 기록은 보관 기간이 지나면 지운다.
+     */
+    public void deleteConversation(long conversationId) {
+        jdbcTemplate.update(ERASE_TURNS + " WHERE conversation_id = ?", conversationId);
+        jdbcTemplate.update("DELETE FROM chat_conversations WHERE id = ?", conversationId);
+    }
+
+    /** 아직 대화가 없는 첫 질문까지 포함해 사용자의 모든 질문과 대화를 {@link #deleteConversation}처럼 지운다. */
     public void deleteAllConversations(long userId) {
-        jdbcTemplate.update("DELETE FROM chat_turns WHERE user_id = ?", userId);
+        jdbcTemplate.update(ERASE_TURNS + " WHERE user_id = ?", userId);
         jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", userId);
     }
 
@@ -214,7 +233,7 @@ public class ChatRepository {
                 Timestamp.from(cutoff), limit);
     }
 
-    /** 대화에 속하지 않은 실패 기록(본문 없음)을 지운다. */
+    /** 본문이 없는 기록(실패, 지운 대화의 키)을 지운다. */
     public int deleteOldTurnsWithoutAnswer(Instant cutoff, int limit) {
         return jdbcTemplate.update(
                 "DELETE FROM chat_turns WHERE created_at <= ? AND state <> 'SUCCEEDED' ORDER BY created_at LIMIT ?",

@@ -1367,7 +1367,8 @@ paths:
         `conversationId: null` starts a conversation, which is created only when the answer succeeds. `tripId` is
         the trip selected for this question; send it with every question (null when no trip is selected). It may
         change within a conversation. A conversation or trip that does not exist, was deleted or expired, or
-        belongs to another user returns 404 `RESOURCE_NOT_FOUND`.
+        belongs to another user returns 404 `RESOURCE_NOT_FOUND`. `errors[0].field` tells which id it was
+        (`conversationId` or `tripId`, `errors[0].code` = `NOT_FOUND`); the cases themselves are not distinguished.
 
         The assistant only recommends. It never changes a trip. To save a card, call
         `POST /trips/{tripId}/places` with the card's `attractionId` after the user presses the button.
@@ -1377,8 +1378,21 @@ paths:
         neither processed nor counted again. While it is still running the result is 409
         `IDEMPOTENCY_IN_PROGRESS` with `Retry-After`. A question that failed after the AI was called replays the same 502 or
         504; use a new key to ask again. The same key with a different body returns 409
-        `IDEMPOTENCY_KEY_REUSED`. Keys are kept as long as the conversation. This operation is not covered by
-        `/idempotency-operations/{key}`.
+        `IDEMPOTENCY_KEY_REUSED`. This operation is not covered by `/idempotency-operations/{key}`.
+
+        The stored answer is returned before the assistant's availability, capacity, and limits are checked, so a
+        retry works even when the assistant was turned off or today's limit was used up in the meantime. A question
+        rejected before the AI is called (400, 404, 409 `CHAT_IN_PROGRESS`, 429, 503) and a 502 that was not
+        counted leave nothing behind: the same key can be used again later.
+
+        After an unexpected 5xx without one of the codes below (for example 500 `INTERNAL_ERROR` or a proxy error),
+        resend with the same key. If the answer was already stored it is returned; if nothing was stored the
+        question is processed. A question interrupted by a server stop never stays `IDEMPOTENCY_IN_PROGRESS`:
+        75 seconds after it was accepted the same key returns 504 `CHAT_TIMEOUT`, and then a new key is needed.
+        It does not block the user's other questions after that time either.
+
+        Keys are kept for 30 days. If the conversation (or all conversations) was deleted, also while the question
+        was being answered, the same key returns 404 (`conversationId`) and no conversation is created again.
 
         Daily limit: 30 questions per user per Asia/Seoul calendar day by default, plus a limit for the whole
         service. A question is counted just before the AI is called. It is not counted when it is
@@ -1444,6 +1458,9 @@ paths:
     delete:
       tags: [Chat]
       summary: Permanently delete all of the caller's conversations
+      description: |
+        A question still being answered, including the first question of a conversation that does not exist yet, ends
+        with 404 and its answer is not stored. No conversation appears afterwards. Daily usage is not given back.
       responses:
         '204': { description: Deleted (also when there was nothing to delete) }
         '401': { $ref: '#/components/responses/Problem' }
@@ -1669,7 +1686,8 @@ components:
         traceId: { type: string }
         errors:
           type: array
-          description: Optional field-level details for 400 `VALIDATION_ERROR`.
+          description: |
+            Optional field-level details for 400 `VALIDATION_ERROR`. Also present with 404 of `POST /chat/messages`.
           items:
             type: object
             required: [field, code]

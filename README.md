@@ -100,6 +100,32 @@ local 프로필(`src/main/resources/application-local.yml`)의 기본값:
 
 **테스트**: `./mvnw test`는 `.env`의 `DB_URL`이 가리키는 로컬 MySQL을 사용합니다. 테스트가 만든 데이터는 끝나면 지웁니다.
 
+### 챗봇을 모의 AI로 실행
+
+화면을 연동할 때는 AI 키와 기상청 키 없이 모의 응답으로 실행할 수 있습니다. local 프로필로 뜨고 실제 AI, 기상청, TourAPI를 부르지 않습니다. 위 1, 2번처럼 로컬 DB와 `.env`만 준비하세요. 로컬(`localhost`, `127.0.0.1`) DB가 아니면 실행을 멈춥니다.
+
+```powershell
+.\mvnw.cmd spring-boot:test-run "-Dspring-boot.run.main-class=com.ssafy.planner.tools.chatmock.ChatMockApplication"
+```
+```bash
+./mvnw spring-boot:test-run -Dspring-boot.run.main-class=com.ssafy.planner.tools.chatmock.ChatMockApplication
+```
+
+관광지가 비어 있으면 로컬 시드를 넣고, 시험용 축제 3건(서울, `LOCAL-MOCK-FEST-*`)을 추가합니다. 질문에 들어간 낱말로 답이 정해집니다.
+
+| 질문에 넣을 낱말 | 답 |
+| --- | --- |
+| `추천`, `장소`, `곳` | 서울 장소 카드. `다른`도 넣으면 앞에서 추천한 곳을 뺌(로컬 시드는 서울에 3곳뿐이라 두 번째부터는 카드가 없음) |
+| `축제` | 열리는 중, 예정, 기간을 모르는 축제 카드(`EVENT_PERIOD_UNKNOWN`). 여행을 골랐으면 그 지역과 기간 |
+| `없는 장소` | 확인할 수 없는 장소를 섞은 답(`PLACES_REMOVED`) |
+| `날씨` | 날짜별 예보. 여행이 열흘 넘게 남았으면 `WEATHER_OUT_OF_RANGE` |
+| `예산`, `방법` | 남은 예산, 앱 사용법 |
+| `오래` | 20초 뒤에 답함(대기 화면, 같은 키 재전송, 답하는 중 삭제 확인) |
+| `오류` | `502 CHAT_AI_ERROR`. 횟수를 세지 않음 |
+| `깨진 답` | `502 CHAT_AI_ERROR`. 횟수를 셈 |
+
+한도는 환경변수로 줄여 확인합니다. 예: `CHAT_DAILY_LIMIT_PER_USER=2`, `CHAT_DAILY_LIMIT_TOTAL=3`. 꺼진 상태는 `CHAT_ENABLED=false`로 봅니다.
+
 ## 관광지 최초 적재
 
 서버를 처음 띄웠을 때 관광지가 없으면 02:00 TourAPI 동기화와 **같은 로직**(`AttractionSyncService.syncAll()`)을 한 번 돌려 전국 관광지(관광타입 8종)와 지역 이름·관광지 유형을 채웁니다(결정 D23, `docs/데이터_모델_및_배치_명세.md` 4.1.1).
