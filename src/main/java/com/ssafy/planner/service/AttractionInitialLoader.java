@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
  *       끝내지 못한 범위(`last_success_at` 없음, 지역 다시 받기 포함)가 있을 때. 뒤 조건 덕분에 적재가 중간에 멈춰 행이 일부만 들어가도
  *       다음 시작에서 이어서 한다(02:00 실행도 같은 커서를 이어 받는다).</li>
  *   <li>키가 없거나 호출이 실패해도 경고 로그만 남기고 서버는 계속 동작한다. 키는 로그에 남기지 않는다.</li>
+ *   <li>이어서 축제 기간을 한 번도 끝까지 받은 적이 없으면 받는다({@link FestivalPeriodSyncService}, 결정 D41).</li>
  * </ul>
  */
 @Component
@@ -36,13 +37,16 @@ public class AttractionInitialLoader {
     private final AttractionSyncService syncService;
     private final AttractionSyncRepository repository;
     private final TourApiProperties properties;
+    private final FestivalPeriodSyncService festivalService;
     private volatile Thread worker;
 
     AttractionInitialLoader(
-            AttractionSyncService syncService, AttractionSyncRepository repository, TourApiProperties properties) {
+            AttractionSyncService syncService, AttractionSyncRepository repository, TourApiProperties properties,
+            FestivalPeriodSyncService festivalService) {
         this.syncService = syncService;
         this.repository = repository;
         this.properties = properties;
+        this.festivalService = festivalService;
     }
 
     public enum Decision {
@@ -69,7 +73,10 @@ public class AttractionInitialLoader {
             LOGGER.info("Attraction initial load is disabled (TOUR_API_INITIAL_LOAD_ENABLED=false)");
             return;
         }
-        Thread thread = new Thread(this::loadIfNeeded, THREAD_NAME);
+        Thread thread = new Thread(() -> {
+            loadIfNeeded();
+            festivalService.syncIfNeverCompleted();
+        }, THREAD_NAME);
         thread.setDaemon(true);
         worker = thread;
         thread.start();

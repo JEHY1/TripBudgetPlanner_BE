@@ -1757,7 +1757,9 @@ components:
         externalContentId: { type: string }
         name: { type: string }
         description:
-          description: TourAPI overview; null when not provided (never a placeholder).
+          description: |
+            TourAPI overview as plain text; null when not provided (never a placeholder). It is filled per place
+            when the travel assistant first needs it (decision D41), so most places still have null.
           anyOf:
             - { type: string }
             - { type: 'null' }

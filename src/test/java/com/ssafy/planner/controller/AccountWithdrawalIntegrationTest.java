@@ -120,7 +120,7 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
     /** 사용자와 연결되지 않은 표. auth_login_rate_limits는 해시 키라 따로 확인한다. */
     private static final Set<String> OTHER_TABLES = Set.of(
             "regions", "place_types", "attractions", "attraction_sync_state", "auth_login_rate_limits",
-            "receipt_image_deletions", "flyway_schema_history", "spring_ai_chat_memory");
+            "receipt_image_deletions", "daily_call_counters", "flyway_schema_history", "spring_ai_chat_memory");
 
     @TestConfiguration
     static class HookedOcr {

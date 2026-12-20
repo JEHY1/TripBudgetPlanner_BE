@@ -113,6 +113,13 @@ public final class TourApiMockServer implements AutoCloseable {
                 """.formatted(contentId, contentTypeId, contentId, title, showflag, lDongRegnCd);
     }
 
+    public static String festival(String contentId, String startDate, String endDate) {
+        return """
+                {"contentid": "%s", "contenttypeid": "15", "title": "축제", "eventstartdate": "%s", "eventenddate": "%s",
+                 "mapx": "126.83214572562274", "mapy": "37.52822008764788", "progresstype": "", "festivaltype": ""}
+                """.formatted(contentId, startDate, endDate);
+    }
+
     public static String gatewayError(String reasonCode, String authMsg) {
         return "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>" + authMsg
                 + "</returnAuthMsg><returnReasonCode>" + reasonCode + "</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>";

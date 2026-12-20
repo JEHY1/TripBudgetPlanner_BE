@@ -96,6 +96,22 @@ class RegionMergeMigrationTest {
                         + " AND last_modified_cursor IS NULL AND last_success_at IS NULL ORDER BY scope_key", String.class));
     }
 
+    /** V12(결정 D41): 적재를 마친 관광타입만 전체를 다시 받고, 진행 중인 적재와 기동 시 적재 조건은 그대로다. */
+    @Test
+    void finishedScopesAreRescannedForCoordinates() {
+        migrate("11");
+        jdbc.update("INSERT INTO attraction_sync_state (source, scope_key, last_modified_cursor, last_success_at, updated_at)"
+                + " VALUES ('TOURAPI_KOR2', 'contentType:12', 'INCR:20261219:1:20261219', NOW(3), NOW(3)),"
+                + " ('TOURAPI_KOR2', 'contentType:39', 'FULL:20261219:30', NULL, NOW(3)),"
+                + " ('TOURAPI_KOR2', 'regionBackfill:12', 'FULL:20261219:3', NOW(3), NOW(3))");
+
+        migrate("12");
+
+        assertEquals(java.util.Arrays.asList(null, "FULL:20261219:30", "FULL:20261219:3"), jdbc.queryForList(
+                "SELECT last_modified_cursor FROM attraction_sync_state ORDER BY id", String.class));
+        assertEquals(2, count("SELECT COUNT(*) FROM attraction_sync_state WHERE last_success_at IS NOT NULL"));
+    }
+
     private void assertMergedRegions() {
         assertEquals(16, count("SELECT COUNT(*) FROM regions WHERE parent_id IS NULL"));
         assertEquals(0, count("SELECT COUNT(*) FROM regions WHERE code = '5' OR name IN ('광주광역시', '전라남도')"));

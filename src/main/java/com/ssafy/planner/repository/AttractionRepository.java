@@ -3,6 +3,8 @@ package com.ssafy.planner.repository;
 import com.ssafy.planner.model.AttractionRecord;
 import com.ssafy.planner.model.AttractionTypeRecord;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -68,6 +70,30 @@ public class AttractionRepository {
                         attractionId)
                 .stream()
                 .findFirst();
+    }
+
+    public Optional<DescriptionState> findDescriptionState(long attractionId) {
+        return jdbcTemplate.query(
+                        "SELECT external_content_id, description, description_checked_at FROM attractions"
+                                + " WHERE id = ? AND is_active = TRUE",
+                        (rs, row) -> new DescriptionState(
+                                rs.getString("external_content_id"),
+                                rs.getString("description"),
+                                rs.getTimestamp("description_checked_at") == null
+                                        ? null : rs.getTimestamp("description_checked_at").toInstant()),
+                        attractionId)
+                .stream()
+                .findFirst();
+    }
+
+    /** 원본에 소개가 없으면 description은 null이고 확인한 시각만 남는다. */
+    public void saveDescription(long attractionId, String description, Instant checkedAt) {
+        jdbcTemplate.update(
+                "UPDATE attractions SET description = ?, description_checked_at = ? WHERE id = ?",
+                description, Timestamp.from(checkedAt), attractionId);
+    }
+
+    public record DescriptionState(String externalContentId, String description, Instant checkedAt) {
     }
 
     public List<AttractionTypeRecord> listTypes() {
