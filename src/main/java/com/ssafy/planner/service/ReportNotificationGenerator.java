@@ -25,27 +25,31 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>DAILY_REPORT: {@code trip:{tripId}:daily-report:{date}}</li>
  *   <li>BUDGET_80_PERCENT: 소진율 80% 이상, BUDGET_EXCEEDED: 사용액이 예산 초과.
  *       {@code trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100}}</li>
- *   <li>DAILY_TARGET_EXCEEDED: 당일 사용액이 리포트의 1일 권장액(당일 포함, 결정 D7) 초과.
+ *   <li>DAILY_TARGET_EXCEEDED: 당일 사용액이 그날 지출 전 권장액 초과(결정 D40,
+ *       {@link ReportCalculator#dailyTarget}). 리포트의 {@code dailyRecommendedAmount}와 다른 값이다.
  *       {@code trip:{tripId}:daily-target:{date}}</li>
  * </ul>
  * 예산을 넘었으면 80% 알림 대신 초과 알림 하나만 만들고, 같은 예산 버전에서 초과를 알린 뒤에는 80%를 알리지 않는다
  * (초과 알림을 끈 사용자에게는 80% 알림을 만든다). 권장액 알림은 기준일이 여행 기간 안일 때만 만든다.
- * 예산이 미정이거나 0이면 예산 알림을, 권장액이 없으면 권장액 알림을 만들지 않는다(FR-RPT-06).
+ * 예산이 미정이거나 0이면 예산 알림을, 권장액이 없거나 0원이면 권장액 알림을 만들지 않는다(FR-RPT-06, D40).
  * 새로 만든 알림은 트랜잭션 커밋 뒤 웹 푸시로도 보낸다(사용자가 켠 경우, {@link WebPushDispatcher}).
  */
 @Component
 public class ReportNotificationGenerator {
     private final NotificationRepository repository;
+    private final ReportCalculator calculator;
     private final WebPushDispatcher webPushDispatcher;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
     ReportNotificationGenerator(
             NotificationRepository repository,
+            ReportCalculator calculator,
             WebPushDispatcher webPushDispatcher,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
+        this.calculator = calculator;
         this.webPushDispatcher = webPushDispatcher;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -108,10 +112,11 @@ public class ReportNotificationGenerator {
             }
         }
 
-        Long recommended = summary.dailyRecommendedAmount();
         boolean duringTrip = !date.isBefore(trip.startDate()) && !date.isAfter(trip.endDate());
-        if (checkDailyTarget && duringTrip && preferences.dailyTargetExceededEnabled() && recommended != null
-                && summary.today().amount() > recommended) {
+        Long recommended = checkDailyTarget && duringTrip && preferences.dailyTargetExceededEnabled()
+                ? calculator.dailyTarget(trip, date)
+                : null;
+        if (recommended != null && recommended > 0 && summary.today().amount() > recommended) {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("date", date.toString());
             payload.put("spentAmount", summary.today().amount());

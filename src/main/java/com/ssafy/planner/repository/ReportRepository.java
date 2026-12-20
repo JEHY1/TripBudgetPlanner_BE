@@ -95,6 +95,17 @@ public class ReportRepository {
                 tripId);
     }
 
+    /** `date`보다 앞선 날짜의 소비 합계. 여행 시작 전 소비도 포함한다. */
+    public long spentBefore(long tripId, LocalDate date) {
+        Long amount = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(amount), 0) FROM expenses"
+                        + " WHERE trip_id = ? AND deleted_at IS NULL AND spent_on < ?",
+                Long.class,
+                tripId,
+                Date.valueOf(date));
+        return amount == null ? 0 : amount;
+    }
+
     public Optional<ReportRecord> findLatest(long tripId, String kind, LocalDate reportDate) {
         return jdbcTemplate.query(
                         """
@@ -127,10 +138,24 @@ public class ReportRepository {
                 args.toArray());
     }
 
-    /** 이 여행에 `kind` 리포트가 하나라도 있으면 true. */
-    public boolean exists(long tripId, String kind) {
-        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM reports WHERE trip_id = ? AND kind = ?)", Boolean.class, tripId, kind));
+    /** 저장된 리포트의 내용을 바꾼다. id는 그대로다. */
+    public void update(
+            long id,
+            LocalDate reportDate,
+            long sourceVersion,
+            String numericSnapshot,
+            Instant generatedAt) {
+        jdbcTemplate.update(
+                """
+                UPDATE reports
+                SET report_date = ?, source_version = ?, numeric_snapshot = ?, generated_at = ?
+                WHERE id = ?
+                """,
+                Date.valueOf(reportDate),
+                sourceVersion,
+                numericSnapshot,
+                Timestamp.from(generatedAt),
+                id);
     }
 
     public long count(long tripId, String kind) {

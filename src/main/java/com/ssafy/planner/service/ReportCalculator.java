@@ -64,6 +64,18 @@ public class ReportCalculator {
                 recommended);
     }
 
+    /**
+     * `asOf` 하루의 권장액 초과 알림이 비교하는 값(결정 D40). 그날 지출을 빼기 전 예산을 그날 포함 남은 일수로 나눈다.
+     * 그날 지출까지 뺀 `dailyRecommendedAmount`와 다르다. 예산 미정이거나 남은 일수가 0이면 null.
+     */
+    public Long dailyTarget(TripRecord trip, LocalDate asOf) {
+        int remainingDays = remainingDays(trip.startDate(), trip.endDate(), asOf);
+        if (trip.budget() == null || remainingDays == 0) {
+            return null;
+        }
+        return Math.max(trip.budget() - repository.spentBefore(trip.id(), asOf), 0) / remainingDays;
+    }
+
     /** `asOf`부터 `endDate`까지 양끝 포함 일수. 시작 전이면 여행 전체 일수, 종료 뒤면 0. */
     static int remainingDays(LocalDate startDate, LocalDate endDate, LocalDate asOf) {
         if (asOf.isAfter(endDate)) {
