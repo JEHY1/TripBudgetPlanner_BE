@@ -1,7 +1,7 @@
 # Orca Jira 이슈별 작업 수행 가이드
 
 - 작성일: 2026-12-16
-- 대상 프로젝트: [TripBudgetPlanner (TRIP) Jira](https://poiuy015201.atlassian.net/jira/software/projects/TRIP/boards/34/backlog)
+- 대상 프로젝트: TripBudgetPlanner (TRIP) Jira (`https://<예시>.atlassian.net/jira/software/projects/TRIP/boards/<보드 번호>/backlog`)
 - 기준 문서: [Orca에서 Jira 작업 수행 가이드라인](<./Orca에서 Jira 작업 수행 가이드라인.md>), [요구사항 명세서](<./요구사항_명세서.md>)
 - 목적: Jira Epic 자체를 구현 단위로 삼지 않고, 연결된 Story를 Orca workspace에서 실제 개발·검증·리뷰하는 절차를 정의한다.
 
@@ -18,23 +18,23 @@
 
 | Jira | 작업 | 저장소 | 먼저 끝낼 일 |
 |---|---|---|---|
-| [TRIP-8](https://poiuy015201.atlassian.net/browse/TRIP-8) | 회원가입·로그인·JWT 발급 | FE + BE | TRIP-24의 인증/스키마 기준 |
-| [TRIP-9](https://poiuy015201.atlassian.net/browse/TRIP-9) | 인증 가드·사용자 데이터 격리 | FE + BE | TRIP-8 |
-| [TRIP-10](https://poiuy015201.atlassian.net/browse/TRIP-10) | 여행 CRUD·여행 장소 저장 | FE + BE | TRIP-24, 인증 경계 합의 |
-| [TRIP-11](https://poiuy015201.atlassian.net/browse/TRIP-11) | 예산·배분·초기 스냅샷 | FE + BE | TRIP-10, 기준 데이터/API 합의 |
-| [TRIP-12](https://poiuy015201.atlassian.net/browse/TRIP-12) | 수기 소비 CRUD | FE + BE | TRIP-10, TRIP-24 |
-| [TRIP-13](https://poiuy015201.atlassian.net/browse/TRIP-13) | 소비 검색·필터·요약 연결 | FE + BE | TRIP-12 |
-| [TRIP-14](https://poiuy015201.atlassian.net/browse/TRIP-14) | TourAPI 매핑·탐색 API | 주로 BE, FE 연동 | TRIP-24 |
-| [TRIP-15](https://poiuy015201.atlassian.net/browse/TRIP-15) | 매일 02:00 관광정보 Batch | BE | TRIP-14 |
-| [TRIP-16](https://poiuy015201.atlassian.net/browse/TRIP-16) | 동기화 실패 복구·관측 | BE | TRIP-15 |
-| [TRIP-17](https://poiuy015201.atlassian.net/browse/TRIP-17) | 소비 리포트 집계 API | FE + BE | TRIP-11, TRIP-12 |
-| [TRIP-18](https://poiuy015201.atlassian.net/browse/TRIP-18) | 매일 23:00 리포트 Batch | BE | TRIP-17 |
-| [TRIP-19](https://poiuy015201.atlassian.net/browse/TRIP-19) | 인앱 알림·설정 | FE + BE | TRIP-18의 데이터/알림 규칙 합의 |
-| [TRIP-20](https://poiuy015201.atlassian.net/browse/TRIP-20) | 영수증 촬영·업로드 | FE + BE | TRIP-24의 저장소/보안 기준 |
-| [TRIP-21](https://poiuy015201.atlassian.net/browse/TRIP-21) | OCR 검토·소비 확정 | FE + BE | TRIP-12, TRIP-20, OCR 업체 결정(Azure로 확정, 결정 D24) |
-| [TRIP-22](https://poiuy015201.atlassian.net/browse/TRIP-22) | 중복 후보·이미지 정리 | BE | TRIP-20, TRIP-21 |
-| [TRIP-23](https://poiuy015201.atlassian.net/browse/TRIP-23) | 기존 프론트 화면의 API 전환 | FE 중심, BE API 의존 | TRIP-8~14 중 필요한 계약/API |
-| [TRIP-24](https://poiuy015201.atlassian.net/browse/TRIP-24) | 스키마·API 문서·운영 기반 | FE + BE, 주로 BE | 우선 착수 |
+| TRIP-8 | 회원가입·로그인·JWT 발급 | FE + BE | TRIP-24의 인증/스키마 기준 |
+| TRIP-9 | 인증 가드·사용자 데이터 격리 | FE + BE | TRIP-8 |
+| TRIP-10 | 여행 CRUD·여행 장소 저장 | FE + BE | TRIP-24, 인증 경계 합의 |
+| TRIP-11 | 예산·배분·초기 스냅샷 | FE + BE | TRIP-10, 기준 데이터/API 합의 |
+| TRIP-12 | 수기 소비 CRUD | FE + BE | TRIP-10, TRIP-24 |
+| TRIP-13 | 소비 검색·필터·요약 연결 | FE + BE | TRIP-12 |
+| TRIP-14 | TourAPI 매핑·탐색 API | 주로 BE, FE 연동 | TRIP-24 |
+| TRIP-15 | 매일 02:00 관광정보 Batch | BE | TRIP-14 |
+| TRIP-16 | 동기화 실패 복구·관측 | BE | TRIP-15 |
+| TRIP-17 | 소비 리포트 집계 API | FE + BE | TRIP-11, TRIP-12 |
+| TRIP-18 | 매일 23:00 리포트 Batch | BE | TRIP-17 |
+| TRIP-19 | 인앱 알림·설정 | FE + BE | TRIP-18의 데이터/알림 규칙 합의 |
+| TRIP-20 | 영수증 촬영·업로드 | FE + BE | TRIP-24의 저장소/보안 기준 |
+| TRIP-21 | OCR 검토·소비 확정 | FE + BE | TRIP-12, TRIP-20, OCR 업체 결정(Azure로 확정, 결정 D24) |
+| TRIP-22 | 중복 후보·이미지 정리 | BE | TRIP-20, TRIP-21 |
+| TRIP-23 | 기존 프론트 화면의 API 전환 | FE 중심, BE API 의존 | TRIP-8~14 중 필요한 계약/API |
+| TRIP-24 | 스키마·API 문서·운영 기반 | FE + BE, 주로 BE | 우선 착수 |
 
 선행 관계는 구현 순서 제안이며 Jira의 issue link로 설정되었다는 뜻은 아니다. Orca에서 착수 전 Jira에 이미 `blocks/is blocked by` 관계가 있는지 확인한다. 없고 팀에서 관계 추적을 원하면 사용자 승인 후 Jira에 추가한다.
 

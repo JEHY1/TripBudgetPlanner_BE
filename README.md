@@ -97,7 +97,7 @@ flowchart LR
 | 시험 | JUnit, Spring Boot Test, Spring Security Test, S3Mock, 실제 MySQL |
 | CI/CD | GitHub Actions(`ci.yml`, `release.yml`), GHCR |
 
-`pom.xml`에는 들어 있지만 현재 기능에서 쓰지 않는 의존성이 있습니다: Spring AI Google GenAI, JDBC 대화 기록, PDF와 Markdown 문서 리더, 벡터 저장소 advisor, JSP(JSTL). Spring Data JPA 스타터도 들어 있지만 JPA 엔티티와 JPA 리포지토리는 없습니다. 설정에서 자동 모델 생성과 대화 기록 테이블 생성도 꺼 두었습니다.
+Spring AI는 OpenAI 스타터만 씁니다. Spring Data JPA 스타터는 들어 있지만 JPA 엔티티와 JPA 리포지토리는 없습니다. 설정에서 Spring AI 자동 모델 생성은 꺼 두었습니다.
 
 ## 설계 원칙과 안전장치
 

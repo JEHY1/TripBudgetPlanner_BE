@@ -2,7 +2,7 @@
 
 - 작성일: 2026-12-17
 - 비교 대상
-  - **BE 문서**: `TripBudgetPlanner_BE/docs` (`openapi.yaml`, `API_명세_초안.md`, `FE_BE_API_계약_영수증_알림_멱등성_명세.md`, `FE_인증_연동_가이드.md`, `데이터_모델_및_배치_명세.md`)
+  - **BE 문서**: `TripBudgetPlanner_BE/docs` (`openapi.yaml`, `API_명세_초안.md`(구현 전 초안, 기준은 `openapi.yaml`), `FE_BE_API_계약_영수증_알림_멱등성_명세.md`, `FE_인증_연동_가이드.md`, `데이터_모델_및_배치_명세.md`)
   - **FE 문서**: `TripBudgetPlanner_FE/docs` (`API_명세_초안.md`는 BE보다 이전 판, 계약/요구사항/데이터 모델 문서는 BE와 같은 내용. `openapi.yaml`, `FE_인증_연동_가이드.md`는 없음)
   - **참고 구현**: BE `AuthController`/`TripController`/`TripService`/DTO, FE `src/domains/*/types.ts`, `tripStore.ts`, 화면 컴포저블. FE에는 아직 API 클라이언트(`api.ts`)가 없고 `localStorage` 데모 상태만 있다.
 - 기준 우선순위: `요구사항_명세서.md` > `openapi.yaml` > 상세 계약 문서 > API 초안 > 구현

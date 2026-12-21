@@ -1,5 +1,7 @@
 # EnjoyTrip API 명세 초안
 
+> **구현 전 초안이며 기준은 [`docs/openapi.yaml`](<./openapi.yaml>)입니다.** 이 문서는 구현 전에 쓴 계약 초안이라 지금 코드와 다른 부분이 있습니다(예: `GET /notifications/{notificationId}`, `GET /idempotency-operations/{key}`가 없음). 경로, 필드, 상태 코드는 `openapi.yaml`을 확인하세요.
+
 - 기준 버전: `/api/v1`
 - 상태: 구현 전 계약 초안. 요청·응답은 JSON이며 파일 업로드는 `multipart/form-data`.
 - 금액: KRW 정수 원. 날짜: `YYYY-MM-DD`. 시각: ISO-8601 UTC.

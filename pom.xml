@@ -40,10 +40,6 @@
         <!-- Spring AI 2.0.x는 Spring Boot 4.0.x 및 4.1.x 계열 지원 -->
         <spring-ai.version>2.0.2</spring-ai.version>
 
-        <!-- JSTL API 및 구현체 버전 -->
-        <jakarta-jstl-api.version>3.0.2</jakarta-jstl-api.version>
-        <jakarta-jstl-impl.version>3.0.1</jakarta-jstl-impl.version>
-
         <!-- 영수증 이미지 저장소(S3 호환) AWS SDK for Java v2 -->
         <aws-sdk.version>2.61.2</aws-sdk.version>
         <!-- 테스트용 인프로세스 S3 호환 목(Spring Boot 4.1 기반) -->
@@ -52,7 +48,7 @@
 
     <dependencies>
         <!-- ========================================================= -->
-        <!-- Web / MVC / JSP                                            -->
+        <!-- Web / MVC                                                  -->
         <!-- ========================================================= -->
 
         <!-- Spring MVC 기반 웹 애플리케이션 및 내장 Tomcat -->
@@ -60,26 +56,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
-        </dependency>
-
-        <!-- JSP를 내장 Tomcat에서 실행하기 위한 Jasper 컴파일러 -->
-        <dependency>
-            <groupId>org.apache.tomcat.embed</groupId>
-            <artifactId>tomcat-embed-jasper</artifactId>
-        </dependency>
-
-        <!-- Jakarta JSTL 표준 API: c:forEach, c:if 등의 태그 정의 -->
-        <dependency>
-            <groupId>jakarta.servlet.jsp.jstl</groupId>
-            <artifactId>jakarta.servlet.jsp.jstl-api</artifactId>
-            <version>${jakarta-jstl-api.version}</version>
-        </dependency>
-
-        <!-- JSTL API의 실제 구현체 -->
-        <dependency>
-            <groupId>org.glassfish.web</groupId>
-            <artifactId>jakarta.servlet.jsp.jstl</artifactId>
-            <version>${jakarta-jstl-impl.version}</version>
         </dependency>
 
         <!-- ========================================================= -->
@@ -174,44 +150,10 @@
         <!-- Spring AI: Model Providers                                 -->
         <!-- ========================================================= -->
 
-        <!-- Google Gemini 모델 연동 -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-google-genai</artifactId>
-        </dependency>
-
         <!-- OpenAI 호환 API 모델 연동 -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
-        </dependency>
-
-        <!-- ========================================================= -->
-        <!-- Spring AI: Vector Store / RAG                               -->
-        <!-- ========================================================= -->
-
-        <!-- JDBC 기반 대화 기록 저장소: JdbcChatMemoryRepository 제공 -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
-        </dependency>
-
-        <!-- PDF 파일에서 텍스트 및 문서 요소를 추출하는 DocumentReader -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-pdf-document-reader</artifactId>
-        </dependency>
-
-        <!-- Markdown 파일을 Spring AI Document로 읽어들이는 DocumentReader -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-markdown-document-reader</artifactId>
-        </dependency>
-
-        <!-- RAG 검색 결과를 ChatClient에 연결하는 Vector Store Advisor -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-vector-store-advisor</artifactId>
         </dependency>
 
         <!-- ========================================================= -->
