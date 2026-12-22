@@ -326,8 +326,8 @@ class TripRoleAccessIntegrationTest extends ApiIntegrationTestSupport {
                 .header(HttpHeaders.AUTHORIZATION, auth)));
         list.add(owner("DELETE member", f -> auth -> delete(trip(f) + "/members/" + otherUserId)
                 .header(HttpHeaders.AUTHORIZATION, auth)));
-        // 초대 엔드포인트(만든 사람만)는 기능이 꺼지면 503이 먼저라 켠 상태의
-        // TripInvitationIntegrationTest.invitationEndpointsAreOwnerOnly가 같은 표를 시험한다.
+        // 초대 엔드포인트(만든 사람만)는 TripInvitationIntegrationTest.invitationEndpointsAreOwnerOnly가 같은 표를
+        // 시험한다(기능을 끄면 권한보다 503이 먼저다).
         // 챗봇에서 여행 고르기(대화는 각자)
         list.add(members("GET chat conversations of trip", f -> auth -> get("/api/v1/chat/conversations")
                 .param("tripId", Long.toString(f.tripId())).header(HttpHeaders.AUTHORIZATION, auth)));

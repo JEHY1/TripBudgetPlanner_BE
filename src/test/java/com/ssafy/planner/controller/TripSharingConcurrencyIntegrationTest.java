@@ -35,7 +35,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * 아이디 확인과 나가기, 내보내기, 여행 삭제가 겹쳐도 모두 정해진 시간 안에 끝나고 5xx가 없으며, 그동안 다른 요청도 응답해야 한다.
  */
 @TestPropertySource(properties = {
-    "ssafy.trip-sharing.enabled=true",
     "spring.datasource.hikari.maximum-pool-size=5",
     "spring.datasource.hikari.connection-timeout=10000"
 })

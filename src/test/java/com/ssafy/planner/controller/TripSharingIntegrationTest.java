@@ -22,9 +22,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** 여행 함께 쓰기 2단계(결정 D48): 켜짐 확인, 응답의 새 필드, 멤버 목록, 나가기, 내보내기. otherUserId가 멤버다. */
+/**
+ * 여행 함께 쓰기(결정 D48)를 끈 상태: 켜짐 확인, 응답의 새 필드, 멤버 목록, 나가기, 내보내기, 꺼졌을 때의 503과 정리.
+ * 기본값은 켜짐이므로 여기서 끈다(TRIP_SHARING_ENABLED=false와 같다). otherUserId가 멤버다.
+ */
+@TestPropertySource(properties = "ssafy.trip-sharing.enabled=false")
 class TripSharingIntegrationTest extends ApiIntegrationTestSupport {
     @AfterEach
     void dropQueuedImages() {
@@ -32,7 +37,7 @@ class TripSharingIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     @Test
-    void sharingIsOffByDefault() throws Exception {
+    void sharingCanBeTurnedOff() throws Exception {
         mockMvc.perform(get("/api/v1/trip-sharing").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UNAVAILABLE"))

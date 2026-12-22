@@ -234,7 +234,10 @@ thousands of rows take seconds.
   fails with a foreign key error (HTTP 500) if a member left a receipt or a
   notification on that trip. Members only exist after sharing is turned on,
   so deploy V19~V22 with sharing off and turn it on after the release is
-  stable.
+  stable. Sharing is now on by default; after members exist, rolling back to
+  an image older than sharing keeps this limit until the new image is back.
+  Turn sharing off first with `TRIP_SHARING_ENABLED=false` to stop new
+  members while deciding.
 - **Deploying again after a rollback**: nothing to repair; there is no
   backfill.
 - **Dropping**: do not drop the tables or columns while members exist; that
