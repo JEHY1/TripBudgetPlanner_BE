@@ -194,6 +194,52 @@ table holds public provider text that can be fetched again.
 - **Dropping the table** loses only the stored text. Do it in a new migration
   after the feature is abandoned.
 
+### V19~V22: trip sharing (decision D48)
+
+Four files, each a single atomic statement per table, so a failure rolls that
+file back completely. Existing rows are not modified.
+
+- **V19** creates `trip_members` (members other than the creator; the creator
+  stays `trips.user_id`) and `trip_invitations`. No backfill: an existing trip
+  is a trip with no members. Every foreign key is `ON DELETE CASCADE` or
+  `SET NULL`, so an image that does not know these tables can still delete
+  users and trips.
+- **V20** adds `expenses.recorded_by_user_id` (FK `ON DELETE SET NULL`) and
+  `recorded_by_tracked` (default FALSE). FALSE means unknown (rows created
+  before V20 or by the previous image); TRUE with a NULL user means the
+  recorder withdrew.
+- **V21** replaces `uk_notifications_dedupe_key (dedupe_key)` with
+  `uk_notifications_user_dedupe (user_id, dedupe_key)`, replaces the
+  `(trip_id, user_id) -> trips(id, user_id)` foreign key with
+  `trip_id -> trips(id)`, and appends `TRIP_INVITATION` and
+  `TRIP_OWNERSHIP_TRANSFERRED` to the `type` enum. The old global key
+  guarantees the new key is unique; the old foreign key guarantees the new
+  one holds. The index `fk_notifications_trip_owner (trip_id, user_id)` stays
+  and now backs the new foreign key.
+- **V22** does the same foreign key replacement on `receipts`
+  (`fk_receipts_trip_owner` -> `fk_receipts_trip`).
+
+Adding a foreign key copies the table in MySQL 8. Check the row counts of
+`expenses`, `notifications` and `receipts` before deploying; tens of
+thousands of rows take seconds.
+
+- **Application rollback**: deploy the previous image and keep the schema.
+  `TripSharingMigrationTest` runs the previous image's trip, expense,
+  receipt, notification and withdrawal SQL against V22. The creator keeps
+  working; members cannot see shared trips (404) until the new image is back.
+  Notification duplicates are still caught as `DuplicateKeyException`.
+  Expenses written by the previous image show as "unknown recorder".
+- **Known limit of the previous image**: its account withdrawal deletes trips
+  by `trips.user_id` and does not know member rows, so withdrawing a creator
+  fails with a foreign key error (HTTP 500) if a member left a receipt or a
+  notification on that trip. Members only exist after sharing is turned on,
+  so deploy V19~V22 with sharing off and turn it on after the release is
+  stable.
+- **Deploying again after a rollback**: nothing to repair; there is no
+  backfill.
+- **Dropping**: do not drop the tables or columns while members exist; that
+  removes memberships and recorders.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

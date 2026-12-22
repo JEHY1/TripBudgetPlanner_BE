@@ -104,7 +104,7 @@ public class ReportNotificationGenerator {
                         "현재 사용액 " + won(summary.spentTotal()) + " · 예산 " + won(budget),
                         budgetPayload(summary.spentTotal(), budget, 100), now);
             } else if (preferences.budget80Enabled() && summary.spentTotal() * 10 >= budget * 8
-                    && !repository.existsByDedupeKey(prefix + 100)) {
+                    && !repository.existsByDedupeKey(trip.userId(), prefix + 100)) {
                 created += insert(trip, reportId, "BUDGET_80_PERCENT", prefix + 80,
                         "여행 예산의 80%를 사용했어요",
                         "현재 사용액 " + won(summary.spentTotal()) + " · 예산 " + won(budget),

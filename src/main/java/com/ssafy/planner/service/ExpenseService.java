@@ -72,7 +72,7 @@ public class ExpenseService {
             errors.add(RequestValues.fieldError("keyword", "SIZE", "검색어는 100자 이하여야 합니다."));
         }
         RequestValues.throwIfInvalid(errors);
-        tripAccess.read(userId, tripId);
+        tripAccess.read(userId, tripId, TripPermission.READ);
         ExpenseFilter filter = new ExpenseFilter(
                 fromDate,
                 toDate,
@@ -88,7 +88,7 @@ public class ExpenseService {
 
     @Transactional
     public ExpenseResponse get(long userId, long tripId, long expenseId) {
-        tripAccess.read(userId, tripId);
+        tripAccess.read(userId, tripId, TripPermission.READ);
         return toResponse(repository.findActive(tripId, expenseId, false).orElseThrow(ApiException::notFound));
     }
 
@@ -106,8 +106,8 @@ public class ExpenseService {
                 request,
                 requestPath,
                 () -> {
-                    TripRecord trip = tripAccess.lockWritable(userId, tripId);
-                    ExpenseRecord created = insertValidated(trip, input, null);
+                    TripRecord trip = tripAccess.lockWritable(userId, tripId, TripPermission.EDIT);
+                    ExpenseRecord created = insertValidated(trip, userId, input, null);
                     return ResponseEntity.created(URI.create(requestPath + "/" + created.id()))
                             .eTag(RequestValues.etag(created.version()))
                             .body(toResponse(created));
@@ -117,9 +117,10 @@ public class ExpenseService {
     /**
      * 이미 잠근 쓰기 가능한 여행에 소비를 만든다. 미래 날짜와 장소 소속을 검사한다.
      * 영수증 확정도 같은 규칙으로 소비를 만들고 확인한 상호를 `merchantName`으로 넘긴다(직접 만든 소비는 null).
-     * 빈 상호는 null로 저장한다. 커밋되면 예산 알림을 판정한다.
+     * 빈 상호는 null로 저장한다. `recordedBy`는 기록한 사람(영수증 확정이면 확정한 사람, 결정 D48)이다.
+     * 커밋되면 예산 알림을 판정한다.
      */
-    public ExpenseRecord insertValidated(TripRecord trip, ExpenseInput input, String merchantName) {
+    public ExpenseRecord insertValidated(TripRecord trip, long recordedBy, ExpenseInput input, String merchantName) {
         requireNotFuture(input.spentOn());
         String placeName = activePlaceName(trip.id(), input.tripPlaceId());
         long id = repository.insert(
@@ -131,6 +132,7 @@ public class ExpenseService {
                 input.amount(),
                 input.spentOn(),
                 input.memo(),
+                recordedBy,
                 clock.instant());
         budgetAlertService.expenseIncreased(trip.id(), input.spentOn());
         return repository.findActive(trip.id(), id, false)
@@ -145,7 +147,7 @@ public class ExpenseService {
             String ifMatch,
             ExpenseUpdateRequest request) {
         long expectedVersion = RequestValues.parseIfMatch(ifMatch);
-        TripRecord trip = tripAccess.lock(userId, tripId);
+        TripRecord trip = tripAccess.lock(userId, tripId, TripPermission.EDIT);
         ExpenseRecord current = repository.findActive(tripId, expenseId, true).orElseThrow(ApiException::notFound);
         if (current.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
@@ -199,7 +201,7 @@ public class ExpenseService {
     @Transactional
     public void delete(long userId, long tripId, long expenseId, String ifMatch) {
         long expectedVersion = RequestValues.parseIfMatch(ifMatch);
-        TripRecord trip = tripAccess.lock(userId, tripId);
+        TripRecord trip = tripAccess.lock(userId, tripId, TripPermission.EDIT);
         ExpenseRecord current = repository.findActive(tripId, expenseId, true).orElseThrow(ApiException::notFound);
         if (current.version() != expectedVersion) {
             throw ApiException.preconditionFailed();

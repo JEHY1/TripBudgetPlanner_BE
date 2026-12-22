@@ -15,15 +15,21 @@ public class ReceiptImageDeletionRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    /** 사용자의 영수증 중 저장소에 이미지가 남은 것을 모두 넣는다. receipts를 지우기 전에 같은 트랜잭션에서 부른다. */
+    /**
+     * 사용자가 올린 영수증과 사용자가 만든 여행의 영수증(멤버가 올린 것 포함, 결정 D48) 중 저장소에 이미지가 남은 것을 모두 넣는다.
+     * receipts를 지우기 전에 같은 트랜잭션에서 부른다.
+     */
     public void enqueueAllOf(long userId, Instant now) {
         jdbcTemplate.update(
                 """
                 INSERT INTO receipt_image_deletions (storage_key, next_attempt_at)
-                SELECT storage_key, ? FROM receipts WHERE user_id = ? AND image_deleted_at IS NULL
+                SELECT r.storage_key, ? FROM receipts r
+                LEFT JOIN trips t ON t.id = r.trip_id
+                WHERE (r.user_id = ? OR t.user_id = ?) AND r.image_deleted_at IS NULL
                 ON DUPLICATE KEY UPDATE next_attempt_at = VALUES(next_attempt_at)
                 """,
                 Timestamp.from(now),
+                userId,
                 userId);
     }
 

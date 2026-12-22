@@ -93,7 +93,7 @@ public class IdempotencyOperationService {
         return toResponse(operationScope, operation, clock.instant());
     }
 
-    /** scope의 대상(사용자·여행)이 인증 사용자 것인지 재검증한다. 아니면 기록 유무와 관계없이 404. */
+    /** scope의 대상(사용자·여행)에 인증 사용자가 접근할 수 있는지 재검증한다(여행은 만든 사람이나 멤버). 아니면 기록 유무와 관계없이 404. */
     private void requireAuthorizedScope(long userId, String scope) {
         Matcher user = USER_SCOPE.matcher(scope);
         if (user.matches()) {
@@ -110,7 +110,7 @@ public class IdempotencyOperationService {
             throw notFound();
         }
         // 삭제한 여행의 작업 결과도 tombstone 기간 동안 확인할 수 있도록 소프트 삭제된 여행을 포함한다.
-        if (tripId < 1 || !tripRepository.isOwnedIncludingDeleted(tripId, userId)) {
+        if (tripId < 1 || !tripRepository.isAccessibleIncludingDeleted(tripId, userId)) {
             throw notFound();
         }
     }

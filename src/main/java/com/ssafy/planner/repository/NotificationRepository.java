@@ -130,9 +130,11 @@ public class NotificationRepository {
         return OptionalLong.of(keys.getKey().longValue());
     }
 
-    public boolean existsByDedupeKey(String dedupeKey) {
+    /** 중복 방지 키는 사람마다 유일하다(결정 D48, V21). */
+    public boolean existsByDedupeKey(long userId, String dedupeKey) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM notifications WHERE dedupe_key = ?)", Boolean.class, dedupeKey));
+                "SELECT EXISTS(SELECT 1 FROM notifications WHERE user_id = ? AND dedupe_key = ?)",
+                Boolean.class, userId, dedupeKey));
     }
 
     public Optional<NotificationPreferenceRecord> findPreferences(long userId) {

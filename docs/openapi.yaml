@@ -30,8 +30,13 @@ info:
     - Errors are `application/problem+json` (RFC 9457) with stable `code` and
       `traceId`. 400 is used for every validation error (422 is not used).
       Every protected operation may return 401 `UNAUTHORIZED`. 403 is limited
-      to CSRF failures (`CSRF_VALIDATION_FAILED`) and operator-only APIs.
-      Resources that do not exist or belong to another user return 404
+      to CSRF failures (`CSRF_VALIDATION_FAILED`), operator-only APIs, and
+      trip members who lack the permission for a trip operation
+      (`TRIP_PERMISSION_DENIED`, decision D48: only the trip creator may edit
+      the trip's name, region and dates, delete, complete or reopen it, and
+      only the creator or the uploader may cancel a receipt or delete its
+      image). Resources that do not exist, belong to a trip the user neither
+      created nor joined, or belong to a deleted trip return 404
       `RESOURCE_NOT_FOUND`.
     - An access token belongs to one login session (decision D27). It is
       rejected with 401 `UNAUTHORIZED` as soon as that session is logged out
@@ -417,6 +422,7 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Trips]
       summary: Soft-delete a trip
@@ -428,8 +434,11 @@ paths:
         notification creation. Linked rows (places, expenses, receipts,
         reports, notifications already created) are retained, not physically
         deleted; existing notifications stay in the feed. The trip's travel
-        assistant conversation is the exception: it is permanently deleted in
-        the same transaction (decision D43). Deleting an already
+        assistant conversations of the creator and of every member are the
+        exception: they are permanently deleted in the same transaction
+        (decisions D43, D48). Pending invitations are cancelled. Members are
+        not notified. Only the trip creator may delete; a member gets 403
+        `TRIP_PERMISSION_DENIED`. Deleting an already
         deleted trip returns 404. `If-Match` carries the trip version.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
@@ -437,6 +446,7 @@ paths:
         '204': { description: Trip soft-deleted }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
@@ -472,6 +482,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/reopen:
     post:
       tags: [Trips]
@@ -492,6 +503,7 @@ paths:
               schema: { $ref: '#/components/schemas/Trip' }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/budget:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -1354,6 +1366,7 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/receipts/{receiptId}/retry:
     post:
       tags: [Receipts]
@@ -1431,6 +1444,7 @@ paths:
         '204': { description: Image deleted; repeated requests remain successful }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /notifications:
     get:
       tags: [Notifications]
@@ -2822,7 +2836,10 @@ components:
           description: |
             Daily report: trip:{tripId}:daily-report:{date}; budget warning:
             trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100};
-            daily target: trip:{tripId}:daily-target:{date}.
+            daily target: trip:{tripId}:daily-target:{date}. Unique per user,
+            not globally (decision D48): two members of a trip can each have a
+            notification with the same key. Use `id` to identify a
+            notification.
         title: { type: string }
         body: { type: string }
         payloadVersion: { type: integer, minimum: 1 }

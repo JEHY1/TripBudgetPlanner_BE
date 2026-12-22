@@ -11,6 +11,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Future;
@@ -64,7 +65,7 @@ abstract class ApiIntegrationTestSupport {
     }
 
     /** 로그인처럼 세션 행을 만들고 그 세션의 액세스 토큰을 발급한다. */
-    private String bearerFor(long id) {
+    protected String bearerFor(long id) {
         UUID sessionId = UUID.randomUUID();
         Instant now = Instant.now();
         authRepository.createRefreshSession(
@@ -75,15 +76,18 @@ abstract class ApiIntegrationTestSupport {
     @AfterEach
     void cleanUp() throws Exception {
         awaitBudgetAlerts();
-        for (long id : new long[] {userId, otherUserId}) {
+        List<Long> ids = List.copyOf(createdUsers);
+        createdUsers.clear();
+        // 멤버(결정 D48)가 남의 여행에 만든 행이 있으므로 여행 기준으로도 지우고, 모든 사용자의 하위 행을 먼저 지운다.
+        for (long id : ids) {
             String trips = "SELECT id FROM trips WHERE user_id = " + id;
             jdbcTemplate.update("DELETE FROM notification_deliveries WHERE notification_id IN "
-                    + "(SELECT id FROM notifications WHERE user_id = ?)", id);
+                    + "(SELECT id FROM notifications WHERE user_id = ? OR trip_id IN (" + trips + "))", id);
             jdbcTemplate.update("DELETE FROM push_subscriptions WHERE user_id = ?", id);
-            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ? OR trip_id IN (" + trips + ")", id);
             jdbcTemplate.update("DELETE FROM notification_preferences WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM idempotency_operations WHERE user_id = ?", id);
-            jdbcTemplate.update("DELETE FROM receipts WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM receipts WHERE user_id = ? OR trip_id IN (" + trips + ")", id);
             jdbcTemplate.update("DELETE FROM ai_summaries WHERE report_id IN "
                     + "(SELECT id FROM reports WHERE trip_id IN (" + trips + "))");
             jdbcTemplate.update("DELETE FROM reports WHERE trip_id IN (" + trips + ")");
@@ -91,8 +95,10 @@ abstract class ApiIntegrationTestSupport {
             jdbcTemplate.update("DELETE FROM trip_common_budgets WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (" + trips + ")");
             jdbcTemplate.update("DELETE FROM chat_turns WHERE user_id = ?", id);
-            jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", id);
+            jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ? OR trip_id IN (" + trips + ")", id);
             jdbcTemplate.update("DELETE FROM chat_daily_usage WHERE user_id = ?", id);
+        }
+        for (long id : ids) {
             jdbcTemplate.update("DELETE FROM trips WHERE user_id = ?", id);
             jdbcTemplate.update("DELETE FROM refresh_sessions WHERE user_id = ? ORDER BY id", id);
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);
@@ -111,13 +117,24 @@ abstract class ApiIntegrationTestSupport {
         last.get(30, TimeUnit.SECONDS);
     }
 
+    /** 이 테스트가 만든 사용자. 끝나면 모두 지운다. */
+    private final List<Long> createdUsers = new java.util.ArrayList<>();
+
     protected long insertUser() {
         String loginId = "it-" + UUID.randomUUID();
         Timestamp now = Timestamp.from(Instant.now());
         jdbcTemplate.update(
                 "INSERT INTO users (login_id, password_hash, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                 loginId, "not-a-real-hash", "it", now, now);
-        return jdbcTemplate.queryForObject("SELECT id FROM users WHERE login_id = ?", Long.class, loginId);
+        long id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE login_id = ?", Long.class, loginId);
+        createdUsers.add(id);
+        return id;
+    }
+
+    /** 여행에 멤버를 넣는다(결정 D48). */
+    protected void insertMember(long tripId, long memberId) {
+        jdbcTemplate.update("INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, 'EDITOR', ?)",
+                tripId, memberId, Timestamp.from(Instant.now()));
     }
 
     /** 예산 50000(최초 50000) 여행. 시작했으면 최초 계획을 고정한 상태로 만든다. */

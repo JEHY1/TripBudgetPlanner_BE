@@ -154,7 +154,7 @@ public class ChatTurnStore {
 
     public TripRecord requireTrip(long userId, long tripId) {
         try {
-            return tripAccess.requireOwned(userId, tripId);
+            return tripAccess.require(userId, tripId, TripPermission.READ);
         } catch (ApiException exception) {
             throw ApiException.chatNotFound("tripId");
         }
@@ -166,7 +166,7 @@ public class ChatTurnStore {
             return;
         }
         try {
-            tripAccess.lockOwned(request.userId(), request.tripId());
+            tripAccess.lockOnly(request.userId(), request.tripId(), TripPermission.READ);
         } catch (ApiException exception) {
             throw ApiException.chatNotFound("tripId");
         }

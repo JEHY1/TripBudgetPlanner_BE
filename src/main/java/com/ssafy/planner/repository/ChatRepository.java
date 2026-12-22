@@ -258,11 +258,14 @@ public class ChatRepository {
         deleteConversation(conversationId, CONVERSATION_DELETED);
     }
 
-    /** 여행을 지우는 트랜잭션에서 여행 행을 잠근 뒤 부른다(잠금 순서: 여행 → 대화 → 질문). */
-    public void deleteTripConversations(long userId, long tripId) {
+    /**
+     * 여행을 지우는 트랜잭션에서 여행 행을 잠근 뒤 부른다(잠금 순서: 여행 → 대화 → 질문).
+     * 여행을 만든 사람과 멤버의 그 여행 대화를 모두 지운다(결정 D48).
+     */
+    public void deleteTripConversations(long tripId) {
         jdbcTemplate.queryForList(
-                        "SELECT id FROM chat_conversations WHERE user_id = ? AND trip_id = ? ORDER BY id FOR UPDATE",
-                        Long.class, userId, tripId)
+                        "SELECT id FROM chat_conversations WHERE trip_id = ? ORDER BY id FOR UPDATE",
+                        Long.class, tripId)
                 .forEach(id -> deleteConversation(id, TRIP_DELETED));
     }
 

@@ -111,7 +111,7 @@ public class ReceiptService {
                 fingerprint,
                 requestPath,
                 () -> {
-                    tripAccess.lockWritable(userId, tripId);
+                    tripAccess.lockWritable(userId, tripId, TripPermission.EDIT);
                     // 객체 키에는 사용자·여행 식별자를 넣지 않는다(소유 관계는 DB가 관리).
                     String storageKey = "receipts/" + UUID.randomUUID() + "." + EXTENSIONS.get(image.mimeType());
                     storage.store(storageKey, image.bytes());
@@ -147,7 +147,7 @@ public class ReceiptService {
             }
         }
         TimeIdCursor after = TimeIdCursor.decodeOrNull(cursor);
-        tripAccess.read(userId, tripId);
+        tripAccess.read(userId, tripId, TripPermission.READ);
         List<ReceiptRecord> rows = repository.list(
                 tripId,
                 statusFilter,
@@ -166,14 +166,16 @@ public class ReceiptService {
 
     @Transactional
     public ReceiptResponse get(long userId, long tripId, long receiptId) {
-        tripAccess.read(userId, tripId);
+        tripAccess.read(userId, tripId, TripPermission.READ);
         return toResponse(requireReceipt(tripId, receiptId, false));
     }
 
     @Transactional
     public void cancel(long userId, long tripId, long receiptId) {
-        tripAccess.lock(userId, tripId);
+        TripRecord trip = tripAccess.lock(userId, tripId, TripPermission.EDIT);
         ReceiptRecord receipt = requireReceipt(tripId, receiptId, true);
+        // 취소는 사진을 지우므로 사진 삭제와 같이 올린 사람과 여행을 만든 사람만 한다(결정 D48).
+        TripAccess.requireOwnerOrCreator(trip, userId, receipt.userId());
         if ("CONFIRMED".equals(receipt.status())) {
             throw ApiException.receiptAlreadyConfirmed(Long.toString(receipt.expenseId()));
         }
@@ -192,7 +194,7 @@ public class ReceiptService {
                 Map.of("receiptId", Long.toString(receiptId)),
                 requestPath,
                 () -> {
-                    tripAccess.lock(userId, tripId);
+                    tripAccess.lock(userId, tripId, TripPermission.EDIT);
                     ReceiptRecord receipt = requireReceipt(tripId, receiptId, true);
                     if (!"FAILED".equals(receipt.status())
                             || !repository.transition(receiptId, "FAILED", "PROCESSING")) {
@@ -219,7 +221,7 @@ public class ReceiptService {
                 request,
                 requestPath,
                 () -> {
-                    TripRecord trip = tripAccess.lock(userId, tripId);
+                    TripRecord trip = tripAccess.lock(userId, tripId, TripPermission.EDIT);
                     ReceiptRecord receipt = requireReceipt(tripId, receiptId, true);
                     if ("CONFIRMED".equals(receipt.status())) {
                         throw ApiException.receiptAlreadyConfirmed(Long.toString(receipt.expenseId()));
@@ -229,7 +231,7 @@ public class ReceiptService {
                         throw ApiException.conflict("RECEIPT_NOT_READY", "검토할 수 있는 상태의 영수증이 아닙니다.");
                     }
                     String merchantName = input.merchantNameProvided() ? input.merchantName() : receipt.merchantName();
-                    ExpenseRecord created = expenseService.insertValidated(trip, input.expense(), merchantName);
+                    ExpenseRecord created = expenseService.insertValidated(trip, userId, input.expense(), merchantName);
                     Instant now = clock.instant();
                     repository.confirm(
                             receiptId,
@@ -246,7 +248,7 @@ public class ReceiptService {
 
     @Transactional
     public ReceiptImage image(long userId, long tripId, long receiptId) {
-        tripAccess.read(userId, tripId);
+        tripAccess.read(userId, tripId, TripPermission.READ);
         ReceiptRecord receipt = requireReceipt(tripId, receiptId, false);
         boolean expired = receipt.imageDeletedAt() != null
                 || (receipt.imageExpiresAt() != null && !receipt.imageExpiresAt().isAfter(clock.instant()));
@@ -259,8 +261,9 @@ public class ReceiptService {
 
     @Transactional
     public void deleteImage(long userId, long tripId, long receiptId) {
-        tripAccess.lock(userId, tripId);
+        TripRecord trip = tripAccess.lock(userId, tripId, TripPermission.EDIT);
         ReceiptRecord receipt = requireReceipt(tripId, receiptId, true);
+        TripAccess.requireOwnerOrCreator(trip, userId, receipt.userId());
         if (receipt.imageDeletedAt() != null) {
             return;
         }

@@ -93,7 +93,10 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         }
     }
 
-    /** 사용자와 연결된 표와 그 사용자의 행을 고르는 조건(매개변수는 사용자 ID 하나). */
+    /**
+     * 사용자와 연결된 표와 그 사용자의 행을 고르는 조건(모든 {@code ?}에 사용자 ID). 내가 만든 여행에 멤버가 만든 행도
+     * 내 행으로 본다(결정 D48).
+     */
     private static final Map<String, String> PERSONAL_TABLES = personalTables();
 
     private static Map<String, String> personalTables() {
@@ -107,14 +110,16 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         tables.put("expenses", ownTrips);
         tables.put("reports", ownTrips);
         tables.put("ai_summaries", "report_id IN (SELECT id FROM reports WHERE " + ownTrips + ")");
-        tables.put("receipts", "user_id = ?");
-        tables.put("notifications", "user_id = ?");
+        tables.put("receipts", "user_id = ? OR " + ownTrips);
+        tables.put("notifications", "user_id = ? OR " + ownTrips);
         tables.put("notification_preferences", "user_id = ?");
         tables.put("notification_deliveries",
-                "notification_id IN (SELECT id FROM notifications WHERE user_id = ?)");
+                "notification_id IN (SELECT id FROM notifications WHERE user_id = ? OR " + ownTrips + ")");
         tables.put("push_subscriptions", "user_id = ?");
         tables.put("idempotency_operations", "user_id = ?");
-        tables.put("chat_conversations", "user_id = ?");
+        tables.put("chat_conversations", "user_id = ? OR " + ownTrips);
+        tables.put("trip_members", "user_id = ? OR " + ownTrips);
+        tables.put("trip_invitations", "invitee_user_id = ? OR " + ownTrips);
         tables.put("chat_turns", "user_id = ?");
         tables.put("chat_merge_conversations", "user_id = ?");
         tables.put("chat_merge_turns", "turn_id IN (SELECT id FROM chat_turns WHERE user_id = ?)");
@@ -217,6 +222,86 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         actual.removeAll(PERSONAL_TABLES.keySet());
         actual.removeAll(OTHER_TABLES);
         assertEquals(Set.of(), actual, "탈퇴 때 지울지 정하지 않은 표");
+    }
+
+    /** 멤버가 탈퇴하면 남의 여행에 기록한 지출은 남고 "탈퇴한 사용자"가 되며, 올린 영수증과 개인 행은 지워진다(결정 D48). */
+    @Test
+    void memberWithdrawalKeepsSharedExpensesAndRemovesPersonalRows() throws Exception {
+        long sharedTrip = insertTrip(otherUserId, today(), today());
+        insertMember(sharedTrip, userId);
+        String expenseBody = "{\"tripPlaceId\":null,\"category\":\"food\",\"amount\":1000,\"spentOn\":\"" + today() + "\"}";
+        String location = mockMvc.perform(post("/api/v1/trips/" + sharedTrip + "/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, bearer).header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(expenseBody))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getHeader(HttpHeaders.LOCATION);
+        long expenseId = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+        String confirmedKey = insertReceipt(userId, sharedTrip, expenseId, null);
+        String pendingKey = insertReceipt(userId, sharedTrip, null, null);
+        String ownersKey = insertReceipt(otherUserId, sharedTrip, null, null);
+        // 같은 중복 방지 키의 알림이 두 사람에게 하나씩 있을 수 있다(V21).
+        insertNotification(userId, sharedTrip, null);
+        insertNotification(otherUserId, sharedTrip, null);
+        jdbcTemplate.update("INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)"
+                + " VALUES (?, ?, 'it', NOW(3), NOW(3))", userId, sharedTrip);
+        jdbcTemplate.update("INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)"
+                + " VALUES (?, ?, 'it', NOW(3), NOW(3))", otherUserId, sharedTrip);
+
+        withdraw(bearer, PASSWORD).andExpect(status().isNoContent());
+
+        // 지출은 남고 기록한 사람은 "탈퇴한 사용자"(기록함, 사람 없음)가 된다.
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM expenses WHERE id = ? AND deleted_at IS NULL"
+                        + " AND recorded_by_tracked = TRUE AND recorded_by_user_id IS NULL", Integer.class, expenseId));
+        assertEquals(List.of(otherUserId), jdbcTemplate.queryForList(
+                "SELECT user_id FROM receipts WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(List.of(otherUserId), jdbcTemplate.queryForList(
+                "SELECT user_id FROM notifications WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(List.of(otherUserId), jdbcTemplate.queryForList(
+                "SELECT user_id FROM chat_conversations WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM trip_members WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM trips WHERE id = ? AND deleted_at IS NULL", Long.class, sharedTrip));
+        retentionService.purgeQueuedImages();
+        assertTrue(storage.read(confirmedKey).isEmpty());
+        assertTrue(storage.read(pendingKey).isEmpty());
+        assertTrue(storage.read(ownersKey).isPresent());
+        storage.delete(ownersKey);
+    }
+
+    /** 만든 사람이 탈퇴하면 그 여행의 멤버 행(영수증, 알림, 대화, 멤버, 초대)까지 FK 오류 없이 지워진다. */
+    @Test
+    void ownerWithdrawalRemovesMembersRowsOfOwnTrips() throws Exception {
+        long ownTrip = insertTrip(userId, today(), today());
+        insertMember(ownTrip, otherUserId);
+        long expenseId = insertExpense(ownTrip, null, "food", 1000, today());
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                otherUserId, expenseId);
+        String membersKey = insertReceipt(otherUserId, ownTrip, expenseId, null);
+        insertNotification(otherUserId, ownTrip, null);
+        jdbcTemplate.update("INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)"
+                + " VALUES (?, ?, 'it', NOW(3), NOW(3))", otherUserId, ownTrip);
+        jdbcTemplate.update("INSERT INTO chat_turns (user_id, conversation_id, key_digest, request_fingerprint, state,"
+                + " question, created_at) SELECT user_id, id, UNHEX(SHA2(CONCAT('it-member', id), 256)), ?, 'SUCCEEDED',"
+                + " 'q', NOW(3) FROM chat_conversations WHERE trip_id = ?", new byte[32], ownTrip);
+        long stranger = insertUser();
+        insertInvitation(ownTrip, userId, stranger);
+
+        withdraw(bearer, PASSWORD).andExpect(status().isNoContent());
+
+        assertNoTripRows(List.of(ownTrip));
+        for (String table : List.of("trip_members", "trip_invitations", "chat_conversations")) {
+            assertEquals(0L, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM " + table + " WHERE trip_id = ?", Long.class, ownTrip), table);
+        }
+        // 멤버의 질문 기록은 같은 키 재전송을 위해 내용 없이 남는다.
+        assertEquals(List.of("TRIP_DELETED"), jdbcTemplate.queryForList(
+                "SELECT error_code FROM chat_turns WHERE user_id = ? AND question IS NULL", String.class, otherUserId));
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE id = ?", Long.class, otherUserId));
+        retentionService.purgeQueuedImages();
+        assertTrue(storage.read(membersKey).isEmpty());
     }
 
     @Test
@@ -664,6 +749,13 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
                 jdbcTemplate.update("UPDATE trips SET deleted_at = ? WHERE id = ?", now, tripId);
             }
         }
+        // 함께 쓰는 여행(결정 D48): 내 여행의 멤버와 초대, 남의 여행에서 나의 멤버 자격과 받은 초대
+        long friend = insertUser();
+        long friendTrip = insertTrip(friend, today(), today());
+        insertMember(trips.get(0), friend);
+        insertMember(friendTrip, id);
+        insertInvitation(trips.get(0), id, friend);
+        insertInvitation(friendTrip, friend, id);
         jdbcTemplate.update("INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)", id, now);
         jdbcTemplate.update(
                 "INSERT INTO chat_daily_usage (user_id, usage_date, request_count) VALUES (?, ?, 1)",
@@ -679,6 +771,17 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         authRepository.revokeRefreshSession(sessions[0], issued, sessions[1]);
         authRepository.revokeRefreshSession(sessions[2], issued, sessions[1]);
         return new Filled(trips, keys);
+    }
+
+    private void insertInvitation(long tripId, long inviterId, long inviteeId) {
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbcTemplate.update(
+                """
+                INSERT INTO trip_invitations (trip_id, inviter_user_id, channel, invitee_user_id, pending_invitee_user_id,
+                                              status, expires_at, created_at)
+                VALUES (?, ?, 'USER', ?, ?, 'PENDING', ?, ?)
+                """,
+                tripId, inviterId, inviteeId, inviteeId, Timestamp.from(Instant.now().plusSeconds(3600)), now);
     }
 
     private void insertNotification(long ownerId, long tripId, Long reportId) {
@@ -738,8 +841,11 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     private long rows(String table, long id) {
+        String condition = PERSONAL_TABLES.get(table);
+        Object[] arguments = new Object[(int) condition.chars().filter(c -> c == '?').count()];
+        java.util.Arrays.fill(arguments, id);
         return jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM " + table + " WHERE " + PERSONAL_TABLES.get(table), Long.class, id);
+                "SELECT COUNT(*) FROM " + table + " WHERE " + condition, Long.class, arguments);
     }
 
     private int queued(String key) {

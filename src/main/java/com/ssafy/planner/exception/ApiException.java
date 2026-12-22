@@ -123,6 +123,11 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.FORBIDDEN, code, "Forbidden", detail, 0);
     }
 
+    /** 403 TRIP_PERMISSION_DENIED: 여행 멤버지만 그 작업은 여행을 만든 사람(또는 리소스를 만든 사람)만 할 수 있다(결정 D48). */
+    public static ApiException tripPermissionDenied() {
+        return forbidden("TRIP_PERMISSION_DENIED", "여행을 만든 사람만 할 수 있습니다.");
+    }
+
     public static ApiException rateLimited(long retryAfterSeconds) {
         return new ApiException(
                 HttpStatus.TOO_MANY_REQUESTS,

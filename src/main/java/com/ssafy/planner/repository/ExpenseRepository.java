@@ -83,6 +83,7 @@ public class ExpenseRepository {
             long amount,
             LocalDate spentOn,
             String memo,
+            long recordedBy,
             Instant now) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -90,8 +91,8 @@ public class ExpenseRepository {
                     """
                     INSERT INTO expenses
                         (trip_id, trip_place_id, place_name, merchant_name, category, amount, spent_on, memo,
-                         created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         recorded_by_user_id, recorded_by_tracked, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)
                     """,
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, tripId);
@@ -106,8 +107,9 @@ public class ExpenseRepository {
             statement.setLong(6, amount);
             statement.setDate(7, Date.valueOf(spentOn));
             statement.setString(8, memo);
-            statement.setTimestamp(9, Timestamp.from(now));
+            statement.setLong(9, recordedBy);
             statement.setTimestamp(10, Timestamp.from(now));
+            statement.setTimestamp(11, Timestamp.from(now));
             return statement;
         }, keyHolder);
         return Optional.ofNullable(keyHolder.getKey())
