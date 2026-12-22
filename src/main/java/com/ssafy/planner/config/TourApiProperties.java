@@ -17,6 +17,9 @@ public class TourApiProperties {
     private int maxCallsPerDay = 1000;
     private int festivalMaxCallsPerDay = 60;
     private int detailMaxCallsPerDay = 100;
+    private boolean feeEnabled = false;
+    private int feeMaxCallsPerDay = 40;
+    private int feeMaxCallsPerUserPerDay = 15;
     private int pageSize = 100;
     private int maxAttempts = 3;
     private Duration initialBackoff = Duration.ofSeconds(2);
@@ -104,7 +107,7 @@ public class TourApiProperties {
         this.maxCallsPerRun = maxCallsPerRun;
     }
 
-    /** 모든 용도를 합친 하루 호출 한도. 축제와 소개의 몫을 뺀 나머지가 동기화 몫이다(결정 D41). */
+    /** 모든 용도를 합친 하루 호출 한도. 축제, 소개, 입장료의 몫을 뺀 나머지가 동기화 몫이다(결정 D41). */
     public int getMaxCallsPerDay() {
         return maxCallsPerDay;
     }
@@ -127,6 +130,32 @@ public class TourApiProperties {
 
     public void setDetailMaxCallsPerDay(int detailMaxCallsPerDay) {
         this.detailMaxCallsPerDay = detailMaxCallsPerDay;
+    }
+
+    /** 입장료 안내 조회(결정 D47). */
+    public boolean isFeeEnabled() {
+        return feeEnabled;
+    }
+
+    public void setFeeEnabled(boolean feeEnabled) {
+        this.feeEnabled = feeEnabled;
+    }
+
+    public int getFeeMaxCallsPerDay() {
+        return feeMaxCallsPerDay;
+    }
+
+    public void setFeeMaxCallsPerDay(int feeMaxCallsPerDay) {
+        this.feeMaxCallsPerDay = feeMaxCallsPerDay;
+    }
+
+    /** 사용자 한 명이 24시간에 쓸 수 있는 입장료 호출 수. */
+    public int getFeeMaxCallsPerUserPerDay() {
+        return feeMaxCallsPerUserPerDay;
+    }
+
+    public void setFeeMaxCallsPerUserPerDay(int feeMaxCallsPerUserPerDay) {
+        this.feeMaxCallsPerUserPerDay = feeMaxCallsPerUserPerDay;
     }
 
     public int getPageSize() {

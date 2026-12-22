@@ -31,6 +31,7 @@ public class HttpTourApiClient implements TourApiClient {
     /** 일시 오류로 보고 재시도하는 코드. */
     private static final Set<String> RETRYABLE_CODES = Set.of("01", "02", "04", "05", "99");
     private static final String NO_DATA = "03";
+    private static final Set<String> FEE_ITEMS = Set.of("입장료", "관람료", "시설이용료");
     private static final Pattern XML_REASON = Pattern.compile("<returnReasonCode>\\s*(\\d+)\\s*</returnReasonCode>");
     private static final Pattern XML_RESULT = Pattern.compile("<resultCode>\\s*(\\d+)\\s*</resultCode>");
 
@@ -124,6 +125,37 @@ public class HttpTourApiClient implements TourApiClient {
         JsonNode body = call("detailCommon2", Map.of("contentId", contentId), timeout);
         List<JsonNode> items = items(body);
         return items.isEmpty() ? null : text(items.get(0), "overview");
+    }
+
+    @Override
+    public List<TourApiFee> fetchFees(String contentId, String contentTypeId, Duration timeout) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("contentId", contentId);
+        params.put("contentTypeId", contentTypeId);
+        List<TourApiFee> fees = new ArrayList<>();
+        switch (contentTypeId) {
+            case "12" -> {
+                params.put("numOfRows", "50");
+                for (JsonNode item : items(call("detailInfo2", params, timeout))) {
+                    String name = text(item, "infoname");
+                    String text = text(item, "infotext");
+                    if (name != null && text != null && FEE_ITEMS.contains(name.replaceAll("\\s", ""))) {
+                        fees.add(new TourApiFee(name.replaceAll("\\s", ""), text));
+                    }
+                }
+            }
+            case "14", "15" -> {
+                String field = contentTypeId.equals("14") ? "usefee" : "usetimefestival";
+                for (JsonNode item : items(call("detailIntro2", params, timeout))) {
+                    String text = text(item, field);
+                    if (text != null) {
+                        fees.add(new TourApiFee(null, text));
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException("No fee text for content type " + contentTypeId);
+        }
+        return fees;
     }
 
     private JsonNode call(String operation, Map<String, String> params) {

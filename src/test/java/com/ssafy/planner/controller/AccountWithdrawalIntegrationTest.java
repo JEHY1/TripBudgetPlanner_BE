@@ -126,6 +126,7 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
     private static final Set<String> OTHER_TABLES = Set.of(
             "regions", "place_types", "attractions", "attraction_sync_state", "auth_login_rate_limits",
             "transport_nodes", "transport_fare_cache", "performances", "performance_sync_state",
+            "attraction_fees",
             "receipt_image_deletions", "daily_call_counters", "flyway_schema_history", "spring_ai_chat_memory");
 
     @TestConfiguration
@@ -225,6 +226,11 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         PERSONAL_TABLES.keySet().forEach(table -> assertTrue(rows(table, userId) > 0, table + "에 데이터가 없다"));
         Map<String, Long> othersBefore = rowsOf(otherUserId);
         Map<String, Long> sharedBefore = sharedRows();
+        List<String> lookupScopes = List.of("transport-lookup:user", "transport-call:user", "attraction-fee-call:user");
+        for (String scope : lookupScopes) {
+            jdbcTemplate.update("INSERT INTO auth_login_rate_limits (scope_hash, attempts, window_started_at, updated_at)"
+                    + " VALUES (?, 1, NOW(3), NOW(3))", (Object) digests.rateLimitScopeHash(scope, Long.toString(userId)));
+        }
         Session phone = login(loginId);
         Session pc = login(loginId);
         wrongLogin(otherLoginId);
@@ -244,7 +250,7 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         assertEquals(sharedBefore, sharedRows());
         assertEquals(0, buckets(loginBucket(loginId)));
         assertEquals(0, buckets(digests.rateLimitScopeHash("idempotency-lookup:user", Long.toString(userId))));
-        for (String scope : List.of("transport-lookup:user", "transport-call:user")) {
+        for (String scope : lookupScopes) {
             assertEquals(0, buckets(digests.rateLimitScopeHash(scope, Long.toString(userId))));
         }
         assertEquals(1, buckets(loginBucket(otherLoginId)));

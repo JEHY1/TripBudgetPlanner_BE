@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ssafy.planner.config.TourApiProperties;
 import com.ssafy.planner.external.TourApiClient.SyncPageQuery;
+import com.ssafy.planner.external.TourApiClient.TourApiFee;
 import com.ssafy.planner.external.TourApiClient.TourApiItem;
 import com.ssafy.planner.external.TourApiClient.TourApiPage;
 import com.ssafy.planner.external.TourApiMockServer.Response;
@@ -40,6 +41,33 @@ class HttpTourApiClientTest {
     @AfterEach
     void tearDown() {
         server.close();
+    }
+
+    @Test
+    void readsFeeTextFromTheFieldOfEachType() {
+        Duration timeout = Duration.ofSeconds(5);
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 1, switch (
+                request.operation() + request.params().get("contentTypeId")) {
+            case "detailIntro214" -> "[{\"usefee\": \"무료\", \"usetimefestival\": \"다른 칸\"}]";
+            case "detailIntro215" -> "[{\"usefee\": \"다른 칸\", \"usetimefestival\": \"5,000원\"}]";
+            case "detailInfo212" -> """
+                    [{"infoname": "화장실", "infotext": "있음"}, {"infoname": "입 장 료", "infotext": "어른 1,000원"},
+                     {"infoname": "시설이용료", "infotext": ""}, {"infoname": "주차요금", "infotext": "2,000원"},
+                     {"infoname": "관람료", "infotext": "무료"}]""";
+            default -> null;
+        })));
+
+        assertEquals(List.of(new TourApiFee(null, "무료")), client.fetchFees("1", "14", timeout));
+        assertEquals(List.of(new TourApiFee(null, "5,000원")), client.fetchFees("1", "15", timeout));
+        assertEquals(List.of(new TourApiFee("입장료", "어른 1,000원"), new TourApiFee("관람료", "무료")),
+                client.fetchFees("1", "12", timeout));
+        assertEquals("1", server.requests().get(2).params().get("contentId"));
+
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 1, "[{\"usefee\": \"\"}]")));
+        assertEquals(List.of(), client.fetchFees("1", "14", timeout));
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 0, null)));
+        assertEquals(List.of(), client.fetchFees("1", "12", timeout));
+        assertThrows(IllegalArgumentException.class, () -> client.fetchFees("1", "28", timeout));
     }
 
     @Test

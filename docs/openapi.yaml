@@ -8,7 +8,7 @@ info:
     region, trip (including soft delete), trip-place, attraction read, budget,
     expense, report, receipt, notification, web push subscription, travel
     assistant chat (decision D42), transport fare comparison (decision D44),
-    performance lookup (decision D46), and idempotency lookup operations are implemented. Admin batch APIs are out of
+    performance lookup (decision D46), place fees (decision D47), and idempotency lookup operations are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -77,6 +77,7 @@ tags:
   - name: Chat
   - name: Transport
   - name: Performances
+  - name: PlaceFees
 paths:
   /auth/register:
     post:
@@ -671,6 +672,41 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/place-fees:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [PlaceFees]
+      summary: Prices of the saved places in a period, lowest readable price first
+      description: |
+        Covers saved attractions, festivals, and performances that were not
+        removed. `AVAILABLE` places come first, each group ordered by
+        `fee.sortAmount` (free is 0), then `UNKNOWN`, then `UNCHECKED`; ties
+        keep the order of the trip. Do not call the first one the cheapest
+        while a place has no amount.
+
+        Stored prices are returned at once. Up to 5 missing or old attraction
+        prices are fetched per request; the rest is `PENDING`. Performance
+        prices always come from storage. Also works for completed trips.
+        Nothing is saved to the budget and no place is removed, not even an
+        ended festival. Save a confirmed amount with
+        `PUT /trips/{tripId}/places/{tripPlaceId}/budget`.
+        Errors: 400 `VALIDATION_ERROR` (`from`/`to` `INVALID_DATE` or `RANGE`),
+        404, 429 `RATE_LIMITED`, 503 `PRICE_SOURCE_UNAVAILABLE` (feature off).
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' }, description: Days before today (Asia/Seoul) are ignored }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' }, description: 'From today to today + 365 days; `from`..`to` is 1 to 14 days, both ends included' }
+      responses:
+        '200':
+          description: Saved places with prices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaceFees' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places/{tripPlaceId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -829,6 +865,31 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Attraction' }
         '404': { $ref: '#/components/responses/Problem' }
+  /attractions/{attractionId}/fee:
+    get:
+      tags: [PlaceFees]
+      summary: Price text of one attraction or festival
+      description: |
+        Answers from storage when the text is recent; otherwise asks TourAPI
+        once. A limit or provider failure is not an error: `feeState` tells why
+        and `fee` keeps the stored text, if any. An ended festival and an
+        attraction that is no longer provided are answered from storage only.
+        Attribution: `관광정보 출처: 한국관광공사(TourAPI)`.
+        Errors: 400 `INVALID_ID`, 404, 429 `RATE_LIMITED`, 503
+        `PRICE_SOURCE_UNAVAILABLE` (feature off).
+      parameters:
+        - { name: attractionId, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200':
+          description: Price text and state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttractionFee' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /regions:
     get:
       tags: [Attractions]
@@ -863,7 +924,7 @@ paths:
   /price-sources:
     get:
       tags: [Transport]
-      summary: Which transport modes and performances can be looked up
+      summary: Which transport modes, performances, and place fees can be looked up
       description: |
         Always lists every mode, so a mode that cannot be compared is shown as
         such instead of disappearing. Never calls the external provider.
@@ -2165,8 +2226,16 @@ components:
         search answers it with 400 `TRANSPORT_MODE_NOT_SUPPORTED`.
     PriceSources:
       type: object
-      required: [transport, performance]
+      required: [transport, performance, placeFee]
       properties:
+        placeFee:
+          type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [AVAILABLE, UNAVAILABLE]
+              description: '`UNAVAILABLE`: turned off. Without a service key it is still `AVAILABLE` and shows stored prices only'
         performance:
           type: object
           required: [status]
@@ -2281,34 +2350,7 @@ components:
             Only `AVAILABLE` can be newly saved. `UNCONFIRMED`: missing from the
             provider's list for over 24 hours; do not call it cancelled. Saved
             places and budgets are never changed because of this status.
-        fee:
-          type: object
-          required: [text, priceState, sortAmount, suggestions, suggestedAmount, checkedAt, freshness]
-          properties:
-            text: { type: [string, 'null'], description: Original price text as plain text without markup; show it next to any amount }
-            priceState: { $ref: '#/components/schemas/PerformancePriceState' }
-            sortAmount: { type: [integer, 'null'] }
-            suggestions:
-              type: array
-              maxItems: 10
-              description: Every amount read from the text, discounts included, in text order
-              items:
-                type: object
-                required: [label, amount]
-                properties:
-                  label: { type: [string, 'null'] }
-                  amount: { type: integer, minimum: 0 }
-            suggestedAmount:
-              type: [integer, 'null']
-              description: |
-                Prefill for the amount input when only one amount fits an
-                adult. null means the user chooses. Never saved without the
-                user's confirmation (`PUT .../places/{tripPlaceId}/budget`).
-            checkedAt: { $ref: '#/components/schemas/NullableTimestamp' }
-            freshness:
-              type: [string, 'null']
-              enum: [FRESH, SAVED, null]
-              description: '`SAVED` is older than 24 hours; null when never fetched'
+        fee: { $ref: '#/components/schemas/FeeInfo' }
         linkUrl:
           description: |
             Booking or information page given by the provider ("예매·안내 보기"),
@@ -2316,6 +2358,95 @@ components:
           anyOf:
             - { type: string, format: uri }
             - { type: 'null' }
+    FeeInfo:
+      description: Price text of a performance, attraction, or festival and the amounts read from it
+      type: object
+      required: [text, priceState, sortAmount, suggestions, suggestedAmount, checkedAt, freshness]
+      properties:
+        text: { type: [string, 'null'], description: Original price text as plain text without markup; show it next to any amount }
+        priceState: { $ref: '#/components/schemas/PerformancePriceState' }
+        sortAmount: { type: [integer, 'null'] }
+        suggestions:
+          type: array
+          maxItems: 10
+          description: Every amount read from the text, discounts included, in text order
+          items:
+            type: object
+            required: [label, amount]
+            properties:
+              label: { type: [string, 'null'] }
+              amount: { type: integer, minimum: 0 }
+        suggestedAmount:
+          type: [integer, 'null']
+          description: |
+            Prefill for the amount input when only one amount fits an
+            adult. null means the user chooses. Never saved without the
+            user's confirmation (`PUT .../places/{tripPlaceId}/budget`).
+        checkedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+        freshness:
+          type: [string, 'null']
+          enum: [FRESH, SAVED, null]
+          description: |
+            `SAVED`: past its refresh time, which is 24 hours for performances,
+            30 days for attractions, and 7 days for attractions without a price
+            text; show `checkedAt` with it. null when never fetched.
+    FeeState:
+      type: string
+      enum: [READY, PENDING, LIMITED, FAILED, SKIPPED, NOT_SUPPORTED]
+      description: |
+        Whether the price text is up to date. When it is not `READY` and `fee`
+        still holds an older text, show that with `checkedAt`.
+        `PENDING`: send the same request again to go on. `LIMITED`: today's
+        shared or personal lookup share is used up. `FAILED`: the provider
+        failed; the user may try again. `SKIPPED`: not looked up now, because
+        the festival is not open, the attraction is no longer provided, the
+        performance price has not been collected yet, or the server has no key.
+        `NOT_SUPPORTED`: the provider has no usable price text for this type
+        (leisure, courses, lodging, shopping, food). Offer manual entry for
+        everything but `READY`.
+    AttractionFee:
+      type: object
+      required: [attractionId, feeState, fee]
+      properties:
+        attractionId: { $ref: '#/components/schemas/Id' }
+        feeState: { $ref: '#/components/schemas/FeeState' }
+        fee: { $ref: '#/components/schemas/FeeInfo' }
+    PlaceFees:
+      type: object
+      required: [from, to, retryAfterSeconds, items]
+      properties:
+        from:
+          description: First compared day; days before today are dropped
+          $ref: '#/components/schemas/Date'
+        to: { $ref: '#/components/schemas/Date' }
+        retryAfterSeconds:
+          type: [integer, 'null']
+          description: Set only when an item is `PENDING`; wait this long and send the same request
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PlaceFee' }
+    PlaceFee:
+      type: object
+      required: [tripPlaceId, attractionId, performanceId, name, startDate, endDate, availability, feeState, fee]
+      properties:
+        tripPlaceId: { $ref: '#/components/schemas/Id' }
+        attractionId: { $ref: '#/components/schemas/NullableId' }
+        performanceId: { $ref: '#/components/schemas/NullableId' }
+        name: { type: string }
+        startDate:
+          description: Run of a festival or performance; null for other places or unknown dates
+          $ref: '#/components/schemas/NullableDate'
+        endDate: { $ref: '#/components/schemas/NullableDate' }
+        availability:
+          type: string
+          enum: [AVAILABLE, OUTSIDE_PERIOD, DATES_UNKNOWN, UNCONFIRMED]
+          description: |
+            `AVAILABLE`: a festival or performance whose run overlaps the
+            period, or any other place; closing days are not checked.
+            `DATES_UNKNOWN`: a festival without dates. `UNCONFIRMED`: no longer
+            in the provider's list; do not call it cancelled.
+        feeState: { $ref: '#/components/schemas/FeeState' }
+        fee: { $ref: '#/components/schemas/FeeInfo' }
     TransportNode:
       type: object
       required: [id, mode, name, cityName]

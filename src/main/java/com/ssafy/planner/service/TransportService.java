@@ -1,9 +1,11 @@
 package com.ssafy.planner.service;
 
+import com.ssafy.planner.config.TourApiProperties;
 import com.ssafy.planner.config.TransportProperties;
 import com.ssafy.planner.dto.PriceSourcesResponse;
 import com.ssafy.planner.dto.PriceSourcesResponse.BookingLink;
 import com.ssafy.planner.dto.PriceSourcesResponse.Performance;
+import com.ssafy.planner.dto.PriceSourcesResponse.PlaceFee;
 import com.ssafy.planner.dto.PriceSourcesResponse.Status;
 import com.ssafy.planner.dto.PriceSourcesResponse.Transport;
 import com.ssafy.planner.dto.TransportNodeResponse;
@@ -24,22 +26,26 @@ public class TransportService {
     private final TransportNodeRepository nodes;
     private final TransportCaller caller;
     private final PerformanceService performanceService;
+    private final TourApiProperties tourApiProperties;
 
     TransportService(
             TransportProperties properties,
             TransportNodeRepository nodes,
             TransportCaller caller,
-            PerformanceService performanceService) {
+            PerformanceService performanceService,
+            TourApiProperties tourApiProperties) {
         this.properties = properties;
         this.nodes = nodes;
         this.caller = caller;
         this.performanceService = performanceService;
+        this.tourApiProperties = tourApiProperties;
     }
 
     public PriceSourcesResponse priceSources() {
         return new PriceSourcesResponse(
                 Arrays.stream(TransportMode.values()).map(this::source).toList(),
-                new Performance(performanceService.available() ? Status.AVAILABLE : Status.UNAVAILABLE));
+                new Performance(performanceService.available() ? Status.AVAILABLE : Status.UNAVAILABLE),
+                new PlaceFee(tourApiProperties.isFeeEnabled() ? Status.AVAILABLE : Status.UNAVAILABLE));
     }
 
     public List<TransportNodeResponse> searchNodes(long userId, TransportMode mode, String keyword) {

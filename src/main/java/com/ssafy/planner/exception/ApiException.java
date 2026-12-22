@@ -208,7 +208,7 @@ public class ApiException extends RuntimeException {
     /** 503 PRICE_SOURCE_UNAVAILABLE: 운임 조회를 껐거나 키가 없고 보여 줄 저장 값도 없다. */
     public static ApiException priceSourceUnavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "PRICE_SOURCE_UNAVAILABLE", "Service unavailable",
-                "지금은 운임을 조회할 수 없습니다. 예매처에서 확인한 금액을 직접 넣어 주세요.", 0);
+                "지금은 요금을 조회할 수 없습니다. 예매처에서 확인한 금액을 직접 넣어 주세요.", 0);
     }
 
     /** 502 PRICE_SOURCE_ERROR: 제공처 장애이고 보여 줄 저장 값이 없다. */

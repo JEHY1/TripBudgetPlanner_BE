@@ -101,6 +101,7 @@ services:
       PERFORMANCE_ENABLED:
       CULTURE_SERVICE_KEY:
       PERFORMANCE_MAX_DETAIL_CALLS_PER_DAY:
+      ATTRACTION_FEE_ENABLED:
       GOOGLE_API_KEY:
     volumes:
       - receipts:/data/receipts

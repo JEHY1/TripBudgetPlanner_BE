@@ -131,6 +131,7 @@ public class AccountWithdrawalService {
         loginRateLimiter.forget(IdempotencyOperationService.RATE_LIMIT_SCOPE, Long.toString(userId));
         loginRateLimiter.forget(TransportCaller.REQUEST_SCOPE, Long.toString(userId));
         loginRateLimiter.forget(TransportCaller.CALL_SCOPE, Long.toString(userId));
+        loginRateLimiter.forget(AttractionFeeFetcher.CALL_SCOPE, Long.toString(userId));
         Optional<String> passwordHash = withdrawalRepository.lockUser(userId);
         if (passwordHash.isEmpty()) {
             return Result.ALREADY_GONE;
