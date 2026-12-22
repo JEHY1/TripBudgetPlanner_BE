@@ -37,26 +37,25 @@ public final class RequestValues {
 
     /** 경로 ID. 형식이 틀리면 400 INVALID_ID. */
     public static long parsePathId(String value) {
-        if (value != null && DECIMAL_ID.matcher(value).matches()) {
-            try {
-                long id = Long.parseLong(value);
-                if (id > 0) {
-                    return id;
-                }
-            } catch (NumberFormatException ignored) {
-                // 범위를 벗어난 ID도 같은 오류로 응답한다.
-            }
+        Long id = parseIdOrNull(value);
+        if (id != null) {
+            return id;
         }
         throw ApiException.badRequest("INVALID_ID", "ID는 양의 10진 문자열이어야 합니다.");
     }
 
     /** JSON 문자열 ID. 형식이 틀리면 null을 돌려준다. */
     public static Long parseIdOrNull(JsonNode value) {
-        if (value == null || !value.isString() || !DECIMAL_ID.matcher(value.asString()).matches()) {
+        return value == null || !value.isString() ? null : parseIdOrNull(value.asString());
+    }
+
+    /** 문자열 ID. 형식이 틀리거나 범위를 벗어나면 null을 돌려준다. */
+    public static Long parseIdOrNull(String value) {
+        if (value == null || !DECIMAL_ID.matcher(value).matches()) {
             return null;
         }
         try {
-            long id = Long.parseLong(value.asString());
+            long id = Long.parseLong(value);
             return id > 0 ? id : null;
         } catch (NumberFormatException exception) {
             return null;

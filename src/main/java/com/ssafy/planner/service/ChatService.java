@@ -53,6 +53,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class ChatService {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatService.class);
+    private static final String NO_TRIP_PARAMETER = "none";
     private static final int MAX_TITLE_LENGTH = 60;
     /** 앞 대화는 최근 질문 몇 개와 글자 수 안에서만 AI에 보낸다. 넘는 오래된 부분은 버리고 추천한 장소만 따로 알린다. */
     private static final int HISTORY_TURNS = 6;
@@ -158,16 +159,16 @@ public class ChatService {
         Usage usage = new Usage();
         String result = "SUCCEEDED";
         try {
-            Answer answer = engine.answer(context(request, started, startedAt), question, usage);
+            Answer answer = engine.answer(context(started, startedAt), question, usage);
             String title = ChatText.singleLine(question, MAX_TITLE_LENGTH);
             store.complete(request, started, title.isEmpty() ? "새 대화" : title, new CompletedTurn(
                     question, answer.text(), assembler.writePlaces(answer.places()),
                     assembler.writeNotices(answer.notices()), assembler.writeSources(answer.sources()),
                     usage.promptTokens, usage.completionTokens, elapsedMillis(startedAt)));
         } catch (ApiException exception) {
-            // 답하는 동안 대화를 지웠거나 탈퇴했다. AI는 이미 썼으므로 횟수는 그대로다.
+            // 답하는 동안 여행이나 대화를 지웠거나 탈퇴했다. AI는 이미 썼으므로 횟수는 그대로다.
             result = exception.code();
-            closeQuietly(() -> store.fail(started, "CHAT_AI_ERROR"));
+            closeQuietly(() -> store.failUnsaved(request, started));
             throw exception;
         } catch (ChatAiException exception) {
             result = exception.kind() + ":" + exception.code();
@@ -206,11 +207,11 @@ public class ChatService {
         }
     }
 
-    private ChatContext context(Request request, Started started, long startedAt) {
+    private ChatContext context(Started started, long startedAt) {
         Deque<ChatContext.Exchange> history = new ArrayDeque<>();
         Set<Long> placeIds = new LinkedHashSet<>();
-        if (request.conversationId() != null) {
-            List<ChatTurnRecord> turns = repository.listTurns(request.conversationId(), null, PLACE_MEMORY_TURNS);
+        if (started.conversationId() != null) {
+            List<ChatTurnRecord> turns = repository.listTurns(started.conversationId(), null, PLACE_MEMORY_TURNS);
             int length = 0;
             for (int i = 0; i < turns.size(); i++) {
                 ChatTurnRecord turn = turns.get(i);
@@ -286,14 +287,32 @@ public class ChatService {
                 today.plusDays(1).atStartOfDay(clock.getZone()).toInstant());
     }
 
-    public ChatConversationPageResponse listConversations(long userId, String cursor, int limit) {
+    /** tripId는 여행 ID, {@code none}("여행 없음"), 또는 null(전체). */
+    public ChatConversationPageResponse listConversations(long userId, String tripId, String cursor, int limit) {
         TimeIdCursor.requireLimit(limit);
+        TimeIdCursor decoded = TimeIdCursor.decodeOrNull(cursor);
+        Long scope = scope(userId, tripId);
         List<ChatConversationRecord> rows = repository.listConversations(
-                userId, store.aliveAfter(), TimeIdCursor.decodeOrNull(cursor), limit + 1);
+                userId, scope, store.aliveAfter(), decoded, limit + 1);
         List<ChatConversationRecord> page = rows.subList(0, Math.min(limit, rows.size()));
         String next = rows.size() <= limit ? null
                 : new TimeIdCursor(page.get(limit - 1).lastMessageAt(), page.get(limit - 1).id()).encode();
         return new ChatConversationPageResponse(page.stream().map(this::toResponse).toList(), next);
+    }
+
+    private Long scope(long userId, String tripId) {
+        if (tripId == null) {
+            return null;
+        }
+        if (NO_TRIP_PARAMETER.equals(tripId)) {
+            return ChatConversationRecord.NO_TRIP;
+        }
+        Long id = RequestValues.parseIdOrNull(tripId);
+        if (id == null) {
+            throw ApiException.validation(List.of(RequestValues.fieldError(
+                    "tripId", "INVALID_ID", "tripId는 양의 10진 문자열 또는 none이어야 합니다.")));
+        }
+        return store.requireTrip(userId, id).id();
     }
 
     public ChatMessagePageResponse listMessages(long userId, long conversationId, String cursor, int limit) {

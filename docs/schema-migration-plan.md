@@ -114,6 +114,29 @@ controlled recovery database. A production restore replaces writes made
 after that backup; obtain the data-loss decision and reconcile accepted writes
 before switching traffic. Never run `flyway clean` in a deployed environment.
 
+### V14, V15: one chat conversation per trip (decision D43)
+
+V14 is additive (nullable `chat_conversations.scope_trip_id` with a unique key,
+two merge-record tables). V15 is DML only and merges existing conversations in
+one transaction. The new backend runs both at startup, after the deploy script
+has stopped the old container and taken a backup.
+
+- **Application rollback**: deploy the previous image and keep the schema. The
+  previous image does not know the column and inserts null, which the unique
+  key allows. It works on merged conversations; nothing needs to be undone.
+- **Deploying again after a rollback**: add a new migration file with the same
+  statements as V15. The previous image may have created more conversations or
+  overwritten `trip_id` while `scope_trip_id` kept the old trip. The statements
+  first clear every scope and rebuild it from `trip_id`, so both are repaired.
+  Without this step those conversations are missing from the trip filter.
+- **Splitting merged conversations again** (only if the merge itself was wrong):
+  stop the backend, back up, run `deploy/rollback-chat-merge.sql`, start the
+  previous image. Questions asked after the merge stay in the surviving
+  conversation. Records exist for 30 days after each original conversation's
+  last question, and disappear when the user deletes the conversation or trip.
+- **Later cleanup**: when `chat_merge_conversations` is empty (about 30 days
+  after V15), drop both merge tables in a new migration.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

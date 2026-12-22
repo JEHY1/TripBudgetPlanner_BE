@@ -110,7 +110,7 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | PATCH | `/trips/{tripId}/places/{tripPlaceId}` | 방문일·정렬 수정 (`If-Match` 필수) |
 | DELETE | `/trips/{tripId}/places/{tripPlaceId}` | 저장 장소 제거. 항상 소프트 삭제(`removedAt`) (`If-Match` 필수) |
 
-여행 삭제는 소프트 삭제다. `DELETE /trips/{tripId}`는 현재 trip version의 `If-Match`가 필요하고 `204`를 반환한다. 삭제된 여행과 그 하위 리소스(장소·예산·소비·영수증·리포트)는 소유자에게도 `404`이며, 여행 목록, 23:00 리포트·알림 대상에서 제외된다. 연결 데이터와 이미 생성된 알림은 물리 삭제하지 않고 보존한다. 이미 삭제된 여행의 재삭제는 `404`다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
+여행 삭제는 소프트 삭제다. `DELETE /trips/{tripId}`는 현재 trip version의 `If-Match`가 필요하고 `204`를 반환한다. 삭제된 여행과 그 하위 리소스(장소·예산·소비·영수증·리포트)는 소유자에게도 `404`이며, 여행 목록, 23:00 리포트·알림 대상에서 제외된다. 연결 데이터와 이미 생성된 알림은 물리 삭제하지 않고 보존한다. 단 그 여행의 챗봇 대화는 같은 트랜잭션에서 물리 삭제한다(결정 D43). 이미 삭제된 여행의 재삭제는 `404`다. 완료 상태는 `completed_at`과 `Asia/Seoul` 기준 오늘 날짜로 계산하며, 완료되지 않은 여행의 시작일 전은 `PLANNING`, 시작일 당일 이후는 `ONGOING`이다. 여행 장소 추가는 내부 카탈로그 `attractionId`만 받고, 삭제 후 재추가는 기존 장소 행을 복원한다.
 
 여행 생성의 `budget`은 null 또는 0 이상의 안전한 정수이며, 생성 시 `initial_budget`에도 같은 값이 고정된다. `initialBudget`은 요청하지 않는다(보내면 `400 INITIAL_BUDGET_SERVER_MANAGED`). 예산 없이 만든 여행은 예산 API로 처음 non-null 예산을 저장할 때 `initialBudget`이 한 번만 고정된다. Trip PATCH는 이름·지역·일정만 받으며 예산 수정은 예산 API에서 처리한다. 여행 일정은 시작 후에도 자유롭게 바꿀 수 있다. 저장된 장소의 `visitedOn`이 새 기간 밖이면 `409 TRIP_DATES_CONFLICT_WITH_VISITS`이므로 방문일을 먼저 비우거나 옮긴다. 일정 변경 시 동작은 다음과 같다.
 
@@ -176,12 +176,12 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 |---|---|---|---|
 | GET | `/chat/status` | 필요 | 사용 가능 여부, 남은 횟수, 빠른 질문 |
 | POST | `/chat/messages` | 필요 | 질문하고 완성된 답을 한 번에 받기(`Idempotency-Key` 필수) |
-| GET | `/chat/conversations?cursor=&limit=` | 필요 | 내 대화 목록 |
+| GET | `/chat/conversations?tripId=&cursor=&limit=` | 필요 | 그 여행의 대화 0개 또는 1개. `tripId=none`은 "여행 없음", 생략하면 전체 |
 | DELETE | `/chat/conversations` | 필요 | 내 대화 모두 삭제 |
 | DELETE | `/chat/conversations/{conversationId}` | 필요 | 대화 하나 삭제 |
 | GET | `/chat/conversations/{conversationId}/messages?cursor=&limit=` | 필요 | 지난 질문과 답변 |
 
-상세 계약은 openapi `Chat`, 동작은 `contract-alignment.md` 11.20(결정 D42)이 기준이다.
+상세 계약은 openapi `Chat`, 동작은 `contract-alignment.md` 11.20(결정 D42)과 11.21(결정 D43)이 기준이다.
 
 ## 5. 소비 및 리포트
 

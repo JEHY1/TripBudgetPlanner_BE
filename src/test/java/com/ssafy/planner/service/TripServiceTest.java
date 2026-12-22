@@ -7,6 +7,7 @@ import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.model.AttractionSnapshot;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
+import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +44,7 @@ class TripServiceTest {
     private TripLifecycleService lifecycleService;
     private TripIdempotencyStore idempotencyStore;
     private FinalReportService finalReportService;
+    private ChatRepository chatRepository;
     private TripService service;
 
     @BeforeEach
@@ -51,12 +53,14 @@ class TripServiceTest {
         lifecycleService = mock(TripLifecycleService.class);
         idempotencyStore = mock(TripIdempotencyStore.class);
         finalReportService = mock(FinalReportService.class);
+        chatRepository = mock(ChatRepository.class);
         service = new TripService(
                 repository,
                 idempotencyStore,
                 lifecycleService,
                 finalReportService,
                 new TripAccess(repository, lifecycleService),
+                chatRepository,
                 CLOCK);
         when(lifecycleService.today()).thenReturn(TODAY);
     }
@@ -205,6 +209,7 @@ class TripServiceTest {
         assertEquals(412, error.status().value());
         assertEquals("VERSION_CONFLICT", error.code());
         verify(repository, never()).softDeleteTrip(anyLong(), anyLong(), anyLong(), any());
+        verify(chatRepository, never()).deleteTripConversations(anyLong(), anyLong());
     }
 
     @Test
@@ -231,6 +236,7 @@ class TripServiceTest {
         service.deleteTrip(USER_ID, TRIP_ID, "\"3\"");
 
         verify(repository).softDeleteTrip(eq(TRIP_ID), eq(USER_ID), eq(3L), any());
+        verify(chatRepository).deleteTripConversations(USER_ID, TRIP_ID);
     }
 
     @Test

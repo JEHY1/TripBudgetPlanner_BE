@@ -36,13 +36,16 @@ public class ChatRepository {
             rs.getString("notices"),
             rs.getString("sources"),
             rs.getTimestamp("created_at").toInstant());
+    /** 대화를 지운 이유. 지운 질문을 같은 키로 다시 보냈을 때 어느 쪽이 없는지 알린다. */
+    public static final String CONVERSATION_DELETED = "DELETED";
+    public static final String TRIP_DELETED = "TRIP_DELETED";
     private static final String ERASE_TURNS = """
             UPDATE chat_turns
-            SET state = 'FAILED', error_code = 'DELETED', conversation_id = NULL, question = NULL, answer = NULL,
+            SET state = 'FAILED', error_code = ?, conversation_id = NULL, question = NULL, answer = NULL,
                 places = NULL, notices = NULL, sources = NULL
             """;
     private static final String CONVERSATION_SELECT = """
-            SELECT c.id, t.id AS trip_id, c.title, c.created_at, c.last_message_at
+            SELECT c.id, t.id AS trip_id, c.scope_trip_id, c.title, c.created_at, c.last_message_at
             FROM chat_conversations c
             LEFT JOIN trips t ON t.id = c.trip_id AND t.deleted_at IS NULL
             WHERE c.user_id = ?
@@ -51,6 +54,7 @@ public class ChatRepository {
             (rs, row) -> new ChatConversationRecord(
                     rs.getLong("id"),
                     rs.getObject("trip_id", Long.class),
+                    rs.getObject("scope_trip_id", Long.class),
                     rs.getString("title"),
                     rs.getTimestamp("created_at").toInstant(),
                     rs.getTimestamp("last_message_at").toInstant());
@@ -144,20 +148,44 @@ public class ChatRepository {
                 turn.promptTokens(), turn.completionTokens(), turn.elapsedMillis(), Timestamp.from(now), turnId) > 0;
     }
 
-    public long insertConversation(long userId, Long tripId, String title, Instant now) {
-        return insert(
-                """
-                INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                userId, tripId, title, Timestamp.from(now), Timestamp.from(now));
+    /**
+     * 그 여행(null이면 "여행 없음")의 대화를 잠가 ID를 돌려준다. 없으면 만들고, 기한이 지났는데 아직 정리되지 않은 대화는
+     * 지우고 새로 만든다. 동시에 불러도 유일성 제약과 행 잠금 때문에 대화는 하나다.
+     */
+    public long openConversation(long userId, Long tripId, String title, Instant now, Instant aliveAfter) {
+        long scope = ChatConversationRecord.scopeOf(tripId);
+        upsertConversation(userId, tripId, scope, title, now);
+        long id = lockScope(userId, scope);
+        if (!lockConversation(id, userId, aliveAfter)) {
+            deleteConversation(id);
+            upsertConversation(userId, tripId, scope, title, now);
+            id = lockScope(userId, scope);
+        }
+        return id;
     }
 
-    /** 대화가 지워졌으면 false. */
-    public boolean touchConversation(long conversationId, long userId, Long tripId, Instant now) {
+    /** 이미 있으면 값을 바꾸지 않고 그 행을 잠그기만 한다. 먼저 조회하고 넣으면 간격 잠금끼리 교착할 수 있다. */
+    private void upsertConversation(long userId, Long tripId, long scope, String title, Instant now) {
+        jdbcTemplate.update(
+                """
+                INSERT INTO chat_conversations (user_id, trip_id, scope_trip_id, title, created_at, last_message_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE scope_trip_id = scope_trip_id
+                """,
+                userId, tripId, scope, title, Timestamp.from(now), Timestamp.from(now));
+    }
+
+    private long lockScope(long userId, long scope) {
+        return Objects.requireNonNull(jdbcTemplate.queryForObject(
+                "SELECT id FROM chat_conversations WHERE user_id = ? AND scope_trip_id = ? FOR UPDATE",
+                Long.class, userId, scope));
+    }
+
+    /** 대화의 여행은 만들 때 정해지고 바뀌지 않는다. 대화가 지워졌으면 false. */
+    public boolean touchConversation(long conversationId, long userId, Instant now) {
         return jdbcTemplate.update(
-                "UPDATE chat_conversations SET trip_id = ?, last_message_at = ? WHERE id = ? AND user_id = ?",
-                tripId, Timestamp.from(now), conversationId, userId) > 0;
+                "UPDATE chat_conversations SET last_message_at = ? WHERE id = ? AND user_id = ?",
+                Timestamp.from(now), conversationId, userId) > 0;
     }
 
     /** aliveAfter 이전에 끝난 대화는 아직 지워지지 않았어도 없는 것으로 본다. */
@@ -168,13 +196,23 @@ public class ChatRepository {
                 .stream().findFirst();
     }
 
+    /** 그 묶음(여행 ID 또는 {@link ChatConversationRecord#NO_TRIP})의 대화. */
+    public Optional<ChatConversationRecord> findConversationInScope(long userId, long scope, Instant aliveAfter) {
+        return listConversations(userId, scope, aliveAfter, null, 1).stream().findFirst();
+    }
+
+    /** scope가 null이면 묶음에 들지 않은 대화까지 모두. */
     public List<ChatConversationRecord> listConversations(
-            long userId, Instant aliveAfter, TimeIdCursor cursor, int limit) {
+            long userId, Long scope, Instant aliveAfter, TimeIdCursor cursor, int limit) {
         List<Object> arguments = new ArrayList<>(List.of(userId, Timestamp.from(aliveAfter)));
         String after = "";
+        if (scope != null) {
+            after = " AND c.scope_trip_id = ?";
+            arguments.add(scope);
+        }
         if (cursor != null) {
             Timestamp at = Timestamp.from(cursor.at());
-            after = " AND (c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))";
+            after += " AND (c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))";
             arguments.addAll(List.of(at, at, cursor.id()));
         }
         arguments.add(limit);
@@ -217,19 +255,38 @@ public class ChatRepository {
      * 같은 키로 다시 보낸 질문이 새 대화를 만드는 것을 막기 위해서다. 남은 기록은 보관 기간이 지나면 지운다.
      */
     public void deleteConversation(long conversationId) {
-        jdbcTemplate.update(ERASE_TURNS + " WHERE conversation_id = ?", conversationId);
+        deleteConversation(conversationId, CONVERSATION_DELETED);
+    }
+
+    /** 여행을 지우는 트랜잭션에서 여행 행을 잠근 뒤 부른다(잠금 순서: 여행 → 대화 → 질문). */
+    public void deleteTripConversations(long userId, long tripId) {
+        jdbcTemplate.queryForList(
+                        "SELECT id FROM chat_conversations WHERE user_id = ? AND trip_id = ? ORDER BY id FOR UPDATE",
+                        Long.class, userId, tripId)
+                .forEach(id -> deleteConversation(id, TRIP_DELETED));
+    }
+
+    private void deleteConversation(long conversationId, String errorCode) {
+        jdbcTemplate.update(ERASE_TURNS + " WHERE conversation_id = ?", errorCode, conversationId);
         jdbcTemplate.update("DELETE FROM chat_conversations WHERE id = ?", conversationId);
     }
 
     /** 아직 대화가 없는 첫 질문까지 포함해 사용자의 모든 질문과 대화를 {@link #deleteConversation}처럼 지운다. */
     public void deleteAllConversations(long userId) {
-        jdbcTemplate.update(ERASE_TURNS + " WHERE user_id = ?", userId);
+        jdbcTemplate.update(ERASE_TURNS + " WHERE user_id = ?", CONVERSATION_DELETED, userId);
         jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", userId);
     }
 
     public int deleteExpiredConversations(Instant cutoff, int limit) {
         return jdbcTemplate.update(
                 "DELETE FROM chat_conversations WHERE last_message_at <= ? ORDER BY last_message_at LIMIT ?",
+                Timestamp.from(cutoff), limit);
+    }
+
+    /** 합치기(V15) 전 기록. 원래 대화의 보관 기간이 지나면 되돌릴 일이 없다. */
+    public int deleteExpiredMergeRecords(Instant cutoff, int limit) {
+        return jdbcTemplate.update(
+                "DELETE FROM chat_merge_conversations WHERE last_message_at <= ? ORDER BY last_message_at LIMIT ?",
                 Timestamp.from(cutoff), limit);
     }
 

@@ -35,6 +35,9 @@ public class ChatRetentionService {
         do {
             deleted = repository.deleteOldTurnsWithoutAnswer(store.aliveAfter(), BATCH);
         } while (deleted == BATCH);
+        do {
+            deleted = repository.deleteExpiredMergeRecords(store.aliveAfter(), BATCH);
+        } while (deleted == BATCH);
         repository.deleteUsageBefore(LocalDate.now(clock).minusDays(30));
         LOGGER.info("Expired chat conversations deleted: {}", conversations);
     }
