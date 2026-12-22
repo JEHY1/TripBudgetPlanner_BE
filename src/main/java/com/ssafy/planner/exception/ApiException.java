@@ -159,6 +159,11 @@ public class ApiException extends RuntimeException {
         return conflict("CHAT_IN_PROGRESS", "앞 질문에 답하는 중입니다. 답변이 끝난 뒤 다시 보내 주세요.");
     }
 
+    /** 409 CHAT_TRIP_MISMATCH: 보낸 대화가 고른 여행의 대화가 아니다(결정 D43). */
+    public static ApiException chatTripMismatch() {
+        return conflict("CHAT_TRIP_MISMATCH", "다른 여행의 대화입니다. 지금 고른 여행의 대화를 다시 불러와 주세요.");
+    }
+
     /** 409 IDEMPOTENCY_IN_PROGRESS: 같은 키의 질문을 처리하는 중이다. */
     public static ApiException chatSameRequestInProgress() {
         return new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_IN_PROGRESS", "Conflict",

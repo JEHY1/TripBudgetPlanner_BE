@@ -11,6 +11,7 @@ import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.model.AttractionSnapshot;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
+import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 
@@ -35,6 +36,7 @@ public class TripService {
     private final TripLifecycleService lifecycleService;
     private final FinalReportService finalReportService;
     private final TripAccess tripAccess;
+    private final ChatRepository chatRepository;
     private final Clock clock;
 
     public TripService(
@@ -43,12 +45,14 @@ public class TripService {
             TripLifecycleService lifecycleService,
             FinalReportService finalReportService,
             TripAccess tripAccess,
+            ChatRepository chatRepository,
             Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
         this.lifecycleService = lifecycleService;
         this.finalReportService = finalReportService;
         this.tripAccess = tripAccess;
+        this.chatRepository = chatRepository;
         this.clock = clock;
     }
 
@@ -201,6 +205,7 @@ public class TripService {
         return toTripResponse(requireTrip(userId, tripId, false), lifecycleService.today());
     }
 
+    /** 여행을 소프트 삭제하고 그 여행의 챗봇 대화는 함께 물리 삭제한다(결정 D43). */
     @Transactional
     public void deleteTrip(long userId, long tripId, String ifMatch) {
         long expectedVersion = parseIfMatch(ifMatch);
@@ -211,6 +216,7 @@ public class TripService {
         if (repository.softDeleteTrip(tripId, userId, expectedVersion, clock.instant()) != 1) {
             throw ApiException.preconditionFailed();
         }
+        chatRepository.deleteTripConversations(userId, tripId);
     }
 
     @Transactional

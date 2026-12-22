@@ -116,6 +116,8 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         tables.put("idempotency_operations", "user_id = ?");
         tables.put("chat_conversations", "user_id = ?");
         tables.put("chat_turns", "user_id = ?");
+        tables.put("chat_merge_conversations", "user_id = ?");
+        tables.put("chat_merge_turns", "turn_id IN (SELECT id FROM chat_turns WHERE user_id = ?)");
         tables.put("chat_daily_usage", "user_id = ?");
         return tables;
     }
@@ -626,6 +628,22 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
                     FROM chat_conversations WHERE trip_id = ?
                     """,
                     new byte[32], now, tripId);
+            // V15가 남긴 합치기 전 기록
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO chat_merge_conversations
+                        (conversation_id, user_id, trip_id, title, created_at, last_message_at, merged_into_id)
+                    SELECT id, user_id, trip_id, title, created_at, last_message_at, id
+                    FROM chat_conversations WHERE trip_id = ?
+                    """,
+                    tripId);
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO chat_merge_turns (turn_id, conversation_id)
+                    SELECT t.id, t.conversation_id
+                    FROM chat_turns t JOIN chat_conversations c ON c.id = t.conversation_id WHERE c.trip_id = ?
+                    """,
+                    tripId);
             jdbcTemplate.update(
                     """
                     INSERT INTO chat_turns (user_id, key_digest, request_fingerprint, state, created_at)

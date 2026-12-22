@@ -415,7 +415,9 @@ paths:
         excluded from trip lists, report/notification batch targets, and
         notification creation. Linked rows (places, expenses, receipts,
         reports, notifications already created) are retained, not physically
-        deleted; existing notifications stay in the feed. Deleting an already
+        deleted; existing notifications stay in the feed. The trip's travel
+        assistant conversation is the exception: it is permanently deleted in
+        the same transaction (decision D43). Deleting an already
         deleted trip returns 404. `If-Match` carries the trip version.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
@@ -1364,9 +1366,20 @@ paths:
         Decision D42. The answer is returned once, when complete (no streaming). It normally takes a few seconds
         and at most about 60 seconds; use a client timeout of at least 75 seconds and show a waiting state.
 
-        `conversationId: null` starts a conversation, which is created only when the answer succeeds. `tripId` is
-        the trip selected for this question; send it with every question (null when no trip is selected). It may
-        change within a conversation. A conversation or trip that does not exist, was deleted or expired, or
+        Each trip has exactly one conversation, and questions without a trip share one separate conversation
+        (decision D43). `tripId` is the trip selected for this question; send it with every question (null when no
+        trip is selected). `conversationId: null` continues that trip's conversation when there is one, with its
+        earlier questions as context; otherwise a conversation is created when the answer succeeds. Always use
+        `conversation` of the response. The trip of a conversation never changes: a `conversationId` that belongs
+        to another trip returns 409 `CHAT_TRIP_MISMATCH`, is not counted, and leaves the key unused. Read the
+        conversation again with `GET /chat/conversations?tripId=` and resend with its id.
+
+        The answer is stored in the conversation of the trip the question was asked for, even when the user
+        switched trips meanwhile. If that trip or conversation was deleted while the question was being answered,
+        the result is 404 (`tripId` or `conversationId`), nothing is stored, and the question stays counted. The
+        same key returns the same 404.
+
+        A conversation or trip that does not exist, was deleted or expired, or
         belongs to another user returns 404 `RESOURCE_NOT_FOUND`. `errors[0].field` tells which id it was
         (`conversationId` or `tripId`, `errors[0].code` = `NOT_FOUND`); the cases themselves are not distinguished.
 
@@ -1382,7 +1395,7 @@ paths:
 
         The stored answer is returned before the assistant's availability, capacity, and limits are checked, so a
         retry works even when the assistant was turned off or today's limit was used up in the meantime. A question
-        rejected before the AI is called (400, 404, 409 `CHAT_IN_PROGRESS`, 429, 503) and a 502 that was not
+        rejected before the AI is called (400, 404, 409 `CHAT_IN_PROGRESS` or `CHAT_TRIP_MISMATCH`, 429, 503) and a 502 that was not
         counted leave nothing behind: the same key can be used again later.
 
         After an unexpected 5xx without one of the codes below (for example 500 `INTERNAL_ERROR` or a proxy error),
@@ -1402,7 +1415,8 @@ paths:
 
         Errors: 400 `VALIDATION_ERROR` (`message`: `NOT_BLANK`, `SIZE`; `conversationId`, `tripId`: `INVALID_ID`),
         `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`; 404 `RESOURCE_NOT_FOUND`; 409
-        `CHAT_IN_PROGRESS` (another question of the same user is being answered), `IDEMPOTENCY_IN_PROGRESS`,
+        `CHAT_IN_PROGRESS` (another question of the same user is being answered), `CHAT_TRIP_MISMATCH`
+        (the conversation belongs to another trip), `IDEMPOTENCY_IN_PROGRESS`,
         `IDEMPOTENCY_KEY_REUSED`; 429 `CHAT_DAILY_LIMIT_EXCEEDED` (this user), `CHAT_SERVICE_LIMIT_EXCEEDED`
         (whole service), both with `Retry-After` until Asia/Seoul midnight; 502 `CHAT_AI_ERROR`; 503
         `CHAT_UNAVAILABLE` (assistant is turned off), `CHAT_BUSY` (too many questions at once, with
@@ -1439,8 +1453,23 @@ paths:
   /chat/conversations:
     get:
       tags: [Chat]
-      summary: List the caller's conversations
+      summary: Get the conversation of a trip, or list all of the caller's conversations
+      description: |
+        With `tripId` the result has 0 or 1 item and `nextCursor` is null. Without it all conversations are
+        listed (kept for older clients). In the full list `tripId` null does not identify the conversation without
+        a trip: conversations of trips deleted before decision D43 also appear with null until they expire. They
+        can be read and deleted, but asking in them returns 409 `CHAT_TRIP_MISMATCH`. Use `tripId=none`.
+
+        404 `RESOURCE_NOT_FOUND` (`errors[0].field` = `tripId`): the trip does not exist, was deleted, or belongs to
+        another user. 400 `VALIDATION_ERROR` (`tripId`, `INVALID_ID`): neither an id nor `none`.
       parameters:
+        - name: tripId
+          in: query
+          description: A trip id, or `none` (lower case) for the conversation without a trip.
+          schema:
+            anyOf:
+              - { $ref: '#/components/schemas/Id' }
+              - { type: string, enum: [none] }
         - name: cursor
           in: query
           schema: { type: string }
@@ -1454,6 +1483,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ChatConversationPage' }
         '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [Chat]
@@ -1475,6 +1505,7 @@ paths:
         not stored. Daily usage is not given back.
       responses:
         '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /chat/conversations/{conversationId}/messages:
@@ -2346,7 +2377,7 @@ components:
           type: string
           description: Beginning of the first question (at most 60 characters). Plain text.
         tripId:
-          description: Trip of the last question; null when none was selected or the trip was deleted.
+          description: Trip of the conversation, fixed when it is created; null without a trip or when the trip was deleted.
           allOf: [{ $ref: '#/components/schemas/NullableId' }]
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         lastMessageAt: { $ref: '#/components/schemas/Timestamp' }

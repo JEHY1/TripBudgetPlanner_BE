@@ -22,6 +22,7 @@ import com.ssafy.planner.external.ChatMockServer;
 import com.ssafy.planner.external.ChatMockServer.KmaRequest;
 import com.ssafy.planner.external.ChatMockServer.Response;
 import com.ssafy.planner.repository.AccountWithdrawalRepository;
+import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.service.ChatRetentionService;
 import com.ssafy.planner.service.ChatTurnStore;
 import com.ssafy.planner.service.ChatWeatherService;
@@ -82,6 +83,9 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
 
     @Autowired
     private ChatTurnStore turnStore;
+
+    @Autowired
+    private ChatRepository chatRepository;
 
     @Autowired
     private ChatRetentionService retentionService;
@@ -261,13 +265,16 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
     void checksPreviouslyRecommendedFestivalsAgainstTheCurrentTrip() throws Exception {
         long festival = festival("지금축제", today().minusDays(1), today().plusDays(1));
         SERVER.aiReplies(toolCalls("search_festivals", "{\"keyword\":\"" + prefix + "\"}"), answer("있어요.", festival));
-        String conversationId = json(ask(bearer, null, null, "축제 알려 줘")
+        long tripId = trip(today(), today().plusDays(1));
+        String conversationId = json(ask(bearer, null, tripId, "축제 알려 줘")
                 .andExpect(jsonPath("$.message.places[0].eventStatus").value("ONGOING")))
                 .at("/conversation/id").asString();
-        long laterTrip = trip(today().plusDays(30), today().plusDays(31));
+        // 대화의 여행은 그대로이고 일정만 바뀌었다.
+        jdbcTemplate.update("UPDATE trips SET start_date = ?, end_date = ? WHERE id = ?",
+                Date.valueOf(today().plusDays(30)), Date.valueOf(today().plusDays(31)), tripId);
         SERVER.aiReplies(answer("아까 그 축제요.", festival));
 
-        ask(bearer, conversationId, laterTrip, "아까 그 축제 갈 수 있어?").andExpect(status().isOk())
+        ask(bearer, conversationId, tripId, "아까 그 축제 갈 수 있어?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.message.places").isEmpty())
                 .andExpect(jsonPath("$.message.notices[0]").value("PLACES_REMOVED"));
     }
@@ -783,7 +790,8 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
     void conversationsDisappearAfterThirtyDays() throws Exception {
         SERVER.ai(request -> answer("답"));
         String expired = json(ask(bearer, null, null, "오래된 질문")).at("/conversation/id").asString();
-        String alive = json(ask(bearer, null, null, "최근 질문")).at("/conversation/id").asString();
+        long tripId = trip(today(), today());
+        String alive = json(ask(bearer, null, tripId, "최근 질문")).at("/conversation/id").asString();
         age(expired, Duration.ofDays(30).plusSeconds(1));
         age(alive, Duration.ofDays(30).minusMinutes(5));
 
@@ -799,9 +807,328 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM chat_turns WHERE user_id = ?", Integer.class, userId));
         // 이어서 물으면 보관 기간이 마지막 질문부터 다시 시작한다.
-        ask(bearer, alive, null, "이어서").andExpect(status().isOk());
+        ask(bearer, alive, tripId, "이어서").andExpect(status().isOk());
         assertTrue(jdbcTemplate.queryForObject("SELECT last_message_at FROM chat_conversations WHERE id = ?",
                 Timestamp.class, alive).toInstant().isAfter(Instant.now().minusSeconds(60)));
+    }
+
+    // ---- 여행별 대화(결정 D43) ----
+
+    @Test
+    void eachTripAndNoTripHaveOneContinuingConversation() throws Exception {
+        long tripA = trip(today(), today());
+        long tripB = trip(today(), today());
+        assertEquals(List.of(), listed(Long.toString(tripA)));
+        SERVER.ai(request -> answer("답"));
+        String a = conversationOf(ask(bearer, null, tripA, "A 첫 질문"));
+        String b = conversationOf(ask(bearer, null, tripB, "B 첫 질문"));
+        String none = conversationOf(ask(bearer, null, null, "여행 없는 질문"));
+        assertEquals(3, java.util.Set.of(a, b, none).size());
+
+        // 대화 ID 없이 물어도 그 여행의 대화에 이어지고 AI도 앞 대화를 안다. 다른 여행의 대화는 섞이지 않는다.
+        SERVER.aiRequests().clear();
+        ask(bearer, null, tripA, "A 둘째 질문").andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversation.id").value(a))
+                .andExpect(jsonPath("$.conversation.title").value("A 첫 질문"))
+                .andExpect(jsonPath("$.conversation.tripId").value(Long.toString(tripA)));
+        String sent = SERVER.aiRequests().get(0).path("messages").toString();
+        assertTrue(sent.contains("A 첫 질문"));
+        assertFalse(sent.contains("B 첫 질문") || sent.contains("여행 없는 질문"));
+        assertEquals(none, conversationOf(ask(bearer, null, null, "여행 없는 둘째 질문")));
+
+        assertEquals(List.of(a), listed(Long.toString(tripA)));
+        assertEquals(List.of(b), listed(Long.toString(tripB)));
+        assertEquals(List.of(none), listed("none"));
+        assertEquals(List.of(none, a, b), listed(null));
+        assertEquals(List.of("A 둘째 질문", "A 첫 질문"), questions(a));
+
+        // 하나만 지우면 나머지는 그대로다.
+        mockMvc.perform(delete("/api/v1/chat/conversations/" + a).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNoContent());
+        assertEquals(List.of(), listed(Long.toString(tripA)));
+        assertEquals(List.of(none, b), listed(null));
+        assertFalse(a.equals(conversationOf(ask(bearer, null, tripA, "지운 뒤 질문"))));
+    }
+
+    @Test
+    void rejectsAConversationOfAnotherTripWithoutCountingIt() throws Exception {
+        long tripA = trip(today(), today());
+        long tripB = trip(today(), today());
+        SERVER.ai(request -> answer("답"));
+        String a = conversationOf(ask(bearer, null, tripA, "질문"));
+        String none = conversationOf(ask(bearer, null, null, "질문"));
+
+        String key = key();
+        ask(bearer, key, body(a, tripB, "질문")).andExpect(status().isConflict())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE,
+                        org.hamcrest.Matchers.startsWith("application/problem+json")))
+                .andExpect(jsonPath("$.code").value("CHAT_TRIP_MISMATCH"))
+                .andExpect(jsonPath("$.title").value("Conflict"))
+                .andExpect(jsonPath("$.errors").doesNotExist())
+                .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+        for (ResultActions mismatch : List.of(ask(bearer, a, null, "질문"), ask(bearer, none, tripA, "질문"))) {
+            mismatch.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHAT_TRIP_MISMATCH"));
+        }
+
+        assertEquals(2, SERVER.aiRequests().size());
+        assertEquals(28, remaining(bearer));
+        ask(bearer, key, body(null, tripB, "질문")).andExpect(status().isOk());
+    }
+
+    @Test
+    void validatesTheTripFilter() throws Exception {
+        long other = insertTrip(otherUserId, today(), today());
+        long deleted = insertTrip(userId, today(), today());
+        jdbcTemplate.update("UPDATE trips SET deleted_at = NOW() WHERE id = ?", deleted);
+        for (long tripId : new long[] {other, deleted, Long.MAX_VALUE}) {
+            notFound(list(Long.toString(tripId)), "tripId");
+        }
+        for (String tripId : List.of("", "0", "-1", "abc", "NONE", "99999999999999999999")) {
+            list(tripId).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.errors[0].field").value("tripId"))
+                    .andExpect(jsonPath("$.errors[0].code").value("INVALID_ID"));
+        }
+    }
+
+    /** V15 전에 삭제된 여행의 대화는 묶음에 들지 않는다. 여러 개여도 되고 읽기와 지우기만 된다. */
+    @Test
+    void conversationsOfTripsDeletedBeforeTheMergeAreReadOnly() throws Exception {
+        long deleted = insertTrip(userId, today(), today());
+        List<String> old = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            old.add(Long.toString(insertConversation(deleted, null, Duration.ofDays(i))));
+        }
+        jdbcTemplate.update("UPDATE trips SET deleted_at = NOW() WHERE id = ?", deleted);
+        SERVER.ai(request -> answer("답"));
+
+        assertEquals(old, listed(null));
+        assertEquals(List.of(), listed("none"));
+        assertEquals(List.of(), questions(old.get(0)));
+        ask(bearer, old.get(0), null, "이어서").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CHAT_TRIP_MISMATCH"));
+        notFound(ask(bearer, old.get(0), deleted, "이어서"), "tripId");
+        String none = conversationOf(ask(bearer, null, null, "여행 없는 질문"));
+        assertFalse(old.contains(none));
+        mockMvc.perform(delete("/api/v1/chat/conversations/" + old.get(0)).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNoContent());
+        assertEquals(List.of(none, old.get(1)), listed(null));
+    }
+
+    @Test
+    void deletingATripDeletesOnlyItsConversation() throws Exception {
+        long tripA = trip(today(), today());
+        long tripB = trip(today(), today());
+        SERVER.ai(request -> answer("답"));
+        String key = key();
+        String a = conversationOf(ask(bearer, key, body(null, tripA, "A 질문")));
+        String b = conversationOf(ask(bearer, null, tripB, "B 질문"));
+
+        // 버전이 틀려 여행을 지우지 못하면 대화도 그대로다.
+        mockMvc.perform(delete("/api/v1/trips/" + tripA).header(HttpHeaders.AUTHORIZATION, bearer)
+                .header(HttpHeaders.IF_MATCH, "\"99\"")).andExpect(status().isPreconditionFailed());
+        assertEquals(List.of(a), listed(Long.toString(tripA)));
+        deleteTrip(tripA);
+
+        assertEquals(List.of(b), listed(null));
+        mockMvc.perform(get("/api/v1/chat/conversations/" + a + "/messages").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNotFound());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM chat_turns WHERE user_id = ? AND question = 'A 질문'", Integer.class, userId));
+        notFound(ask(bearer, key, body(null, tripA, "A 질문")), "tripId");
+    }
+
+    @Test
+    void deletingTheTripWhileAnsweringStoresNothing() throws Exception {
+        SERVER.ai(request -> answer("답"));
+        for (boolean existing : new boolean[] {false, true}) {
+            long tripId = trip(today(), today());
+            if (existing) {
+                ask(bearer, null, tripId, "첫 질문").andExpect(status().isOk());
+            }
+            int before = remaining(bearer);
+            SERVER.ai(request -> {
+                deleteTrip(tripId);
+                return answer("여행을 지운 뒤의 답");
+            });
+            String key = key();
+            notFound(ask(bearer, key, body(null, tripId, "질문")), "tripId");
+            notFound(ask(bearer, key, body(null, tripId, "질문")), "tripId");
+            assertEquals(before - 1, remaining(bearer), "AI를 이미 썼으므로 센다");
+            assertEquals(0, conversations(userId));
+            SERVER.ai(request -> answer("답"));
+        }
+    }
+
+    /** 하루 사용량 행으로 한 줄로 서지 못하는 경우(자정)에도 여행마다 대화는 하나다. 기한이 지난 대화가 자리를 차지해도 같다. */
+    @Test
+    void simultaneousFirstAnswersShareOneConversation() throws Exception {
+        long tripId = trip(today(), today());
+        for (Long trip : java.util.Arrays.asList(null, tripId)) {
+            for (boolean expired : new boolean[] {false, true}) {
+                jdbcTemplate.update("DELETE FROM chat_conversations WHERE user_id = ?", userId);
+                Long old = expired
+                        ? insertConversation(trip, trip == null ? 0L : trip, Duration.ofDays(30).plusSeconds(1)) : null;
+                List<java.util.concurrent.Callable<String>> answers = new ArrayList<>();
+                for (int i = 0; i < 5; i++) {
+                    answers.add(completion(trip));
+                }
+                assertEquals(java.util.Collections.nCopies(5, "OK"), together(answers));
+                assertEquals(1, conversations(userId));
+                assertEquals(5, jdbcTemplate.queryForObject(
+                        """
+                        SELECT COUNT(*) FROM chat_turns t JOIN chat_conversations c ON c.id = t.conversation_id
+                        WHERE c.user_id = ? AND c.id <> ?
+                        """, Integer.class, userId, old == null ? 0 : old));
+            }
+        }
+    }
+
+    /** 정리되지 않은 만료 대화가 있어도 새 대화로 시작하고 옛 질문은 보이지 않는다. */
+    @Test
+    void expiredConversationIsReplacedByANewOne() throws Exception {
+        SERVER.ai(request -> answer("답"));
+        String expired = conversationOf(ask(bearer, null, null, "오래된 질문"));
+        age(expired, Duration.ofDays(30).plusSeconds(1));
+        SERVER.aiRequests().clear();
+
+        String fresh = conversationOf(ask(bearer, null, null, "새 질문"));
+
+        assertFalse(expired.equals(fresh));
+        assertFalse(SERVER.aiRequests().get(0).path("messages").toString().contains("오래된 질문"));
+        assertEquals(List.of("새 질문"), questions(fresh));
+        assertEquals(1, conversations(userId));
+    }
+
+    @Test
+    void tripDeletionAndAnswerStorageNeverLeaveAConversation() throws Exception {
+        for (int i = 0; i < 15; i++) {
+            long tripId = trip(today(), today());
+            if (i % 2 == 0) {
+                insertConversation(tripId, tripId, Duration.ZERO);
+            }
+            List<String> results = together(List.of(completion(tripId), () -> {
+                deleteTrip(tripId);
+                return "OK";
+            }));
+            assertTrue(List.of("OK", "RESOURCE_NOT_FOUND").contains(results.get(0)), results.get(0));
+            assertEquals("OK", results.get(1));
+            assertEquals(0, conversations(userId));
+            assertEquals(0, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM chat_turns WHERE user_id = ? AND question IS NOT NULL", Integer.class, userId));
+        }
+    }
+
+    /** 합쳐서 사라진 대화 ID로 보냈던 질문도 같은 키와 본문이면 저장된 답을 준다. 합치기 기록은 보관 기간 뒤 지운다. */
+    @Test
+    void questionsAskedBeforeTheMergeCanStillBeReplayed() throws Exception {
+        long tripId = trip(today(), today());
+        SERVER.ai(request -> answer("답"));
+        String firstKey = key();
+        String old = conversationOf(ask(bearer, firstKey, body(null, tripId, "처음")));
+        String followKey = key();
+        ask(bearer, followKey, body(old, tripId, "이어서")).andExpect(status().isOk());
+        jdbcTemplate.update("UPDATE chat_conversations SET scope_trip_id = NULL WHERE id = ?", old);
+        String recent = conversationOf(ask(bearer, null, tripId, "나중 대화"));
+        assertFalse(old.equals(recent));
+
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(false, false, "UTF-8",
+                new org.springframework.core.io.ClassPathResource("db/migration/V15__merge_chat_conversations.sql"))
+                .execute(dataSource);
+
+        assertEquals(List.of(recent), listed(Long.toString(tripId)));
+        assertEquals(List.of("나중 대화", "이어서", "처음"), questions(recent));
+        for (ResultActions replay : List.of(ask(bearer, firstKey, body(null, tripId, "처음")),
+                ask(bearer, followKey, body(old, tripId, "이어서")))) {
+            replay.andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                    .andExpect(jsonPath("$.conversation.id").value(recent));
+        }
+        assertEquals(3, SERVER.aiRequests().size());
+        notFound(ask(bearer, old, tripId, "사라진 대화"), "conversationId");
+
+        String records = "SELECT COUNT(*) FROM chat_merge_conversations WHERE user_id = ?";
+        assertEquals(2, jdbcTemplate.queryForObject(records, Integer.class, userId));
+        jdbcTemplate.update("UPDATE chat_merge_conversations SET last_message_at = ? WHERE user_id = ?",
+                Timestamp.from(Instant.now().minus(Duration.ofDays(30).plusSeconds(1))), userId);
+        retentionService.purge();
+        assertEquals(0, jdbcTemplate.queryForObject(records, Integer.class, userId));
+        assertEquals(List.of(recent), listed(Long.toString(tripId)));
+    }
+
+    /** 접수까지 끝난 첫 질문의 저장. 접수 때는 그 여행의 대화가 없었다. */
+    private java.util.concurrent.Callable<String> completion(Long tripId) {
+        byte[] digest = UUID.randomUUID().toString().substring(0, 32).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        long turnId = chatRepository.insertTurn(userId, null, digest, digest, Instant.now());
+        return () -> {
+            try {
+                turnStore.complete(new ChatTurnStore.Request(userId, digest, digest, null, tripId),
+                        new ChatTurnStore.Started(turnId, today(), null, null, null), "제목",
+                        new ChatRepository.CompletedTurn("질문", "답", "[]", "[]", "[]", 1, 1, 1));
+                return "OK";
+            } catch (ApiException exception) {
+                return exception.code();
+            }
+        };
+    }
+
+    private static List<String> together(List<java.util.concurrent.Callable<String>> tasks) throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(tasks.size())) {
+            List<Future<String>> futures = tasks.stream().map(task -> executor.submit(() -> {
+                go.await();
+                return task.call();
+            })).toList();
+            go.countDown();
+            List<String> results = new ArrayList<>();
+            for (Future<String> future : futures) {
+                results.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return results;
+        }
+    }
+
+    private void deleteTrip(long tripId) {
+        try {
+            mockMvc.perform(delete("/api/v1/trips/" + tripId).header(HttpHeaders.AUTHORIZATION, bearer)
+                    .header(HttpHeaders.IF_MATCH, "\"0\"")).andExpect(status().isNoContent());
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private long insertConversation(Long tripId, Long scope, Duration age) {
+        Timestamp at = Timestamp.from(Instant.now().minus(age));
+        jdbcTemplate.update(
+                """
+                INSERT INTO chat_conversations (user_id, trip_id, scope_trip_id, title, created_at, last_message_at)
+                VALUES (?, ?, ?, 'it', ?, ?)
+                """,
+                userId, tripId, scope, at, at);
+        return jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM chat_conversations WHERE user_id = ?", Long.class, userId);
+    }
+
+    private ResultActions list(String tripId) throws Exception {
+        var request = get("/api/v1/chat/conversations").header(HttpHeaders.AUTHORIZATION, bearer);
+        return mockMvc.perform(tripId == null ? request : request.param("tripId", tripId));
+    }
+
+    private List<String> listed(String tripId) throws Exception {
+        List<String> ids = new ArrayList<>();
+        json(list(tripId).andExpect(status().isOk())).path("items").forEach(item -> ids.add(item.path("id").asString()));
+        return ids;
+    }
+
+    private List<String> questions(String conversationId) throws Exception {
+        List<String> questions = new ArrayList<>();
+        json(mockMvc.perform(get("/api/v1/chat/conversations/" + conversationId + "/messages")
+                .header(HttpHeaders.AUTHORIZATION, bearer)).andExpect(status().isOk()))
+                .path("items").forEach(item -> questions.add(item.path("question").asString()));
+        return questions;
+    }
+
+    private String conversationOf(ResultActions actions) throws Exception {
+        return json(actions.andExpect(status().isOk())).at("/conversation/id").asString();
     }
 
     // ---- 도움 메서드 ----

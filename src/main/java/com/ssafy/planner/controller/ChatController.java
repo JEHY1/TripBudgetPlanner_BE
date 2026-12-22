@@ -54,9 +54,10 @@ public class ChatController {
     @GetMapping("/conversations")
     ChatConversationPageResponse conversations(
             @AuthenticationPrincipal AuthPrincipal principal,
+            @RequestParam(required = false) String tripId,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return chatService.listConversations(principal.userId(), cursor, limit);
+        return chatService.listConversations(principal.userId(), tripId, cursor, limit);
     }
 
     @DeleteMapping("/conversations")
