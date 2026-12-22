@@ -190,6 +190,14 @@ public class AuthService {
         return currentUser(userId);
     }
 
+    /** 튜토리얼을 끝까지 봤거나 건너뛰었다(결정 D49). 여러 번 불러도 결과가 같다. */
+    @Transactional
+    public void completeTutorial(long userId) {
+        if (!repository.completeTutorial(userId, Instant.now())) {
+            throw ApiException.unauthorized();
+        }
+    }
+
     @Transactional
     public boolean changePassword(long userId, ChangePasswordRequest request) {
         UserAccount account = repository.findUserById(userId).orElse(null);

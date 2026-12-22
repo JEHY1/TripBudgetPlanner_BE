@@ -19,7 +19,7 @@ class JwtServiceTest {
 
     @Test
     void issuesAndAuthenticatesAccessToken() {
-        UserAccount user = new UserAccount(42, "traveler", "hash", "Traveler");
+        UserAccount user = new UserAccount(42, "traveler", "hash", "Traveler", false);
 
         UUID sessionId = UUID.randomUUID();
         IssuedAccessToken issued = jwtService.issue(user, sessionId);

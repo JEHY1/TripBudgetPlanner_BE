@@ -243,6 +243,27 @@ thousands of rows take seconds.
 - **Dropping**: do not drop the tables or columns while members exist; that
   removes memberships and recorders.
 
+### V23: tutorial completion (decision D49)
+
+V23 adds the nullable column `users.tutorial_completed_at` and fills it with
+the migration time (UTC) for every existing user, so they are not shown the
+tutorial. No other column, including `updated_at`, is changed. Users created
+later keep NULL until they finish or skip the tutorial.
+
+- **Application rollback**: deploy the previous image and keep the schema. The
+  previous image names its columns in every `users` statement, so registration,
+  login, profile changes, and withdrawal keep working; it returns no
+  `tutorialCompleted`, and `PUT /users/me/tutorial-completion` is 404. On
+  2026-12-23 the V22 code (`8cc0e4c`) was run against a V23 MySQL 8.0 database: its
+  registration, login, session, withdrawal, trip, and sharing tests passed (60).
+- **Users who register while the previous image runs** have NULL and see the
+  tutorial once after rolling forward. Completions already stored are kept.
+- **If V23 fails between its two statements**, the column exists but existing
+  users may still be NULL, and Flyway records a failed migration. Drop the
+  column if it exists, run Flyway `repair`, and deploy again.
+- **Dropping the column** loses only who has seen the tutorial. Do it in a new
+  migration after the feature is abandoned.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

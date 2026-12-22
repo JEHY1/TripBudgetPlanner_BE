@@ -227,6 +227,18 @@ paths:
               schema: { $ref: '#/components/schemas/User' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /users/me/tutorial-completion:
+    put:
+      tags: [Authentication]
+      summary: Record that the user finished or skipped the first-login tutorial
+      description: |
+        Decision D49. No request body. Call it both when the tutorial is watched to the end and when it is skipped.
+        Idempotent: repeating it returns 204 and keeps the first completion time. Afterwards
+        `User.tutorialCompleted` is true on every device. There is no operation to undo it; replaying the tutorial
+        is handled by the client only.
+      responses:
+        '204': { description: Recorded, or already recorded }
+        '401': { $ref: '#/components/responses/Problem' }
   /users/me/password:
     patch:
       tags: [Authentication]
@@ -2359,11 +2371,16 @@ components:
           description: Present only with 409 `IDEMPOTENCY_RESULT_EXPIRED`.
     User:
       type: object
-      required: [id, loginId, nickname]
+      required: [id, loginId, nickname, tutorialCompleted]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         loginId: { type: string }
         nickname: { type: string }
+        tutorialCompleted:
+          type: boolean
+          description: |
+            Whether the user finished or skipped the first-login tutorial (decision D49). False for a new account,
+            true for accounts created before the feature. Set by `PUT /users/me/tutorial-completion`.
     AccessToken:
       type: object
       required: [accessToken, tokenType, expiresIn]

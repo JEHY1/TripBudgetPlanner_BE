@@ -56,7 +56,7 @@ class AuthServiceTest {
                 7,
                 "traveler",
                 passwordEncoder.encode("strong-password"),
-                "Traveler");
+                "Traveler", false);
         when(rateLimiter.lock(anyString(), anyString(), any()))
                 .thenReturn(new LoginRateLimiter.Attempt(null, new byte[32], 0));
         when(repository.findUserByLoginId("traveler")).thenReturn(Optional.of(user));
@@ -88,7 +88,7 @@ class AuthServiceTest {
                 familyId,
                 Instant.now().plusSeconds(3600),
                 null);
-        UserAccount user = new UserAccount(7, "traveler", "hash", "Traveler");
+        UserAccount user = new UserAccount(7, "traveler", "hash", "Traveler", false);
         when(repository.findRefreshSessionForUpdate(any(byte[].class))).thenReturn(Optional.of(session));
         when(repository.findUserById(7)).thenReturn(Optional.of(user));
         when(repository.createRefreshSession(
