@@ -69,7 +69,8 @@ public class TripInvitationRepository {
 
     public int countPending(long tripId, Instant now) {
         Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM trip_invitations WHERE trip_id = ? AND status = 'PENDING' AND expires_at > ?",
+                "SELECT COUNT(*) FROM trip_invitations WHERE trip_id = ? AND status = 'PENDING' AND expires_at > ?"
+                        + " FOR SHARE",
                 Integer.class, tripId, Timestamp.from(now));
         return count == null ? 0 : count;
     }
@@ -79,6 +80,7 @@ public class TripInvitationRepository {
                 """
                 SELECT id FROM trip_invitations
                 WHERE trip_id = ? AND pending_invitee_user_id = ? AND status = 'PENDING' AND expires_at > ?
+                FOR SHARE
                 """,
                 Long.class, tripId, inviteeId, Timestamp.from(now)).stream().findFirst();
     }
@@ -181,13 +183,13 @@ public class TripInvitationRepository {
     /** 멤버 수(만든 사람 제외). 여행 행을 잠근 트랜잭션에서 센다. */
     public int countMembersLocked(long tripId) {
         Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM trip_members WHERE trip_id = ?", Integer.class, tripId);
+                "SELECT COUNT(*) FROM trip_members WHERE trip_id = ? FOR SHARE", Integer.class, tripId);
         return count == null ? 0 : count;
     }
 
     public boolean isMember(long tripId, long userId) {
         return !jdbcTemplate.queryForList(
-                "SELECT user_id FROM trip_members WHERE trip_id = ? AND user_id = ?", Long.class, tripId, userId).isEmpty();
+                "SELECT user_id FROM trip_members WHERE trip_id = ? AND user_id = ? FOR SHARE", Long.class, tripId, userId).isEmpty();
     }
 
     private static Invitation map(ResultSet rs, int row) throws SQLException {

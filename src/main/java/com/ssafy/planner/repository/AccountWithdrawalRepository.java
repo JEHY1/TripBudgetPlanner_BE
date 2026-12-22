@@ -108,19 +108,18 @@ public class AccountWithdrawalRepository {
     public List<Transfer> transferSharedTrips(long userId, Instant now) {
         Timestamp at = Timestamp.from(now);
         List<Transfer> transfers = new ArrayList<>();
+        // 잠금 읽기로 최신 행을 본다. 일반 SELECT는 트랜잭션 앞부분의 스냅숏을 읽어, 방금 들어오거나 나간 멤버를 놓친다.
         List<Map<String, Object>> trips = jdbcTemplate.queryForList(
-                """
-                SELECT t.id, t.name FROM trips t
-                WHERE t.user_id = ? AND t.deleted_at IS NULL
-                  AND EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id)
-                ORDER BY t.id
-                """,
+                "SELECT t.id, t.name FROM trips t WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.id FOR UPDATE",
                 userId);
         for (Map<String, Object> trip : trips) {
             long tripId = ((Number) trip.get("id")).longValue();
-            Long heir = jdbcTemplate.queryForObject(
-                    "SELECT user_id FROM trip_members WHERE trip_id = ? ORDER BY joined_at, user_id LIMIT 1",
-                    Long.class, tripId);
+            Long heir = jdbcTemplate.queryForList(
+                    "SELECT user_id FROM trip_members WHERE trip_id = ? ORDER BY joined_at, user_id LIMIT 1 FOR SHARE",
+                    Long.class, tripId).stream().findFirst().orElse(null);
+            if (heir == null) {
+                continue;
+            }
             jdbcTemplate.update(
                     "UPDATE trips SET user_id = ?, data_version = data_version + 1, updated_at = ? WHERE id = ?",
                     heir, at, tripId);

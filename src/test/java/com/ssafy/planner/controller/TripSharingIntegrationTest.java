@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -20,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** 여행 함께 쓰기 2단계(결정 D48): 켜짐 확인, 응답의 새 필드, 멤버 목록, 나가기, 내보내기. otherUserId가 멤버다. */
@@ -275,6 +277,63 @@ class TripSharingIntegrationTest extends ApiIntegrationTestSupport {
     private ResultActions members(long tripId, String auth) throws Exception {
         return mockMvc.perform(get("/api/v1/trips/" + tripId + "/members").header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk());
+    }
+
+    /** 꺼져 있으면 새로 초대하고 참여하는 길만 503이다. 이미 받은 초대를 보고 거절하고 취소하는 길은 열어 둔다. */
+    @Test
+    void invitingAndJoiningAreUnavailableWhileOffButCleanupStillWorks() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        String trip = "/api/v1/trips/" + tripId;
+        String key = UUID.randomUUID().toString();
+        String lookup = "{\"loginId\":\"someone\"}";
+        String token = "{\"token\":\"" + "a".repeat(43) + "\"}";
+        unavailable(post(trip + "/invitee-lookup").contentType(MediaType.APPLICATION_JSON).content(lookup), bearer);
+        unavailable(post(trip + "/invitations").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(lookup), bearer);
+        unavailable(post(trip + "/invitation-links").header("Idempotency-Key", key), bearer);
+        unavailable(post("/api/v1/invitation-links/preview").contentType(MediaType.APPLICATION_JSON).content(token), null);
+        unavailable(post("/api/v1/invitation-links/accept").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(token), otherBearer);
+
+        long kept = insertUserInvitation(tripId, otherUserId);
+        long cancelled = insertUserInvitation(insertTrip(userId, today(), today()), otherUserId);
+        unavailable(post("/api/v1/invitations/" + kept + "/accept").header("Idempotency-Key", key), otherBearer);
+        mockMvc.perform(get("/api/v1/invitations/received").header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2));
+        mockMvc.perform(get("/api/v1/invitations/" + kept).header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        mockMvc.perform(get(trip + "/invitations").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        mockMvc.perform(post("/api/v1/invitations/" + kept + "/decline").header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/v1/trips/" + jdbcTemplate.queryForObject(
+                        "SELECT trip_id FROM trip_invitations WHERE id = ?", Long.class, cancelled)
+                        + "/invitations/" + cancelled).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isNoContent());
+        assertEquals(List.of("DECLINED", "CANCELLED"), jdbcTemplate.queryForList(
+                "SELECT status FROM trip_invitations WHERE id IN (?, ?) ORDER BY id", String.class, kept, cancelled));
+    }
+
+    private void unavailable(
+            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, String auth)
+            throws Exception {
+        if (auth != null) {
+            request.header(HttpHeaders.AUTHORIZATION, auth);
+        }
+        mockMvc.perform(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("TRIP_SHARING_UNAVAILABLE"));
+    }
+
+    private long insertUserInvitation(long tripId, long invitee) {
+        jdbcTemplate.update(
+                """
+                INSERT INTO trip_invitations (trip_id, inviter_user_id, channel, invitee_user_id,
+                                              pending_invitee_user_id, status, expires_at, created_at)
+                VALUES (?, ?, 'USER', ?, ?, 'PENDING', ?, ?)
+                """, tripId, userId, invitee, invitee, Timestamp.from(Instant.now().plusSeconds(3600)),
+                Timestamp.from(Instant.now()));
+        return jdbcTemplate.queryForObject("SELECT MAX(id) FROM trip_invitations WHERE trip_id = ?", Long.class, tripId);
     }
 
     private void problem(
