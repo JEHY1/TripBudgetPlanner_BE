@@ -1196,6 +1196,12 @@ paths:
         404 `USER_NOT_FOUND`, 409 `ALREADY_MEMBER`, 409
         `INVITATION_ALREADY_PENDING` with the `invitationId` extension. App
         invitations and links together are limited to 30 per day per user (429).
+        Every processed request counts, 4xx results included; a replay with
+        the same `Idempotency-Key` returns the stored response and does not
+        count again. 429 is not stored for the key, so the same key can be
+        sent again after `Retry-After`. A request that ends in 5xx is neither
+        counted nor stored; send it again with the same key. Lock conflicts
+        inside the server are retried from the start up to three times.
         The same `Idempotency-Key` replays the stored response.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }

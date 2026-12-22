@@ -4,6 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -13,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.ssafy.planner.repository.NotificationDeliveryRepository;
+import com.ssafy.planner.repository.TripInvitationRepository;
 import com.ssafy.planner.security.SecretDigests;
 
 import java.nio.charset.StandardCharsets;
@@ -36,10 +44,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** 앱 초대와 링크 초대(결정 D48). 기능을 켠 상태로 시험한다. userId가 만든 사람, otherUserId가 초대받는 사람이다. */
@@ -51,6 +61,9 @@ class TripInvitationIntegrationTest extends ApiIntegrationTestSupport {
 
     @Autowired
     private NotificationDeliveryRepository deliveries;
+
+    @MockitoSpyBean
+    private TripInvitationRepository invitations;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -427,7 +440,63 @@ class TripInvitationIntegrationTest extends ApiIntegrationTestSupport {
         }
     }
 
+    /** 교착으로 실패한 시도는 트랜잭션 전체가 롤백되고 처음부터 다시 한다. 알림, 초대, 횟수가 두 번 남지 않는다. */
+    @Test
+    void aLockConflictRetriesTheWholeInvitationWithoutDuplicates() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        // 초대 행과 알림을 만든 뒤(트랜잭션의 끝 무렵) 한 번 교착한다.
+        doThrow(new CannotAcquireLockException("test deadlock")).doCallRealMethod()
+                .when(invitations).find(anyLong(), eq(false));
+        invite(tripId, bearer, loginId(otherUserId)).andExpect(status().isCreated());
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND type = 'TRIP_INVITATION'", Long.class,
+                otherUserId));
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM trip_invitations WHERE trip_id = ?", Long.class, tripId));
+        assertEquals(1, bucket("trip-sharing.invite.day:user", userId));
+
+        // 계속 교착하면 정해진 횟수 뒤 500이고 아무것도 남지 않는다. 같은 키로 다시 보내면 처리된다.
+        long other = insertUser();
+        String key = UUID.randomUUID().toString();
+        clearInvocations(invitations);
+        doThrow(new CannotAcquireLockException("test deadlock")).when(invitations).find(anyLong(), eq(false));
+        invite(tripId, bearer, loginId(other), key).andExpect(status().isInternalServerError());
+        verify(invitations, times(3)).find(anyLong(), eq(false));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ?", Long.class, other));
+        assertEquals(1, bucket("trip-sharing.invite.day:user", userId));
+        doCallRealMethod().when(invitations).find(anyLong(), eq(false));
+        invite(tripId, bearer, loginId(other), key).andExpect(status().isCreated());
+        assertEquals(2, bucket("trip-sharing.invite.day:user", userId));
+    }
+
+    /** 같은 키의 재전송은 저장된 응답을 주고 한도를 쓰지 않는다. 429는 저장하지 않아 같은 키로 나중에 다시 보낼 수 있다. */
+    @Test
+    void replaysDoNotUseTheLimitAndRateLimitedKeysCanBeSentAgain() throws Exception {
+        long tripId = insertTrip(userId, today(), today());
+        String key = UUID.randomUUID().toString();
+        invite(tripId, bearer, loginId(otherUserId), key).andExpect(status().isCreated());
+        fillBucket("trip-sharing.invite.day:user", userId, 30);
+        invite(tripId, bearer, loginId(otherUserId), key)
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Idempotency-Replayed", "true"));
+
+        String limited = UUID.randomUUID().toString();
+        createLink(tripId, bearer, limited).andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+        assertEquals(30, bucket("trip-sharing.invite.day:user", userId));
+        jdbcTemplate.update("DELETE FROM auth_login_rate_limits WHERE scope_hash = ?",
+                (Object) digests.rateLimitScopeHash("trip-sharing.invite.day:user", Long.toString(userId)));
+        createLink(tripId, bearer, limited).andExpect(status().isCreated())
+                .andExpect(header().doesNotExist("Idempotency-Replayed"));
+    }
+
     // ---- 도움 ----
+
+    private int bucket(String scope, long id) {
+        return jdbcTemplate.queryForObject("SELECT attempts FROM auth_login_rate_limits WHERE scope_hash = ?",
+                Integer.class, (Object) digests.rateLimitScopeHash(scope, Long.toString(id)));
+    }
 
     private String loginId(long id) {
         return jdbcTemplate.queryForObject("SELECT login_id FROM users WHERE id = ?", String.class, id);

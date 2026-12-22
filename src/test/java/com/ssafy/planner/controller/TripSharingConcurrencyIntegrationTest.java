@@ -31,8 +31,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * 풀보다 많은 동시 요청(결정 D48). 운영과 같은 커넥션 풀(5개, 대기 10초)에서
- * 나가기, 내보내기, 여행 삭제가 겹쳐도 모두 정해진 시간 안에 끝나고 5xx가 없으며, 그동안 다른 요청도 응답해야 한다.
+ * 풀보다 많은 동시 요청(결정 D48). 운영과 같은 커넥션 풀(5개, 대기 10초)에서 초대, 링크 만들기, 링크 수락, 앱 수락,
+ * 아이디 확인과 나가기, 내보내기, 여행 삭제가 겹쳐도 모두 정해진 시간 안에 끝나고 5xx가 없으며, 그동안 다른 요청도 응답해야 한다.
  */
 @TestPropertySource(properties = {
     "ssafy.trip-sharing.enabled=true",
@@ -46,6 +46,154 @@ class TripSharingConcurrencyIntegrationTest extends ApiIntegrationTestSupport {
     private static final Duration BURST_LIMIT = Duration.ofSeconds(8);
     /** 묶음이 도는 동안 다른 요청(health, 여행 목록)이 응답해야 하는 시간. */
     private static final Duration PROBE_LIMIT = Duration.ofSeconds(3);
+
+    @Test
+    void manyOwnersInvitingCreatingLinksAndManyPeopleAcceptingAtOnceAllSucceed() throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            List<Long> owners = new ArrayList<>();
+            List<Long> trips = new ArrayList<>();
+            List<Long> invitees = new ArrayList<>();
+            List<Long> joiners = new ArrayList<>();
+            for (int i = 0; i < PEOPLE; i++) {
+                long owner = insertUser();
+                owners.add(owner);
+                trips.add(insertTrip(owner, today(), today()));
+                invitees.add(insertUser());
+                joiners.add(insertUser());
+            }
+
+            List<MvcResult> invited = burst("invite", indexes().stream().map(i -> request(() -> post(
+                    "/api/v1/trips/" + trips.get(i) + "/invitations"), owners.get(i),
+                    "{\"loginId\":\"" + loginId(invitees.get(i)) + "\"}")).toList());
+            requireAll(invited, 201);
+            for (int i = 0; i < PEOPLE; i++) {
+                assertEquals(1L, jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND type = 'TRIP_INVITATION'",
+                        Long.class, invitees.get(i)), "one notification per invitation, even after a retry");
+            }
+
+            List<MvcResult> links = burst("link", indexes().stream().map(i -> request(() -> post(
+                    "/api/v1/trips/" + trips.get(i) + "/invitation-links"), owners.get(i), null)).toList());
+            requireAll(links, 201);
+
+            List<MvcResult> accepted = burst("accept", indexes().stream().map(i -> request(() -> post(
+                    "/api/v1/invitations/" + id(invited.get(i)) + "/accept"), invitees.get(i), null)).toList());
+            requireAll(accepted, 200);
+
+            List<MvcResult> joined = burst("link-accept", indexes().stream().map(i -> request(() -> post(
+                    "/api/v1/invitation-links/accept"), joiners.get(i),
+                    "{\"token\":\"" + JsonPath.read(body(links.get(i)), "$.token") + "\"}")).toList());
+            requireAll(joined, 200);
+            for (long trip : trips) {
+                assertEquals(2L, jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM trip_members WHERE trip_id = ?", Long.class, trip));
+            }
+
+            List<MvcResult> lookups = burst("lookup", indexes().stream().map(i -> request(() -> post(
+                    "/api/v1/trips/" + trips.get(i) + "/invitee-lookup"), owners.get(i),
+                    "{\"loginId\":\"" + loginId(invitees.get((i + 1) % PEOPLE)) + "\"}")).toList());
+            requireAll(lookups, 200);
+        }
+    }
+
+    /**
+     * 자리가 둘 남은 여행 하나에서 링크 수락, 앱 수락, 초대, 나가기, 내보내기를 한꺼번에. 다른 여행들의 초대와 삭제도 겹친다.
+     * 결과는 정해진 4xx나 성공이어야 하고, 인원 상한과 링크 한 명 규칙이 지켜져야 한다.
+     */
+    @Test
+    void joiningLeavingRemovingAndDeletingAtOnceKeepTheRules() throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            long owner = insertUser();
+            long tripId = insertTrip(owner, today(), today());
+            List<Long> members = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                long member = insertUser();
+                insertMember(tripId, member);
+                members.add(member);
+            }
+            // 만든 사람 + 멤버 4 + 대기 3(링크 2, 앱 1) = 8
+            String link1 = token(created(request(() -> post("/api/v1/trips/" + tripId + "/invitation-links"), owner, null)));
+            String link2 = token(created(request(() -> post("/api/v1/trips/" + tripId + "/invitation-links"), owner, null)));
+            long appInvitee = insertUser();
+            String appInvitation = id(created(request(() -> post("/api/v1/trips/" + tripId + "/invitations"), owner,
+                    "{\"loginId\":\"" + loginId(appInvitee) + "\"}")));
+            long newcomer = insertUser();
+
+            List<Long> others = new ArrayList<>();
+            List<Long> otherTrips = new ArrayList<>();
+            List<Long> otherInvitees = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                long other = insertUser();
+                others.add(other);
+                otherTrips.add(insertTrip(other, today(), today()));
+                otherInvitees.add(insertUser());
+            }
+            long doomedOwner = insertUser();
+            long doomed = insertTrip(doomedOwner, today(), today());
+            long doomedInvitee = insertUser();
+            String doomedInvitation = id(created(request(() -> post("/api/v1/trips/" + doomed + "/invitations"),
+                    doomedOwner, "{\"loginId\":\"" + loginId(doomedInvitee) + "\"}")));
+
+            List<Callable<MvcResult>> calls = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                long person = insertUser();
+                names.add("link1-" + i);
+                calls.add(request(() -> post("/api/v1/invitation-links/accept"), person, "{\"token\":\"" + link1 + "\"}"));
+            }
+            long secondLinkUser = insertUser();
+            names.add("link2");
+            calls.add(request(() -> post("/api/v1/invitation-links/accept"), secondLinkUser,
+                    "{\"token\":\"" + link2 + "\"}"));
+            names.add("app-accept");
+            calls.add(request(() -> post("/api/v1/invitations/" + appInvitation + "/accept"), appInvitee, null));
+            names.add("invite-newcomer");
+            calls.add(request(() -> post("/api/v1/trips/" + tripId + "/invitations"), owner,
+                    "{\"loginId\":\"" + loginId(newcomer) + "\"}"));
+            names.add("leave");
+            calls.add(request(() -> delete("/api/v1/trips/" + tripId + "/members/me"), members.get(0), null));
+            names.add("remove");
+            calls.add(request(() -> delete("/api/v1/trips/" + tripId + "/members/" + members.get(1)), owner, null));
+            for (int i = 0; i < 4; i++) {
+                int at = i;
+                names.add("other-invite-" + i);
+                calls.add(request(() -> post("/api/v1/trips/" + otherTrips.get(at) + "/invitations"), others.get(at),
+                        "{\"loginId\":\"" + loginId(otherInvitees.get(at)) + "\"}"));
+            }
+            names.add("delete-trip");
+            long version = tripVersion(doomed);
+            calls.add(request(() -> delete("/api/v1/trips/" + doomed).header(HttpHeaders.IF_MATCH, quoted(version)),
+                    doomedOwner, null));
+            names.add("accept-deleted");
+            calls.add(request(() -> post("/api/v1/invitations/" + doomedInvitation + "/accept"), doomedInvitee, null));
+
+            List<MvcResult> results = burst("mixed", calls);
+            Map<String, Integer> statuses = new TreeMap<>();
+            for (int i = 0; i < results.size(); i++) {
+                statuses.put(names.get(i), results.get(i).getResponse().getStatus());
+            }
+            assertTrue(statuses.values().stream().allMatch(status -> status < 500), statuses.toString());
+            long link1Joins = List.of("link1-0", "link1-1", "link1-2").stream()
+                    .filter(name -> statuses.get(name) == 200).count();
+            assertEquals(1, link1Joins, statuses.toString());
+            assertEquals(204, statuses.get("leave"), statuses.toString());
+            assertEquals(204, statuses.get("remove"), statuses.toString());
+            assertEquals(204, statuses.get("delete-trip"), statuses.toString());
+            for (int i = 0; i < 4; i++) {
+                assertEquals(201, statuses.get("other-invite-" + i), statuses.toString());
+            }
+            assertTrue(List.of(200, 404, 410).contains(statuses.get("accept-deleted")), statuses.toString());
+
+            long memberCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM trip_members WHERE trip_id = ?", Long.class, tripId);
+            long pending = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM trip_invitations WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId);
+            assertTrue(1 + memberCount + pending <= 8, "members " + memberCount + ", pending " + pending);
+            assertTrue(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM trip_members WHERE trip_id = ? AND user_id IN (?, ?)", Long.class,
+                    tripId, members.get(0), members.get(1)) == 0);
+        }
+    }
 
     /** 여러 여행에서 나가기, 내보내기, 여행 삭제가 한꺼번에 와도 모두 끝나고 5xx가 없다. */
     @Test

@@ -41,8 +41,8 @@ import java.util.OptionalLong;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -57,6 +57,9 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>링크 토큰은 만든 응답에서만 준다. DB에는 SHA-256만 두고, 멱등 재생 응답은 기존 암호화 저장소에 둔다.
  *       로그에 쓰지 않는다.</li>
  *   <li>기능이 꺼져 있으면 아이디 확인, 초대, 링크, 미리보기, 수락은 503이다. 취소, 받은 초대 보기, 거절은 된다.</li>
+ *   <li>한 요청은 커넥션을 하나만 쓴다. 멱등 트랜잭션 안에서 별도 트랜잭션(REQUIRES_NEW)을 열면 풀(5개)이 모두
+ *       바깥 트랜잭션에 묶인 채 서로 기다려 서버 전체가 멈춘다. 횟수 제한은 같은 트랜잭션에서 센다.</li>
+ *   <li>쓰기 트랜잭션은 READ COMMITTED로 열고, 교착하면 트랜잭션 전체를 처음부터 다시 한다({@link LockRetry}).</li>
  * </ul>
  */
 @Service
@@ -82,7 +85,10 @@ public class TripInvitationService {
     private final TripAccess tripAccess;
     private final TripViews tripViews;
     private final ObjectMapper objectMapper;
-    private final TransactionTemplate separateTransaction;
+    /** 멱등 저장소를 쓰지 않는 쓰기(취소, 거절). */
+    private final TransactionTemplate writeTransaction;
+    /** 아이디 확인과 미리보기의 횟수 세기. 바깥 트랜잭션 없이 혼자 열고 닫는다. */
+    private final TransactionTemplate limitTransaction;
     private final TransactionTemplate readTransaction;
     private final SecureRandom random = new SecureRandom();
     private final Clock clock;
@@ -114,10 +120,9 @@ public class TripInvitationService {
         this.tripAccess = tripAccess;
         this.tripViews = tripViews;
         this.objectMapper = objectMapper;
-        this.separateTransaction = new TransactionTemplate(transactionManager);
-        this.separateTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.readTransaction = new TransactionTemplate(transactionManager);
-        this.readTransaction.setReadOnly(true);
+        this.writeTransaction = LockRetry.readCommitted(transactionManager, false);
+        this.limitTransaction = new TransactionTemplate(transactionManager);
+        this.readTransaction = LockRetry.readCommitted(transactionManager, true);
         this.clock = clock;
     }
 
@@ -127,8 +132,8 @@ public class TripInvitationService {
     public InviteeLookupResponse lookup(long userId, long tripId, InviteeLoginIdRequest request) {
         requireEnabled();
         readTransaction.executeWithoutResult(status -> tripAccess.require(userId, tripId, TripPermission.OWNER));
-        consume(LOOKUP_SHORT_SCOPE, Long.toString(userId), 20, TEN_MINUTES);
-        consume(LOOKUP_DAY_SCOPE, Long.toString(userId), 100, DAY);
+        consumeAlone(LOOKUP_SHORT_SCOPE, Long.toString(userId), 20, TEN_MINUTES);
+        consumeAlone(LOOKUP_DAY_SCOPE, Long.toString(userId), 100, DAY);
         return readTransaction.execute(status -> {
             TripRecord trip = tripAccess.require(userId, tripId, TripPermission.OWNER);
             UserAccount invitee = findInvitee(request.loginId());
@@ -150,23 +155,19 @@ public class TripInvitationService {
     public ResponseEntity<?> invite(
             long userId, long tripId, String idempotencyKey, InviteeLoginIdRequest request, String requestPath) {
         requireEnabled();
-        return idempotencyStore.execute(
-                userId,
-                "trip.invitation.create:trip:" + tripId,
-                idempotencyKey,
-                request,
-                requestPath,
-                () -> inviteWithinRequest(userId, tripId, request));
+        return idempotent("Inviting", userId, "trip.invitation.create:trip:" + tripId, idempotencyKey, request,
+                requestPath, () -> inviteWithinRequest(userId, tripId, request));
     }
 
     private ResponseEntity<InvitationResponse> inviteWithinRequest(
             long userId, long tripId, InviteeLoginIdRequest request) {
-        consume(INVITE_DAY_SCOPE, Long.toString(userId), 30, DAY);
         // 상대가 지금 탈퇴 중이면 여기서 기다리고, 끝나면 없는 사용자로 본다.
         Optional<UserAccount> found = authRepository.findUserByLoginId(request.loginId().trim());
         List<Long> users = new ArrayList<>(List.of(userId));
         found.ifPresent(user -> users.add(user.id()));
         repository.lockUsersShared(users);
+        // 사용자 행 다음에 센다. 탈퇴도 사용자 행을 먼저 잠근 뒤 횟수 행을 지운다.
+        consumeHere(INVITE_DAY_SCOPE, Long.toString(userId), 30, DAY);
         TripRecord trip = tripAccess.lockOnly(userId, tripId, TripPermission.OWNER);
         UserAccount invitee = found.flatMap(user -> authRepository.findUserById(user.id()))
                 .orElseThrow(ApiException::userNotFound);
@@ -194,18 +195,13 @@ public class TripInvitationService {
     /** 링크 초대. 토큰은 이 응답에서만 준다. 한 사람만 쓸 수 있고 7일 뒤 만료된다. */
     public ResponseEntity<?> createLink(long userId, long tripId, String idempotencyKey, String requestPath) {
         requireEnabled();
-        return idempotencyStore.execute(
-                userId,
-                "trip.invitation.link:trip:" + tripId,
-                idempotencyKey,
-                Map.of(),
-                requestPath,
-                () -> createLinkWithinRequest(userId, tripId));
+        return idempotent("Creating an invitation link", userId, "trip.invitation.link:trip:" + tripId,
+                idempotencyKey, Map.of(), requestPath, () -> createLinkWithinRequest(userId, tripId));
     }
 
     private ResponseEntity<InvitationResponse> createLinkWithinRequest(long userId, long tripId) {
-        consume(INVITE_DAY_SCOPE, Long.toString(userId), 30, DAY);
         repository.lockUsersShared(List.of(userId));
+        consumeHere(INVITE_DAY_SCOPE, Long.toString(userId), 30, DAY);
         tripAccess.lockOnly(userId, tripId, TripPermission.OWNER);
         Instant now = clock.instant();
         repository.expireStale(tripId, now);
@@ -229,8 +225,12 @@ public class TripInvitationService {
     }
 
     /** 대기 중이면 취소. 이미 취소·만료면 그대로 204, 수락·거절했으면 409. 기능이 꺼져 있어도 된다. */
-    @Transactional
     public void cancel(long userId, long tripId, long invitationId) {
+        LockRetry.run("Cancelling an invitation", () -> writeTransaction.executeWithoutResult(
+                status -> cancelWithinTransaction(userId, tripId, invitationId)));
+    }
+
+    private void cancelWithinTransaction(long userId, long tripId, long invitationId) {
         tripAccess.lockOnly(userId, tripId, TripPermission.OWNER);
         Invitation invitation = repository.find(invitationId, true)
                 .filter(row -> row.tripId() == tripId)
@@ -262,21 +262,20 @@ public class TripInvitationService {
 
     public ResponseEntity<?> accept(long userId, long invitationId, String idempotencyKey, String requestPath) {
         requireEnabled();
-        return idempotencyStore.execute(
-                userId,
-                "trip.invitation.accept:invitation:" + invitationId,
-                idempotencyKey,
-                Map.of(),
-                requestPath,
-                () -> {
+        return idempotent("Accepting an invitation", userId, "trip.invitation.accept:invitation:" + invitationId,
+                idempotencyKey, Map.of(), requestPath, () -> {
                     Invitation seen = requireMine(userId, invitationId);
                     return ResponseEntity.ok(join(userId, seen, false));
                 });
     }
 
     /** 거절. 이미 거절·만료·취소면 204, 수락했으면 409. 기능이 꺼져 있어도 된다. */
-    @Transactional
     public void decline(long userId, long invitationId) {
+        LockRetry.run("Declining an invitation", () -> writeTransaction.executeWithoutResult(
+                status -> declineWithinTransaction(userId, invitationId)));
+    }
+
+    private void declineWithinTransaction(long userId, long invitationId) {
         Invitation seen = requireMine(userId, invitationId);
         tripRepository.lockActiveTripById(seen.tripId());
         Invitation invitation = repository.find(invitationId, true).orElseThrow(ApiException::notFound);
@@ -294,7 +293,7 @@ public class TripInvitationService {
     /** 로그인 없이 링크의 여행 이름, 기간, 초대한 사람만 본다. IP마다 10분 30회. */
     public LinkPreviewResponse preview(InvitationTokenRequest request, String clientAddress) {
         requireEnabled();
-        consume(PREVIEW_SCOPE, clientAddress, 30, TEN_MINUTES);
+        consumeAlone(PREVIEW_SCOPE, clientAddress, 30, TEN_MINUTES);
         return readTransaction.execute(status -> {
             Invitation invitation = repository.findByTokenHash(tokenHash(request.token()))
                     .orElseThrow(ApiException::invitationNotFound);
@@ -313,14 +312,10 @@ public class TripInvitationService {
     public ResponseEntity<?> acceptLink(
             long userId, String idempotencyKey, InvitationTokenRequest request, String requestPath) {
         requireEnabled();
-        return idempotencyStore.execute(
-                userId,
-                "trip.invitation.link-accept:user:" + userId,
-                idempotencyKey,
-                request,
-                requestPath,
-                () -> {
-                    consume(LINK_ACCEPT_SCOPE, Long.toString(userId), 30, TEN_MINUTES);
+        return idempotent("Joining with a link", userId, "trip.invitation.link-accept:user:" + userId,
+                idempotencyKey, request, requestPath, () -> {
+                    repository.lockUsersShared(List.of(userId));
+                    consumeHere(LINK_ACCEPT_SCOPE, Long.toString(userId), 30, TEN_MINUTES);
                     Invitation seen = repository.findByTokenHash(tokenHash(request.token()))
                             .orElseThrow(ApiException::invitationNotFound);
                     return ResponseEntity.ok(join(userId, seen, true));
@@ -403,12 +398,57 @@ public class TripInvitationService {
                 .orElseThrow(ApiException::notFound);
     }
 
-    /** 요청 수를 따로 커밋한다. 뒤의 작업이 실패해도 센다. */
-    private void consume(String scope, String value, int max, Duration window) {
-        Long retryAfter = separateTransaction.execute(status ->
+    /**
+     * 멱등 저장소의 트랜잭션 하나로 실행하고, 교착하면 그 트랜잭션 전체를 처음부터 다시 한다.
+     * <ul>
+     *   <li>횟수는 같은 트랜잭션에서 센다. 작업이 4xx로 끝나도 응답이 저장되며 커밋되므로 센다. 같은 키의 재전송은
+     *       저장된 응답을 돌려주고 다시 세지 않는다. 교착이나 서버 오류로 롤백된 시도는 세지 않는다.</li>
+     *   <li>429는 저장하지 않는다. 예약 행까지 롤백되어 같은 키로 나중에 다시 보낼 수 있다. 거절된 요청은 원래
+     *       세지 않으므로 롤백해도 잃는 것이 없다.</li>
+     * </ul>
+     */
+    private ResponseEntity<?> idempotent(
+            String operation, long userId, String scope, String idempotencyKey, Object request, String requestPath,
+            java.util.function.Supplier<ResponseEntity<?>> work) {
+        try {
+            return LockRetry.run(operation, () -> idempotencyStore.execute(
+                    userId, scope, idempotencyKey, request, requestPath, true, work));
+        } catch (RateLimited limited) {
+            throw limited.problem;
+        }
+    }
+
+    /** 지금 트랜잭션에서 센다. 한도를 넘으면 그 트랜잭션을 롤백시키고 바깥에서 429로 바꾼다. */
+    private void consumeHere(String scope, String value, int max, Duration window) {
+        long retryAfter = rateLimiter.consume(scope, value, max, window, clock.instant());
+        if (retryAfter > 0) {
+            throw new RateLimited(tooMany(retryAfter));
+        }
+    }
+
+    /** 바깥 트랜잭션 없이 혼자 세고 커밋한다(아이디 확인, 미리보기). 뒤의 작업이 실패해도 센다. */
+    private void consumeAlone(String scope, String value, int max, Duration window) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Rate limits must not open a second connection inside a transaction.");
+        }
+        Long retryAfter = limitTransaction.execute(status ->
                 rateLimiter.consume(scope, value, max, window, clock.instant()));
         if (retryAfter != null && retryAfter > 0) {
-            throw ApiException.rateLimited(retryAfter, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+            throw tooMany(retryAfter);
+        }
+    }
+
+    private static ApiException tooMany(long retryAfter) {
+        return ApiException.rateLimited(retryAfter, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+    }
+
+    /** 멱등 저장소가 응답으로 저장하지 않도록 ApiException이 아닌 예외로 트랜잭션을 빠져나온다. */
+    private static final class RateLimited extends RuntimeException {
+        private final ApiException problem;
+
+        private RateLimited(ApiException problem) {
+            super(null, null, false, false);
+            this.problem = problem;
         }
     }
 

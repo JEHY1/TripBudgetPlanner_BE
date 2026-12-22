@@ -124,13 +124,17 @@ public class AccountWithdrawalRepository {
                     "UPDATE trips SET user_id = ?, data_version = data_version + 1, updated_at = ? WHERE id = ?",
                     heir, at, tripId);
             jdbcTemplate.update("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?", tripId, heir);
-            jdbcTemplate.update(
-                    """
-                    UPDATE trip_invitations
-                    SET status = 'CANCELLED', pending_invitee_user_id = NULL, responded_at = ?
-                    WHERE trip_id = ? AND status = 'PENDING'
-                    """,
-                    at, tripId);
+            // 여행 번호로 UPDATE하면 색인 끝의 간격까지 잠가 다른 여행의 초대와 교착한다. 찾은 행을 기본 키로 고친다.
+            for (long invitationId : jdbcTemplate.queryForList(
+                    "SELECT id FROM trip_invitations WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId)) {
+                jdbcTemplate.update(
+                        """
+                        UPDATE trip_invitations
+                        SET status = 'CANCELLED', pending_invitee_user_id = NULL, responded_at = ?
+                        WHERE id = ? AND status = 'PENDING'
+                        """,
+                        at, invitationId);
+            }
             transfers.add(new Transfer(tripId, heir, (String) trip.get("name")));
         }
         return transfers;

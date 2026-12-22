@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
@@ -44,6 +45,7 @@ public class TripIdempotencyStore {
     private final ObjectMapper objectMapper;
     private final TripIdempotencyCrypto crypto;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate readCommittedTransactions;
     private final Clock clock;
 
     TripIdempotencyStore(
@@ -56,6 +58,8 @@ public class TripIdempotencyStore {
         this.objectMapper = objectMapper;
         this.crypto = crypto;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.readCommittedTransactions = new TransactionTemplate(transactionManager);
+        this.readCommittedTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.clock = clock;
     }
 
@@ -66,6 +70,22 @@ public class TripIdempotencyStore {
             Object request,
             String requestPath,
             Supplier<ResponseEntity<?>> operation) {
+        return execute(userId, scope, rawKey, request, requestPath, false, operation);
+    }
+
+    /**
+     * {@code readCommitted}면 트랜잭션을 READ COMMITTED로 연다(여행 공유, 결정 D48). 이 메서드는 트랜잭션 하나만 열고
+     * 커넥션 하나만 쓴다. {@code operation}이 ApiException이 아닌 예외를 던지면 예약 행까지 롤백되어 같은 키로 다시
+     * 보낼 수 있다.
+     */
+    public ResponseEntity<?> execute(
+            long userId,
+            String scope,
+            String rawKey,
+            Object request,
+            String requestPath,
+            boolean readCommitted,
+            Supplier<ResponseEntity<?>> operation) {
         String key = normalizeKey(rawKey);
         String canonicalRequest;
         try {
@@ -75,7 +95,7 @@ public class TripIdempotencyStore {
         }
         byte[] keyDigest = crypto.digest("key:" + key);
         byte[] fingerprint = crypto.digest("POST\n" + scope + "\n" + canonicalRequest);
-        return transactions.execute(status -> {
+        return (readCommitted ? readCommittedTransactions : transactions).execute(status -> {
                 Instant now = clock.instant();
                 boolean reserved;
                 try {

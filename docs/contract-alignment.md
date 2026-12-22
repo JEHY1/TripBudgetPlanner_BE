@@ -663,7 +663,8 @@
 - `POST /trips/{tripId}/invitee-lookup`, `GET·POST /trips/{tripId}/invitations`, `DELETE /trips/{tripId}/invitations/{invitationId}`, `POST /trips/{tripId}/invitation-links`, `GET /invitations/received`, `GET /invitations/{invitationId}`, `POST /invitations/{invitationId}/accept·decline`, `POST /invitation-links/preview`(로그인 없이), `POST /invitation-links/accept`
 - 알림 `TRIP_INVITATION`(웹 푸시에 `invitationId`), `TRIP_OWNERSHIP_TRANSFERRED`. Problem 확장 `invitationId`(409 `INVITATION_ALREADY_PENDING`)
 - 인원 상한 8명(대기 중 초대 포함)은 여행 행을 잠근 뒤 잠금 읽기로 센다. 링크 토큰은 해시만 저장하고, 멱등 재생 응답은 기존처럼 암호화한다
-- 횟수 제한: 아이디 확인 사용자당 10분 20회·하루 100회, 초대와 링크 하루 30건, 미리보기 IP당 10분 30회, 링크 수락 사용자당 10분 30회
+- 횟수 제한: 아이디 확인 사용자당 10분 20회·하루 100회, 초대와 링크 하루 30건, 미리보기 IP당 10분 30회, 링크 수락 사용자당 10분 30회. 같은 `Idempotency-Key`의 재전송은 세지 않고, 429는 저장하지 않아 같은 키로 다시 보낼 수 있다
+- 동시 요청: 한 요청은 커넥션 하나만 쓴다(횟수도 같은 트랜잭션에서 센다). 쓰기 트랜잭션은 READ COMMITTED이고 교착하면 트랜잭션 전체를 최대 3번 다시 한다
 - 만든 사람이 탈퇴하면 가장 먼저 참여한 멤버에게 넘긴다(데이터 모델 3.8)
 - 기능이 꺼져 있으면 아이디 확인, 초대, 링크 만들기, 미리보기, 수락은 503 `TRIP_SHARING_UNAVAILABLE`. 받은 초대 보기, 거절, 보낸 초대 보기, 취소는 된다
 - 남은 단계: 기본값 켜기
