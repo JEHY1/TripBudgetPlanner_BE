@@ -41,9 +41,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t "$image" .
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GHCR_TOKEN"
-          docker push "$image"
-          docker logout ghcr.io
+          .github/scripts/push-image.sh "$image"
 
   deploy-configured:
     name: Check deploy secrets
