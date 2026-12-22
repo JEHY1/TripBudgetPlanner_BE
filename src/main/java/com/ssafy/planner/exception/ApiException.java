@@ -133,6 +133,50 @@ public class ApiException extends RuntimeException {
         return conflict("OWNER_CANNOT_LEAVE", "여행을 만든 사람은 나갈 수 없습니다.");
     }
 
+    /** 404 USER_NOT_FOUND: 초대할 아이디가 없다. 없는 아이디와 탈퇴한 아이디를 구분하지 않는다(결정 D48). */
+    public static ApiException userNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "Not found", "그 아이디의 사용자를 찾을 수 없습니다.", 0);
+    }
+
+    /** 404 INVITATION_NOT_FOUND: 없는 초대 링크. */
+    public static ApiException invitationNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "INVITATION_NOT_FOUND", "Not found", "초대 링크를 찾을 수 없습니다.", 0);
+    }
+
+    public static ApiException cannotInviteSelf() {
+        return badRequest("CANNOT_INVITE_SELF", "자기 자신은 초대할 수 없습니다.");
+    }
+
+    public static ApiException alreadyMember() {
+        return conflict("ALREADY_MEMBER", "이미 함께하는 사람입니다.");
+    }
+
+    public static ApiException invitationAlreadyPending(String invitationId) {
+        return new ApiException(HttpStatus.CONFLICT, "INVITATION_ALREADY_PENDING", "Conflict",
+                "이미 보낸 초대가 기다리고 있습니다.", 0, ProblemExtensions.invitation(invitationId));
+    }
+
+    /** 409 TRIP_MEMBER_LIMIT: 만든 사람, 멤버, 대기 중 초대를 합쳐 최대 인원이다. */
+    public static ApiException tripMemberLimit() {
+        return conflict("TRIP_MEMBER_LIMIT", "함께할 수 있는 인원을 넘었습니다.");
+    }
+
+    public static ApiException invitationNotPending() {
+        return conflict("INVITATION_NOT_PENDING", "이미 수락하거나 거절한 초대입니다.");
+    }
+
+    public static ApiException invitationAlreadyUsed() {
+        return conflict("INVITATION_ALREADY_USED", "이미 다른 사람이 쓴 초대 링크입니다.");
+    }
+
+    public static ApiException invitationExpired() {
+        return gone("INVITATION_EXPIRED", "기간이 지난 초대입니다.");
+    }
+
+    public static ApiException invitationCancelled() {
+        return gone("INVITATION_CANCELLED", "취소된 초대입니다.");
+    }
+
     /** 503 TRIP_SHARING_UNAVAILABLE: 여행 함께 쓰기가 꺼져 있다(결정 D48). */
     public static ApiException tripSharingUnavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TRIP_SHARING_UNAVAILABLE", "Service unavailable",

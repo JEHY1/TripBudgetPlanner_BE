@@ -5,7 +5,7 @@ import java.net.URI;
 import java.util.List;
 
 /**
- * RFC 9457 Problem Details. 확장 필드(errors, expenseId, resourceId, resourceLocation)는
+ * RFC 9457 Problem Details. 확장 필드(errors, expenseId, resourceId, resourceLocation, invitationId)는
  * 해당 오류 코드에서만 값이 있고, 값이 없으면 응답에서 생략한다.
  */
 public record ProblemResponse(
@@ -19,7 +19,8 @@ public record ProblemResponse(
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<FieldErrorDetail> errors,
         @JsonInclude(JsonInclude.Include.NON_NULL) String expenseId,
         @JsonInclude(JsonInclude.Include.NON_NULL) String resourceId,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String resourceLocation) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String resourceLocation,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String invitationId) {
     public static ProblemResponse of(
             int status,
             String title,
@@ -47,7 +48,8 @@ public record ProblemResponse(
                 extensions.errors().isEmpty() ? null : extensions.errors(),
                 extensions.expenseId(),
                 extensions.resourceId(),
-                extensions.resourceLocation());
+                extensions.resourceLocation(),
+                extensions.invitationId());
     }
 
     public record FieldErrorDetail(String field, String code, String message) {

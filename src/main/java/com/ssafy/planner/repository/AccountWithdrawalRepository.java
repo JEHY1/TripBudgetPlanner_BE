@@ -1,6 +1,10 @@
 package com.ssafy.planner.repository;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -15,7 +19,8 @@ public class AccountWithdrawalRepository {
      * 외래키의 자식부터. 매개변수는 모두 사용자 ID 하나이며 SQL의 {@code ?}마다 같은 값을 넣는다.
      * 여행 공유(결정 D48): "내 여행"은 내가 만든 여행(trips.user_id)이다. 내 여행에 딸린 것은 멤버가 만든 행(알림, 영수증, 챗봇
      * 대화)까지 여행 기준으로 지우고, 남의 여행에 내가 남긴 것은 내 것만 지운다. 남의 여행에 기록한 지출은 남기고
-     * 기록한 사람만 비워 "탈퇴한 사용자"로 보이게 한다(V20). 멤버가 있는 여행을 넘기는 것은 다음 단계에서 이 앞에 넣는다.
+     * 기록한 사람만 비워 "탈퇴한 사용자"로 보이게 한다(V20). 멤버가 있는 여행은 이 앞에서 {@link #transferSharedTrips}로
+     * 넘기므로 여기서는 남의 여행으로 다뤄진다(탈퇴한 사람의 행만 지운다).
      */
     private static final List<String> DELETES = List.of(
             """
@@ -93,6 +98,46 @@ public class AccountWithdrawalRepository {
                 ORDER BY id FOR UPDATE
                 """,
                 Long.class, userId, userId);
+    }
+
+    /**
+     * 삭제되지 않았고 멤버가 있는 내 여행을 가장 먼저 참여한 멤버(같으면 사용자 ID가 작은 사람)에게 넘긴다(결정 D48).
+     * 넘겨받은 사람은 멤버 행에서 빠지고 만든 사람이 된다. 대기 중인 초대(모두 탈퇴한 사람이 보낸 것)는 취소한다.
+     * 여행 버전을 올려 열려 있는 화면이 다시 읽게 한다. {@link #lockTrips} 뒤, {@link #deleteAll} 앞에 부른다.
+     */
+    public List<Transfer> transferSharedTrips(long userId, Instant now) {
+        Timestamp at = Timestamp.from(now);
+        List<Transfer> transfers = new ArrayList<>();
+        List<Map<String, Object>> trips = jdbcTemplate.queryForList(
+                """
+                SELECT t.id, t.name FROM trips t
+                WHERE t.user_id = ? AND t.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id)
+                ORDER BY t.id
+                """,
+                userId);
+        for (Map<String, Object> trip : trips) {
+            long tripId = ((Number) trip.get("id")).longValue();
+            Long heir = jdbcTemplate.queryForObject(
+                    "SELECT user_id FROM trip_members WHERE trip_id = ? ORDER BY joined_at, user_id LIMIT 1",
+                    Long.class, tripId);
+            jdbcTemplate.update(
+                    "UPDATE trips SET user_id = ?, data_version = data_version + 1, updated_at = ? WHERE id = ?",
+                    heir, at, tripId);
+            jdbcTemplate.update("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?", tripId, heir);
+            jdbcTemplate.update(
+                    """
+                    UPDATE trip_invitations
+                    SET status = 'CANCELLED', pending_invitee_user_id = NULL, responded_at = ?
+                    WHERE trip_id = ? AND status = 'PENDING'
+                    """,
+                    at, tripId);
+            transfers.add(new Transfer(tripId, heir, (String) trip.get("name")));
+        }
+        return transfers;
+    }
+
+    public record Transfer(long tripId, long newOwnerId, String tripName) {
     }
 
     /** {@link #lockUser}와 {@link #lockTrips} 뒤에 부른다. */
