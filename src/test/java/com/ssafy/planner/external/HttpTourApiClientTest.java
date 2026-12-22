@@ -18,6 +18,9 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class HttpTourApiClientTest {
@@ -40,6 +43,42 @@ class HttpTourApiClientTest {
     @AfterEach
     void tearDown() {
         server.close();
+    }
+
+    /** 한 칸이 배열이나 객체여도 목록 전체를 버리지 않고 그 칸만 빈 값으로 본다. */
+    @ParameterizedTest
+    @CsvSource(value = {"['a'] | ", "[] | ", "{'a': 1} | ", "null | ", "12.5 | 12.5", "\"글\" | 글"}, delimiter = '|')
+    void unreadableFieldInAListIsEmpty(String json, String expected) {
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 2, "["
+                + TourApiMockServer.item("1", "덕수궁", "11", "1").replace("\"126.97\"", json.replace('\'', '"')) + ","
+                + TourApiMockServer.item("2", "경복궁", "11", "1") + "]")));
+
+        List<TourApiItem> items = client.fetchSyncPage(new SyncPageQuery("12", null, "1", "C", 1, 10)).items();
+
+        assertEquals(List.of("덕수궁", "경복궁"), items.stream().map(TourApiItem::title).toList());
+        assertEquals(expected, items.get(0).mapX());
+        assertEquals("126.97", items.get(1).mapX());
+    }
+
+    /** 소개가 없다고 저장하면 다시 받지 않으므로, 읽지 못한 소개는 실패다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"[\"소개\"]", "[]", "{\"a\": 1}"})
+    void unreadableOverviewIsAFailure(String json) {
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 1, "[{\"overview\": " + json + "}]")));
+        TourApiException failure =
+                assertThrows(TourApiException.class, () -> client.fetchOverview("1", Duration.ofSeconds(5)));
+        assertEquals(TourApiException.Kind.NON_RETRYABLE, failure.kind());
+        assertEquals("UNEXPECTED_FIELD", failure.code());
+    }
+
+    /** 건수를 모르는 쪽을 마지막 쪽으로 보면 전체 스캔이 일찍 끝나 관광지를 끌 수 있다. */
+    @Test
+    void unreadableTotalCountIsAFailure() {
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 7, null)
+                .replace("\"totalCount\": 7", "\"totalCount\": [7]")));
+        TourApiException failure = assertThrows(TourApiException.class,
+                () -> client.fetchSyncPage(new SyncPageQuery("12", null, "1", "C", 1, 10)));
+        assertEquals(TourApiException.Kind.RETRYABLE, failure.kind());
     }
 
     @Test
