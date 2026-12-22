@@ -3,6 +3,7 @@ package com.ssafy.planner.service;
 import com.ssafy.planner.config.TransportProperties;
 import com.ssafy.planner.dto.PriceSourcesResponse;
 import com.ssafy.planner.dto.PriceSourcesResponse.BookingLink;
+import com.ssafy.planner.dto.PriceSourcesResponse.Performance;
 import com.ssafy.planner.dto.PriceSourcesResponse.Status;
 import com.ssafy.planner.dto.PriceSourcesResponse.Transport;
 import com.ssafy.planner.dto.TransportNodeResponse;
@@ -22,15 +23,23 @@ public class TransportService {
     private final TransportProperties properties;
     private final TransportNodeRepository nodes;
     private final TransportCaller caller;
+    private final PerformanceService performanceService;
 
-    TransportService(TransportProperties properties, TransportNodeRepository nodes, TransportCaller caller) {
+    TransportService(
+            TransportProperties properties,
+            TransportNodeRepository nodes,
+            TransportCaller caller,
+            PerformanceService performanceService) {
         this.properties = properties;
         this.nodes = nodes;
         this.caller = caller;
+        this.performanceService = performanceService;
     }
 
     public PriceSourcesResponse priceSources() {
-        return new PriceSourcesResponse(Arrays.stream(TransportMode.values()).map(this::source).toList());
+        return new PriceSourcesResponse(
+                Arrays.stream(TransportMode.values()).map(this::source).toList(),
+                new Performance(performanceService.available() ? Status.AVAILABLE : Status.UNAVAILABLE));
     }
 
     public List<TransportNodeResponse> searchNodes(long userId, TransportMode mode, String keyword) {

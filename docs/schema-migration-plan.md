@@ -152,6 +152,28 @@ existing table or row, and both tables hold public provider data only.
   drop `transport_fare_cache` first and then `transport_nodes` in a new
   migration.
 
+### V17: performances (decision D46)
+
+V17 adds `performances`, `performance_sync_state`, and the nullable column
+`trip_places.performance_id` with a unique key, a foreign key, and a check that
+a place has at most one source. Existing rows are not changed.
+
+- **Feature rollback**: set `PERFORMANCE_ENABLED=false` (the default) and
+  restart the backend. Search, details, and new saves return 503. Saved
+  performances and their budgets keep working.
+- **Application rollback**: deploy the previous image and keep the schema. On
+  2026-12-22 the V16 code (`ec143fd`) was started against a V17 MySQL 9.7
+  database: Flyway only logs that the schema is newer, and reading, budgeting,
+  reordering, spending on, completing, reopening, removing, and deleting a trip
+  with a saved performance all succeeded.
+- **Limits while the previous image runs**: a saved performance appears as a
+  place without an ID link (`attractionId` is null and `performanceId` is
+  absent), `performanceId` in a save request is 400, and a removed performance
+  cannot be restored. Nothing is lost; the links are back after rolling forward.
+- **Do not drop `trip_places.performance_id` or `performances`** during a
+  rollback. That would erase which performance a user saved. Clear them only in
+  a new migration, after deciding what happens to saved places.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

@@ -58,6 +58,18 @@ class HttpTransportApiClientTest {
         assertNoKey(failure, "secret-key");
     }
 
+    /** 읽지 못한 편을 빼고 주면 남은 편이 가장 싼 것처럼 보이므로 조회 실패로 본다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"[59800]", "[]", "{\"a\":1}"})
+    void treatsUnreadableFieldsAsFailures(String charge) {
+        server.handler(request -> Response.json("{\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\":{\"items\":"
+                + "{\"item\":[{\"depplandtime\":\"" + DATE.toString().replace("-", "") + "090000\",\"adultcharge\":" + charge
+                + "}]},\"totalCount\":1}}}"));
+        TransportApiException failure = fail("secret-key", server.baseUrl());
+        assertEquals(Kind.TEMPORARY, failure.kind());
+        assertEquals("UNEXPECTED_FIELD", failure.code());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\":{\"items\":\"\",\"totalCount\":0}}}",

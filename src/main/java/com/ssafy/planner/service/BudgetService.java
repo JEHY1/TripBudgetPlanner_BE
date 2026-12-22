@@ -289,6 +289,7 @@ public class BudgetService {
         return new TripPlaceResponse(
                 Long.toString(place.id()),
                 place.attractionId() == null ? null : Long.toString(place.attractionId()),
+                place.performanceId() == null ? null : Long.toString(place.performanceId()),
                 place.name(),
                 place.address(),
                 place.imageUrl(),

@@ -61,7 +61,7 @@
 - FE는 `code`로 폼 오류/충돌/세션 종료/재시도 가능 상태를 분기한다. `detail` 문구는 사용자 메시지 원본으로 신뢰하지 않는다.
 - 단일 리소스의 반복 수정·삭제는 `If-Match: "<version>"` 헤더로 optimistic concurrency를 적용한다(요청 본문의 `version`은 쓰지 않는다). trip·장소·예산 쓰기는 trip `version`, 소비 쓰기는 소비 `version`을 쓴다. 헤더 누락은 `428 PRECONDITION_REQUIRED`, 오래된 버전은 `412 VERSION_CONFLICT`로 거부한다. 응답의 `ETag`가 다음 요청의 `If-Match` 값이다.
 - 다른 사용자 소유 리소스는 404, CSRF 실패와 운영자 권한 부족만 403이다. 검증 오류는 모두 400이며 422는 쓰지 않는다.
-- 완료된 여행의 쓰기(여행 수정, 장소, 예산, 소비, 영수증 업로드/확정)는 재개 전까지 `409 TRIP_COMPLETED`다.
+- 완료된 여행의 쓰기(여행 수정, 장소, 예산, 소비, 영수증 업로드/확정)는 재개 전까지 `409 TRIP_COMPLETED`다. `If-Match`를 먼저 비교하므로 완료 전에 읽은 버전이면 `412 VERSION_CONFLICT`가 온다(`contract-alignment.md` 11.22).
 - PUT/PATCH는 증감 명령이 아니라 명시적 목표값 대입으로 설계한다. 같은 본문으로 반복 적용해도 중복 합산되지 않아야 한다.
 
 ## 3. FE 화면 모델과 BE DTO 경계
