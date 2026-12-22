@@ -432,8 +432,7 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
 
         JsonNode message = json(ask(bearer, null, tripId, "여행 날씨 알려 줘").andExpect(status().isOk())).path("message");
 
-        // 새벽에는 어제 저녁 발표가 최신이라 예보가 하루 짧다.
-        int lastDay = LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusMinutes(30).getHour() >= 6 ? 10 : 9;
+        int lastDay = forecastDays(LocalDateTime.now(ZoneId.of("Asia/Seoul")));
         JsonNode days = results.get(0).path("days");
         assertEquals(lastDay, days.size());
         assertEquals(today().plusDays(1).toString(), days.get(0).path("date").asString());
@@ -458,6 +457,28 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
         int calls = SERVER.kmaRequests().size();
         ask(bearer, null, tripId, "날씨 다시").andExpect(status().isOk());
         assertEquals(calls, SERVER.kmaRequests().size(), "같은 지역과 발표 시각은 다시 부르지 않는다");
+    }
+
+    /**
+     * 목 서버의 중기예보는 발표일부터 10일 뒤까지다. 오늘 06시 발표(06:30부터 받음)나 18시 발표가 최신이면 오늘 기준
+     * 10일, 그 전(00:00~06:29)에는 어제 18시 발표가 최신이라 9일이다. 30분을 뺀 시각의 시만 보면 00:00~00:29가
+     * 전날 23시가 되어 틀린다.
+     */
+    static int forecastDays(LocalDateTime now) {
+        LocalDateTime published = now.minusMinutes(30);
+        return published.toLocalDate().equals(now.toLocalDate()) && published.getHour() >= 6 ? 10 : 9;
+    }
+
+    @Test
+    void forecastLengthFollowsTheLatestMidTermIssueAroundMidnight() {
+        assertEquals(9, forecastDays(LocalDateTime.of(2026, 12, 23, 0, 10)));
+        assertEquals(9, forecastDays(LocalDateTime.of(2026, 12, 23, 0, 29)));
+        assertEquals(9, forecastDays(LocalDateTime.of(2026, 12, 23, 6, 10)));
+        assertEquals(9, forecastDays(LocalDateTime.of(2026, 12, 23, 6, 29)));
+        assertEquals(10, forecastDays(LocalDateTime.of(2026, 12, 23, 6, 30)));
+        assertEquals(10, forecastDays(LocalDateTime.of(2026, 12, 23, 6, 40)));
+        assertEquals(10, forecastDays(LocalDateTime.of(2026, 12, 23, 23, 50)));
+        assertEquals(9, forecastDays(LocalDateTime.of(2027, 1, 1, 0, 10)));
     }
 
     @Test

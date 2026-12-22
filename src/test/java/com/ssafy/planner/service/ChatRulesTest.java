@@ -62,6 +62,21 @@ class ChatRulesTest {
         assertEquals(at(21, 18), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 18, 30)));
     }
 
+    /** 자정 직후에는 날짜가 바뀌어도 전날 발표가 최신이다. */
+    @Test
+    void picksYesterdaysForecastJustAfterMidnight() {
+        assertEquals(at(20, 18), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 0, 10)));
+        assertEquals(at(20, 18), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 0, 29)));
+        assertEquals(at(20, 18), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 6, 29)));
+        assertEquals(at(21, 6), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 6, 40)));
+        assertEquals(at(21, 18), ChatWeatherService.midIssue(LocalDateTime.of(2026, 12, 21, 23, 50)));
+        assertEquals(LocalDateTime.of(2026, 12, 31, 18, 0), ChatWeatherService.midIssue(LocalDateTime.of(2027, 1, 1, 0, 10)));
+        assertEquals(at(20, 23), ChatWeatherService.shortIssue(LocalDateTime.of(2026, 12, 21, 0, 10)));
+        assertEquals(at(20, 23), ChatWeatherService.shortIssue(LocalDateTime.of(2026, 12, 21, 0, 20)));
+        assertEquals(at(21, 23), ChatWeatherService.shortIssue(LocalDateTime.of(2026, 12, 21, 23, 50)));
+        assertEquals(LocalDateTime.of(2026, 12, 31, 23, 0), ChatWeatherService.shortIssue(LocalDateTime.of(2027, 1, 1, 0, 10)));
+    }
+
     private static LocalDateTime at(int day, int hour) {
         return LocalDateTime.of(2026, 12, day, hour, 0);
     }
