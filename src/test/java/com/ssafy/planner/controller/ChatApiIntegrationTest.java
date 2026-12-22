@@ -319,6 +319,47 @@ class ChatApiIntegrationTest extends ApiIntegrationTestSupport {
 
     // ---- AI로 보내는 정보 ----
 
+    /** 함께 쓰는 여행(결정 D48): 멤버 이름과 누가 얼마 썼는지는 AI로 보내지 않는다. 멤버도 그 여행을 골라 물을 수 있다. */
+    @Test
+    void sharedTripSendsNoMemberNamesOrPerPersonSpending() throws Exception {
+        long tripId = trip(today().minusDays(1), today().plusDays(1));
+        long member = insertUser();
+        insertMember(tripId, member);
+        jdbcTemplate.update("UPDATE users SET nickname = '만든별명' WHERE id = ?", userId);
+        jdbcTemplate.update("UPDATE users SET nickname = '멤버별명' WHERE id = ?", member);
+        long mine = insertExpense(tripId, null, "food", 3_331, today());
+        long theirs = insertExpense(tripId, null, "food", 4_441, today());
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                userId, mine);
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                member, theirs);
+        List<JsonNode> results = new ArrayList<>();
+        SERVER.ai(request -> {
+            if (SERVER.aiRequests().size() == 1) {
+                return toolCalls("get_trip_summary", "{}");
+            }
+            results.add(lastToolResult(request));
+            return answer("남은 예산은 42,228원이에요.");
+        });
+
+        ask(bearerFor(member), null, tripId, "예산 얼마나 남았어?").andExpect(status().isOk());
+
+        JsonNode summary = results.get(0);
+        assertEquals(List.of("region", "start_date", "end_date", "saved_place_count", "saved_places", "budget_won",
+                "remaining_won"), List.copyOf(summary.propertyNames()));
+        assertEquals(42_228, summary.path("remaining_won").asLong(), "합계만 보낸다");
+        String sent = SERVER.aiRequests().stream().map(JsonNode::toString).collect(Collectors.joining());
+        List<Object> secrets = new ArrayList<>(List.of("만든별명", "멤버별명", "3331", "3,331", "4441", "4,441",
+                "recorded"));
+        secrets.addAll(jdbcTemplate.queryForList(
+                "SELECT login_id FROM users WHERE id IN (?, ?)", String.class, userId, member));
+        for (Object secret : secrets) {
+            assertFalse(sent.contains(secret.toString()), "AI 요청에 들어가면 안 되는 값: " + secret);
+        }
+        assertEquals(1, conversations(member), "대화는 물은 사람 것");
+        assertEquals(0, conversations(userId));
+    }
+
     @Test
     void sendsOnlyTheAllowedTripInformation() throws Exception {
         long tripId = trip(today().minusDays(1), today().plusDays(1));

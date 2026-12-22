@@ -320,6 +320,12 @@ class TripRoleAccessIntegrationTest extends ApiIntegrationTestSupport {
                 .header(HttpHeaders.AUTHORIZATION, auth)));
         list.add(members("DELETE member's receipt", f -> auth -> delete(receipt(f, f.memberReceipt()))
                 .header(HttpHeaders.AUTHORIZATION, auth)));
+        // 멤버(만든 사람이 나가면 409는 권한 통과로 본다)
+        list.add(members("GET members", f -> auth -> get(trip(f) + "/members").header(HttpHeaders.AUTHORIZATION, auth)));
+        list.add(members("DELETE members/me", f -> auth -> delete(trip(f) + "/members/me")
+                .header(HttpHeaders.AUTHORIZATION, auth)));
+        list.add(owner("DELETE member", f -> auth -> delete(trip(f) + "/members/" + otherUserId)
+                .header(HttpHeaders.AUTHORIZATION, auth)));
         // 챗봇에서 여행 고르기(대화는 각자)
         list.add(members("GET chat conversations of trip", f -> auth -> get("/api/v1/chat/conversations")
                 .param("tripId", Long.toString(f.tripId())).header(HttpHeaders.AUTHORIZATION, auth)));
