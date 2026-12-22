@@ -16,5 +16,9 @@ public record ExpenseRecord(
         String memo,
         Instant createdAt,
         Instant updatedAt,
-        long version) {
+        long version,
+        boolean recordedByTracked,
+        Long recordedByUserId,
+        String recordedByNickname,
+        String recordedByLoginId) {
 }

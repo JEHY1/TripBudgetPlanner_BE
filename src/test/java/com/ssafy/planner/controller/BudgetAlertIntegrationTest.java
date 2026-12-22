@@ -354,6 +354,51 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     @Test
+    void everyMemberGetsTripAlertsWithOwnPreferencesAndOwnKeys() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long member = insertUser();
+        long quiet = insertUser();
+        insertMember(tripId, member);
+        insertMember(tripId, quiet);
+        putPreferences(bearerFor(quiet), false, false, false, false);
+
+        create(tripId, 45_000, today().minusDays(1));
+        assertEquals(List.of("BUDGET_80_PERCENT"), alertsOf(tripId, userId));
+        assertEquals(List.of("BUDGET_80_PERCENT"), alertsOf(tripId, member));
+        assertEquals(List.of(), alertsOf(tripId, quiet), "each member's own preferences");
+
+        assertTrue(dailyReportService.generateFor(tripId, today()));
+        assertEquals(List.of("BUDGET_80_PERCENT", "DAILY_REPORT"), alertsOf(tripId, userId));
+        assertEquals(List.of("BUDGET_80_PERCENT", "DAILY_REPORT"), alertsOf(tripId, member));
+        assertEquals(List.of(), alertsOf(tripId, quiet));
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT dedupe_key) FROM notifications WHERE trip_id = ?", Long.class, tripId),
+                "same keys, one row per person");
+    }
+
+    @Test
+    void oneMembersFailureDoesNotBlockOtherMembersOrTheNightlyReport() throws Exception {
+        long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
+        long broken = insertUser();
+        long member = insertUser();
+        insertMember(tripId, broken);
+        insertMember(tripId, member);
+        doThrow(new QueryTimeoutException("it")).when(notificationRepository).findPreferences(broken);
+
+        create(tripId, 45_000, today().minusDays(1));
+        assertEquals(List.of("BUDGET_80_PERCENT"), alertsOf(tripId, userId));
+        assertEquals(List.of("BUDGET_80_PERCENT"), alertsOf(tripId, member));
+        assertEquals(List.of(), alertsOf(tripId, broken));
+
+        assertTrue(dailyReportService.generateFor(tripId, today()));
+        assertEquals(1L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM reports WHERE trip_id = ? AND kind = 'daily'", Long.class, tripId));
+        assertEquals(List.of("BUDGET_80_PERCENT", "DAILY_REPORT"), alertsOf(tripId, userId));
+        assertEquals(List.of("BUDGET_80_PERCENT", "DAILY_REPORT"), alertsOf(tripId, member));
+        assertEquals(List.of(), alertsOf(tripId, broken));
+    }
+
+    @Test
     void failedCheckKeepsExpenseAndNightlyBatchCatchesUp() throws Exception {
         long tripId = insertTrip(userId, today().minusDays(1), today().plusDays(1));
         doThrow(new QueryTimeoutException("it")).doCallRealMethod().when(notificationRepository)
@@ -420,10 +465,15 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
     }
 
     private void putPreferences(boolean budget80, boolean exceeded, boolean dailyTarget) throws Exception {
+        putPreferences(bearer, true, budget80, exceeded, dailyTarget);
+    }
+
+    private void putPreferences(String token, boolean dailyReport, boolean budget80, boolean exceeded,
+            boolean dailyTarget) throws Exception {
         mockMvc.perform(put("/api/v1/users/me/notification-preferences")
-                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"dailyReportInAppEnabled\":true,\"budget80Enabled\":" + budget80
+                        .content("{\"dailyReportInAppEnabled\":" + dailyReport + ",\"budget80Enabled\":" + budget80
                                 + ",\"budgetExceededEnabled\":" + exceeded
                                 + ",\"dailyTargetExceededEnabled\":" + dailyTarget + ",\"webPushEnabled\":false}"))
                 .andExpect(status().isOk());
@@ -446,6 +496,12 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
         return jdbcTemplate.queryForObject(
                 "SELECT body FROM notifications WHERE trip_id = ? AND type = 'DAILY_TARGET_EXCEEDED'",
                 String.class, tripId);
+    }
+
+    private List<String> alertsOf(long tripId, long recipient) {
+        return jdbcTemplate.queryForList(
+                "SELECT type FROM notifications WHERE trip_id = ? AND user_id = ? ORDER BY CAST(type AS CHAR), id",
+                String.class, tripId, recipient);
     }
 
     private List<String> alerts(long tripId) {

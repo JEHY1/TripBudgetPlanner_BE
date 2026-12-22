@@ -24,9 +24,11 @@ import org.springframework.stereotype.Repository;
 public class ExpenseRepository {
     private static final String COLUMNS =
             "e.id, e.trip_id, e.trip_place_id, e.place_name, e.merchant_name, r.id AS receipt_id, e.category, e.amount, "
-                    + "e.spent_on, e.memo, e.created_at, e.updated_at, e.version";
+                    + "e.spent_on, e.memo, e.created_at, e.updated_at, e.version, e.recorded_by_tracked, "
+                    + "e.recorded_by_user_id, ru.nickname AS recorded_by_nickname, ru.login_id AS recorded_by_login_id";
     private static final String FROM =
-            " FROM expenses e LEFT JOIN receipts r ON r.expense_id = e.id";
+            " FROM expenses e LEFT JOIN receipts r ON r.expense_id = e.id"
+                    + " LEFT JOIN users ru ON ru.id = e.recorded_by_user_id";
 
     private static final RowMapper<ExpenseRecord> MAPPER = (rs, row) -> new ExpenseRecord(
             rs.getLong("id"),
@@ -41,7 +43,11 @@ public class ExpenseRepository {
             rs.getString("memo"),
             rs.getTimestamp("created_at").toInstant(),
             rs.getTimestamp("updated_at").toInstant(),
-            rs.getLong("version"));
+            rs.getLong("version"),
+            rs.getBoolean("recorded_by_tracked"),
+            nullableLong(rs, "recorded_by_user_id"),
+            rs.getString("recorded_by_nickname"),
+            rs.getString("recorded_by_login_id"));
 
     private final JdbcTemplate jdbcTemplate;
 

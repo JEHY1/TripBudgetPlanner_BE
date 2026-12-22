@@ -92,6 +92,29 @@ public class NotificationRepository {
     }
 
     /** 새 알림 id. 같은 dedupe key가 이미 있으면 만들지 않고 빈 값. */
+    /**
+     * 현재 트랜잭션 연결의 SQL savepoint. 이름은 코드 상수만 받는다. 받는 사람마다 알림 실패를 따로 되돌릴 때 쓴다
+     * ({@code ReportNotificationGenerator}).
+     */
+    public void savepoint(String name) {
+        jdbcTemplate.execute("SAVEPOINT " + requireName(name));
+    }
+
+    public void rollbackToSavepoint(String name) {
+        jdbcTemplate.execute("ROLLBACK TO SAVEPOINT " + requireName(name));
+    }
+
+    public void releaseSavepoint(String name) {
+        jdbcTemplate.execute("RELEASE SAVEPOINT " + requireName(name));
+    }
+
+    private static String requireName(String name) {
+        if (!name.matches("[a-z_]{1,64}")) {
+            throw new IllegalArgumentException("Invalid savepoint name.");
+        }
+        return name;
+    }
+
     public OptionalLong insertIfAbsent(
             long userId,
             long tripId,
