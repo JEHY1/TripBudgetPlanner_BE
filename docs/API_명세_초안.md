@@ -46,7 +46,7 @@ RFC 9457 Problem Details 형식에 맞춘다. 내부 스택 트레이스나 비�
 - `403`: CSRF 검증 실패(`CSRF_VALIDATION_FAILED`)와 운영자 전용 API 권한 부족에만 사용한다. 다른 사용자의 리소스 접근은 403이 아니라 404다.
 - `404`: 존재하지 않거나 사용자 소유가 아닌 리소스 (`RESOURCE_NOT_FOUND`)
 - `409`: 중복·상태 충돌 (예: `TRIP_COMPLETED`, `LOGIN_ID_ALREADY_EXISTS`, `IDEMPOTENCY_*`)
-- `412`: `If-Match` 버전 불일치 (`VERSION_CONFLICT`)
+- `412`: `If-Match` 버전 불일치 (`VERSION_CONFLICT`). 완료 여부보다 먼저 확인하므로, 완료 전에 읽은 버전으로 여행, 장소, 예산을 고치면 `409 TRIP_COMPLETED`가 아니라 `412`다
 - `428`: `If-Match` 누락 (`PRECONDITION_REQUIRED`)
 - `413`: 업로드 용량 초과(`FILE_TOO_LARGE`) 또는 사진 화소 수 초과(`IMAGE_DIMENSIONS_TOO_LARGE`)
 - `415`: 지원하지 않는 파일 형식
@@ -193,6 +193,16 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 | POST | `/trips/{tripId}/budget/transport-additions` | 필요 | 확인한 교통비를 예산에 더하기(`Idempotency-Key`, `If-Match` 필수) |
 
 상세 계약은 openapi `Transport`, 동작은 `contract-alignment.md` 11.22(결정 D44, D45)가 기준이다.
+
+### 4.3 공연
+
+| Method | Path | 인증 | 목적 |
+|---|---|---|---|
+| GET | `/performances?from=&to=&regionId=&keyword=&page=&size=` | 필요 | 기간과 지역으로 공연 찾기(비용이 적은 순서) |
+| GET | `/performances/{performanceId}` | 필요 | 요금 안내와 예매·안내 링크 |
+| POST | `/trips/{tripId}/places` | 필요 | `performanceId`로 공연 담기(`Idempotency-Key` 필수) |
+
+상세 계약은 openapi `Performances`, 동작은 `contract-alignment.md` 11.23(결정 D46)이 기준이다.
 
 ## 5. 소비 및 리포트
 

@@ -1,4 +1,6 @@
 package com.ssafy.planner.service;
+import com.ssafy.planner.config.PerformanceProperties;
+import com.ssafy.planner.dto.PerformanceDetailResponse;
 import com.ssafy.planner.dto.RegionResponse;
 import com.ssafy.planner.dto.TripCreateRequest;
 import com.ssafy.planner.dto.TripPageResponse;
@@ -9,9 +11,11 @@ import com.ssafy.planner.dto.TripResponse;
 import com.ssafy.planner.dto.TripUpdateRequest;
 import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.model.AttractionSnapshot;
+import com.ssafy.planner.model.PerformanceRecord;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
 import com.ssafy.planner.repository.ChatRepository;
+import com.ssafy.planner.repository.PerformanceRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 
@@ -37,6 +41,8 @@ public class TripService {
     private final FinalReportService finalReportService;
     private final TripAccess tripAccess;
     private final ChatRepository chatRepository;
+    private final PerformanceRepository performanceRepository;
+    private final PerformanceProperties performanceProperties;
     private final Clock clock;
 
     public TripService(
@@ -46,6 +52,8 @@ public class TripService {
             FinalReportService finalReportService,
             TripAccess tripAccess,
             ChatRepository chatRepository,
+            PerformanceRepository performanceRepository,
+            PerformanceProperties performanceProperties,
             Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
@@ -53,6 +61,8 @@ public class TripService {
         this.finalReportService = finalReportService;
         this.tripAccess = tripAccess;
         this.chatRepository = chatRepository;
+        this.performanceRepository = performanceRepository;
+        this.performanceProperties = performanceProperties;
         this.clock = clock;
     }
 
@@ -262,6 +272,14 @@ public class TripService {
             String idempotencyKey,
             TripPlaceAddRequest request,
             String requestPath) {
+        boolean hasAttraction = request.attractionId() != null
+                && !(request.attractionId().isNull() && request.performanceId() != null);
+        if (!hasAttraction && request.performanceId() == null) {
+            throw ApiException.validation("attractionId", "NOT_NULL", "담을 관광지나 공연을 하나 지정해 주세요.");
+        }
+        if (hasAttraction && request.performanceId() != null) {
+            throw ApiException.validation("performanceId", "ONLY_ONE", "관광지와 공연 중 하나만 담을 수 있습니다.");
+        }
         String scope = "trip.place.add:trip:" + tripId;
         return idempotencyStore.execute(
                 userId,
@@ -280,20 +298,14 @@ public class TripService {
         lifecycleService.reconcile(trip);
         trip = requireTrip(userId, tripId, true);
         requireNotCompleted(trip);
+        if (request.performanceId() != null) {
+            return addPerformance(trip, parseRequiredNodeId(request.performanceId(), "INVALID_PERFORMANCE_ID"));
+        }
         long attractionId = parseRequiredNodeId(request.attractionId(), "INVALID_ATTRACTION_ID");
 
         var existing = repository.lockTripPlaceByAttraction(tripId, attractionId);
         if (existing.isPresent()) {
-            TripPlaceRecord place = existing.get();
-            boolean restored = place.removedAt() != null;
-            if (restored) {
-                place = repository.restoreTripPlace(tripId, place.id(), clock.instant());
-                repository.bumpTripVersion(tripId, userId, clock.instant());
-                trip = requireTrip(userId, tripId, false);
-            }
-            return ResponseEntity.ok()
-                    .eTag(etag(trip.version()))
-                    .body(toTripPlaceResponse(place));
+            return existingPlace(trip, existing.get());
         }
 
         AttractionSnapshot attraction = repository.lockAttraction(attractionId)
@@ -301,11 +313,47 @@ public class TripService {
         if (!attraction.active()) {
             throw ApiException.notFound();
         }
-        TripPlaceRecord place = repository.createTripPlace(tripId, attraction, clock.instant());
-        repository.bumpTripVersion(tripId, userId, clock.instant());
-        trip = requireTrip(userId, tripId, false);
-        return ResponseEntity.status(201)
+        return createdPlace(trip, repository.createTripPlace(tripId, attraction, clock.instant()));
+    }
+
+    /**
+     * 공연 담기(결정 D46). 이미 담겨 있으면 공연이 끝났거나 기능이 꺼져 있어도 그대로 준다. 새로 담거나 뺐던 것을
+     * 다시 담을 때만 지금 담을 수 있는 공연인지 본다.
+     */
+    private ResponseEntity<TripPlaceResponse> addPerformance(TripRecord trip, long performanceId) {
+        var existing = repository.lockTripPlaceByPerformance(trip.id(), performanceId);
+        if (existing.isPresent() && existing.get().removedAt() == null) {
+            return existingPlace(trip, existing.get());
+        }
+        if (!performanceProperties.enabled()) {
+            throw ApiException.priceSourceUnavailable();
+        }
+        PerformanceRecord performance = performanceRepository.lock(performanceId).orElseThrow(ApiException::notFound);
+        if (PerformanceService.status(performance, clock) != PerformanceDetailResponse.Status.AVAILABLE) {
+            throw ApiException.conflict(
+                    "PERFORMANCE_NOT_AVAILABLE", "끝났거나 지금 확인되지 않는 공연은 담을 수 없습니다.");
+        }
+        return existing.isPresent()
+                ? existingPlace(trip, existing.get())
+                : createdPlace(trip, repository.createTripPlace(trip.id(), performance, clock.instant()));
+    }
+
+    /** 이미 담긴 장소. 뺐던 것이면 되살린다. */
+    private ResponseEntity<TripPlaceResponse> existingPlace(TripRecord trip, TripPlaceRecord place) {
+        if (place.removedAt() != null) {
+            place = repository.restoreTripPlace(trip.id(), place.id(), clock.instant());
+            repository.bumpTripVersion(trip.id(), trip.userId(), clock.instant());
+            trip = requireTrip(trip.userId(), trip.id(), false);
+        }
+        return ResponseEntity.ok()
                 .eTag(etag(trip.version()))
+                .body(toTripPlaceResponse(place));
+    }
+
+    private ResponseEntity<TripPlaceResponse> createdPlace(TripRecord trip, TripPlaceRecord place) {
+        repository.bumpTripVersion(trip.id(), trip.userId(), clock.instant());
+        return ResponseEntity.status(201)
+                .eTag(etag(requireTrip(trip.userId(), trip.id(), false).version()))
                 .body(toTripPlaceResponse(place));
     }
 
@@ -510,6 +558,7 @@ public class TripService {
         return new TripPlaceResponse(
                 Long.toString(place.id()),
                 place.attractionId() == null ? null : Long.toString(place.attractionId()),
+                place.performanceId() == null ? null : Long.toString(place.performanceId()),
                 place.name(),
                 place.address(),
                 place.imageUrl(),

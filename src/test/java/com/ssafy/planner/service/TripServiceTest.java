@@ -1,4 +1,5 @@
 package com.ssafy.planner.service;
+import com.ssafy.planner.config.PerformanceProperties;
 import com.ssafy.planner.dto.TripPlaceAddRequest;
 import com.ssafy.planner.dto.TripPlaceResponse;
 import com.ssafy.planner.dto.TripResponse;
@@ -8,6 +9,7 @@ import com.ssafy.planner.model.AttractionSnapshot;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
 import com.ssafy.planner.repository.ChatRepository;
+import com.ssafy.planner.repository.PerformanceRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,6 +63,8 @@ class TripServiceTest {
                 finalReportService,
                 new TripAccess(repository, lifecycleService),
                 chatRepository,
+                mock(PerformanceRepository.class),
+                new PerformanceProperties(true, "", "", null, null, null, null, 93, 500, 1, 1, 1),
                 CLOCK);
         when(lifecycleService.today()).thenReturn(TODAY);
     }
@@ -303,7 +307,7 @@ class TripServiceTest {
                 "https://images.example.test/garden.jpg",
                 true);
         TripPlaceRecord savedPlace =
-                new TripPlaceRecord(73L, TRIP_ID, 501L, "Garden", "Seoul", "https://images.example.test/garden.jpg",
+                new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Garden", "Seoul", "https://images.example.test/garden.jpg",
                         null, null, 0, null);
         when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
         when(repository.lockTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.empty());
@@ -323,7 +327,7 @@ class TripServiceTest {
                 USER_ID,
                 TRIP_ID,
                 "e7aa8379-d314-4cf8-8ba2-e3ba3ea41e45",
-                new TripPlaceAddRequest(StringNode.valueOf("501")),
+                new TripPlaceAddRequest(StringNode.valueOf("501"), null),
                 "/api/v1/trips/42/places");
 
         assertEquals(201, response.getStatusCode().value());
@@ -335,7 +339,7 @@ class TripServiceTest {
     void repeatedAttractionAddReturnsTheExistingSavedPlace() {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
         TripPlaceRecord existing =
-                new TripPlaceRecord(73L, TRIP_ID, 501L, "Saved snapshot", null, null, null, null, 0, null);
+                new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Saved snapshot", null, null, null, null, 0, null);
         when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
         when(repository.lockTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.of(existing));
         when(idempotencyStore.execute(
@@ -351,7 +355,7 @@ class TripServiceTest {
                 USER_ID,
                 TRIP_ID,
                 "e7aa8379-d314-4cf8-8ba2-e3ba3ea41e45",
-                new TripPlaceAddRequest(StringNode.valueOf("501")),
+                new TripPlaceAddRequest(StringNode.valueOf("501"), null),
                 "/api/v1/trips/42/places");
 
         assertEquals(200, response.getStatusCode().value());

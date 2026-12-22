@@ -1,5 +1,6 @@
 package com.ssafy.planner.repository;
 import com.ssafy.planner.model.AttractionSnapshot;
+import com.ssafy.planner.model.PerformanceRecord;
 import com.ssafy.planner.model.RegionRecord;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
@@ -48,6 +49,7 @@ public class TripRepository {
             rs.getLong("id"),
             rs.getLong("trip_id"),
             nullableLong(rs, "attraction_id"),
+            nullableLong(rs, "performance_id"),
             rs.getString("name"),
             rs.getString("address"),
             rs.getString("image_url"),
@@ -326,7 +328,7 @@ public class TripRepository {
     public Optional<TripPlaceRecord> findTripPlace(long tripId, long tripPlaceId) {
         return queryOne(
                 """
-                SELECT id, trip_id, attraction_id, name, address, image_url, planned_cost,
+                SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
                        visited_on, sort_order, removed_at
                 FROM trip_places WHERE trip_id = ? AND id = ?
                 """,
@@ -338,7 +340,7 @@ public class TripRepository {
     public Optional<TripPlaceRecord> lockTripPlaceByAttraction(long tripId, long attractionId) {
         return queryOne(
                 """
-                SELECT id, trip_id, attraction_id, name, address, image_url, planned_cost,
+                SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
                        visited_on, sort_order, removed_at
                 FROM trip_places
                 WHERE trip_id = ? AND attraction_id = ?
@@ -349,10 +351,24 @@ public class TripRepository {
                 attractionId);
     }
 
+    public Optional<TripPlaceRecord> lockTripPlaceByPerformance(long tripId, long performanceId) {
+        return queryOne(
+                """
+                SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
+                       visited_on, sort_order, removed_at
+                FROM trip_places
+                WHERE trip_id = ? AND performance_id = ?
+                FOR UPDATE
+                """,
+                PLACE_MAPPER,
+                tripId,
+                performanceId);
+    }
+
     public List<TripPlaceRecord> listTripPlaces(long tripId) {
         return jdbcTemplate.query(
                 """
-                SELECT id, trip_id, attraction_id, name, address, image_url, planned_cost,
+                SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
                        visited_on, sort_order, removed_at
                 FROM trip_places
                 WHERE trip_id = ? AND removed_at IS NULL
@@ -362,26 +378,36 @@ public class TripRepository {
                 tripId);
     }
 
-    public TripPlaceRecord createTripPlace(
-            long tripId,
-            AttractionSnapshot attraction,
+    public TripPlaceRecord createTripPlace(long tripId, AttractionSnapshot attraction, Instant now) {
+        return createTripPlace(tripId, attraction.id(), null,
+                attraction.name(), attraction.address(), attraction.imageUrl(), now);
+    }
+
+    /** 공연장 이름을 주소 자리에 둔다. 포스터는 이용 권리를 확인하지 못해 저장하지 않는다. */
+    public TripPlaceRecord createTripPlace(long tripId, PerformanceRecord performance, Instant now) {
+        return createTripPlace(tripId, null, performance.id(), performance.name(), performance.venueName(), null, now);
+    }
+
+    private TripPlaceRecord createTripPlace(
+            long tripId, Long attractionId, Long performanceId, String name, String address, String imageUrl,
             Instant now) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                     """
                     INSERT INTO trip_places
-                        (trip_id, attraction_id, name, address, image_url, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (trip_id, attraction_id, performance_id, name, address, image_url, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, tripId);
-            statement.setLong(2, attraction.id());
-            statement.setString(3, attraction.name());
-            statement.setString(4, attraction.address());
-            statement.setString(5, attraction.imageUrl());
-            statement.setTimestamp(6, Timestamp.from(now));
+            setNullableLong(statement, 2, attractionId);
+            setNullableLong(statement, 3, performanceId);
+            statement.setString(4, name);
+            statement.setString(5, address);
+            statement.setString(6, imageUrl);
             statement.setTimestamp(7, Timestamp.from(now));
+            statement.setTimestamp(8, Timestamp.from(now));
             return statement;
         }, keyHolder);
         long id = Optional.ofNullable(keyHolder.getKey())

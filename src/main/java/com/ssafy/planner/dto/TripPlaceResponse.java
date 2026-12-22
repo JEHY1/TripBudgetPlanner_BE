@@ -5,6 +5,8 @@ import tools.jackson.databind.JsonNode;import jakarta.validation.constraints.Not
 public record TripPlaceResponse(
         String id,
         String attractionId,
+        /** 담은 공연의 ID. attractionId와 다른 번호 체계이고 둘 중 하나만 있다. */
+        String performanceId,
         String name,
         String address,
         String imageUrl,

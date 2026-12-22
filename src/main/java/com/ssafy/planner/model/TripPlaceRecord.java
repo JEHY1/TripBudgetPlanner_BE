@@ -6,6 +6,7 @@ public record TripPlaceRecord(
         long id,
         long tripId,
         Long attractionId,
+        Long performanceId,
         String name,
         String address,
         String imageUrl,

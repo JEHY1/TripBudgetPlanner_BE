@@ -52,7 +52,7 @@
 | B8 | 페이지 범위 초과 | "기본 20/최대 100(조정 가능)". 구현: 범위 밖이면 `400 INVALID_PAGE` | "조정 가능" | NFR-PERF-02 | 보정(clamp)하지 않고 `400 INVALID_PAGE` | BE, FE문서 |
 | B9 | 목록 정렬 | 대부분 정의 없음(관광지는 "제품에서 결정") | 같음 | FR-ATT-02(페이지 이동 일관성) | 클라이언트 `sort` 파라미터는 없음. 여행 `startDate ASC, id ASC`(구현과 같음), 장소 `sortOrder ASC, id ASC`, 소비 `spentOn DESC, createdAt DESC, id DESC`, 관광지 `name ASC, id ASC`, 리포트 이력 `reportDate DESC, id DESC`, 알림 `createdAt DESC, id DESC`, 영수증 목록 `uploadedAt DESC, id DESC`(D10) | BE, FE문서 |
 | B10 | enum 대소문자 | Trip status `PLANNING/ONGOING/COMPLETED`, category 소문자 | FE 모델: `TripStatus` 소문자, `completed: boolean` | 요구사항 6장은 `planning/ongoing/completed`(상태 이름 정의) | 요구사항 6장은 상태 정의로 보고 wire는 대문자를 유지. 상태(여행·영수증·알림)는 대문자, 분류(category, 공통비용, report kind)는 소문자. FE adapter가 변환 | BE, FE문서, FE코드 |
-| B11 | 완료 여행 쓰기 차단 | 구현: `409 TRIP_COMPLETED`. openapi에는 Trip PATCH 외에 409가 없음 | 언급 없음 | FR-TRIP-03 | 여행 수정, 장소 추가/수정/삭제, 장소 예산, 예산, 소비 생성/수정/삭제, 영수증 업로드/확정은 재개 전까지 `409 TRIP_COMPLETED` | BE, FE문서 |
+| B11 | 완료 여행 쓰기 차단 | 구현: `409 TRIP_COMPLETED`. openapi에는 Trip PATCH 외에 409가 없음 | 언급 없음 | FR-TRIP-03 | 여행 수정, 장소 추가/수정/삭제, 장소 예산, 예산, 소비 생성/수정/삭제, 영수증 업로드/확정은 재개 전까지 `409 TRIP_COMPLETED`. 단 `If-Match`를 먼저 비교한다(11.22 "완료된 여행의 412와 409") | BE, FE문서 |
 
 ## 3. 여행
 
@@ -385,7 +385,41 @@
 8. 운임 조회가 꺼져 있거나 실패해도 예매 링크와 7번은 그대로 쓸 수 있다.
 9. 키는 로그, 예외, 응답에 나오지 않는다. 외부 호출 중에는 DB 트랜잭션과 연결을 잡지 않는다.
 
+**완료된 여행의 412와 409**(실제 서버에서 FE가 확인, 동작 변경 없음)
+
+- 여행을 완료하거나 재개하면 여행 `version`도 오른다. 버전을 받는 쓰기는 `If-Match`를 먼저 비교하고 완료 여부는 그다음에 본다. 그래서 완료 전에 읽은 버전으로 보내면 `409 TRIP_COMPLETED`가 아니라 `412 VERSION_CONFLICT`다. 최신 버전으로 보냈을 때만 `409`다.
+- 같은 순서인 API: 여행 수정, 장소 수정과 빼기, `PUT /budget`, `PUT /places/{tripPlaceId}/budget`(관광지와 공연 모두), `POST /budget/transport-additions`.
+- 다른 API: 장소 담기(관광지, 공연)는 `If-Match`가 없어 바로 `409`다. 소비 수정과 삭제는 소비의 버전을 비교하고, 여행을 완료해도 그 버전은 오르지 않으므로 보통 `409`다. 여행 삭제는 완료된 여행도 된다.
+
 함께 고친 것: 같은 사용자의 요청이나 같은 `Idempotency-Key`가 동시에 오면 잠금이 교착해 500이 나던 문제(`LoginRateLimiter.consume`, `TripIdempotencyStore.replay`). 형식 변경은 없다.
+
+### 11.23 공연 찾기와 담기 (2026-12-22)
+
+| # | 항목 | 결정 | 문서 반영 |
+|---|---|---|---|
+| D46 | 여행 기간의 공연 | 공공데이터포털의 **한국문화정보원 한눈에보는문화정보조회서비스**(15138937)에서 앞으로 93일의 공연을 미리 모아, 기간과 지역으로 찾고 비용이 적은 순서로 보여 준다. 공연을 여행의 장소로 담고 예상 비용을 정할 수 있다. 처음 계획한 KOPIS 대신 교통과 같은 공공데이터포털을 쓴다(소유자 결정). "최저가"라고 쓰지 않는다. 기본은 꺼짐이다. migration `V17` | openapi `Performances`, 요구사항 4.11, 데이터 모델 3.11, schema-migration-plan, 배포 안내서 11장 |
+
+**근거(2026-12-22 실제 측정)**
+
+- 앞으로 93일의 목록은 700건 안팎이고 전시 등을 빼면 공연은 482건이었다. 500건씩 두 번이면 다 받는다. 요금은 공연마다 상세를 한 번 불러야 나온다.
+- **모든 공연이 있지 않다.** 제공처에 등록된 공연만 나온다. 그래서 목록 응답의 `coverage`가 늘 `PARTIAL`이다. 화면은 "모든 공연이 나오지는 않아요"라고 알리고 첫 항목을 "가장 싼 공연"이라고 하지 않는다.
+- 요금은 정해진 형식이 없는 글이다. 표본 100건에는 `전석 10,000원`, `R석 8만원, S석 6만원`, `정가 60,000원 / 얼리버드할인 15,000원`, `일반석 35,000`, `연간회원권 1,000,000원` 같은 형식이 있었다.
+- 지역은 짧은 이름으로 온다. 전남 공연은 모두 "광주"로 왔고, 전북은 "전북"과 "전북특별자치도" 두 가지였다. 앱도 광주와 전남을 한 지역으로 쓰므로(D35) 그대로 맞는다. 화면은 `sigunguName`을 함께 보여 준다.
+- 받은 값의 저장: 데이터 상세 페이지와 활용 안내에서 저장을 막는 조건을 찾지 못해 저장한다. 저장해도 된다고 명시한 문장은 없다(**추정**). 저장을 막는 조건을 알게 되면 기능을 끄고 `performances`의 요금 글부터 비운다.
+- 포스터는 이용 권리를 확인하지 못해 저장하지도 주지도 않는다. 출처 `공연정보 출처: 한국문화정보원(한눈에보는문화정보)`를 표시한다(D15와 같은 방식).
+
+**동작**
+
+1. 수집: 매일 05:00에 목록을 모두 받고 요금 안내를 받는다. 09, 13, 17시와 서버 기동 직후에는 끝내지 못한 것만 이어 받는다. 자기 스레드에서 돌아 다른 정기 작업을 막지 않는다. 전시, 행사/축제, 교육/체험, 도서, 체육, 기타는 뺀다(축제는 TourAPI로 받는다).
+2. 목록에서 사라진 공연은 목록을 **끝까지 받은 때에만** 표시한다. 한꺼번에 20% 넘게 사라지면 제공처 이상으로 보고 표시하지 않는다. 24시간 넘게 사라져 있으면 `UNCONFIRMED`이고 검색에서 빠진다. 취소됐다는 뜻은 아니다.
+3. 요금 읽기: 할인 대상이 아닌 어른이 낼 수 있는 가장 적은 금액이 `sortAmount`다. 할인, 회원권, 세트, 여러 명 요금, 어린이나 학생 요금은 뺀다. "원"이 없는 숫자나 앞뒤가 불분명한 범위는 읽지 않는다. 확실하지 않으면 `UNKNOWN`이고 무료(`FREE`)와 구분한다. 아직 받지 않은 것은 `UNCHECKED`다. 규칙이 바뀌면 저장한 글로 다시 계산한다.
+4. `GET /performances`: 저장한 값만 찾고 외부를 부르지 않는다. 기간은 14일까지, 오늘부터 365일 안이다. 기간과 하루라도 겹치면 나온다. 매일 공연한다는 뜻은 아니다. `collectedThrough` 뒤의 날짜는 아직 다 모으지 않은 기간이다.
+5. `GET /performances/{performanceId}`: 요금 안내가 24시간 지났으면 다시 받는다. 실패하거나 한도를 넘으면 저장한 값을 `SAVED`로 준다. 읽은 금액을 모두 `suggestions`로 주고, 어른 금액이 하나일 때만 `suggestedAmount`를 채운다. 원문은 늘 `fee.text`에 있다.
+6. 담기: `POST /trips/{tripId}/places`에 `performanceId`를 보낸다. `attractionId`와 둘 중 하나만 된다. 두 번호는 서로 다른 체계라 같은 숫자가 있을 수 있다. 끝났거나 확인되지 않는 공연은 `409 PERFORMANCE_NOT_AVAILABLE`이지만, 이미 담긴 공연이면 `200`이다. 예상 비용은 자동으로 넣지 않고 기존 `PUT /places/{tripPlaceId}/budget`으로 정한다.
+7. 담은 공연이 끝나거나 목록에서 사라져도 장소와 예산을 바꾸거나 빼지 않는다. 이름과 공연장은 담을 때의 값이다. 어느 여행에도 담긴 적 없는 공연만 끝난 지 90일 뒤 지운다.
+8. 관광지 담기의 요청, 응답 상태, `INVALID_ATTRACTION_ID`, 멱등 지문은 그대로다. 배포 전에 보낸 요청을 같은 키로 다시 보내도 저장된 답을 준다.
+9. 외부 글은 HTML을 없앤 일반 텍스트로, 링크는 http와 https만 저장한다. 서버는 그 링크를 열지 않는다.
+10. 하루 외부 호출은 목록 100회, 요금 안내 미리 받기 3,000회, 사용자가 연 상세 800회까지다. 호출 사이를 0.25초 띄운다. 조회 요청은 교통 조회와 합쳐 한 사람 1분 60회다. 키는 로그, 예외, 응답에 나오지 않는다.
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
 
@@ -512,6 +546,12 @@
 - 켜기 전에 할 일은 배포 안내서 11장 "교통 기준 운임 켜기". 버스 9% 인상 반영 대조와 대한항공, 트리니티항공 링크 확인이 남아 있다
 - 화면을 공개할 때 챗봇의 `app-guide.md`에 사용법을 더한다. 지금은 화면이 없어 넣지 않았다
 
+**반영 완료**(공연 찾기와 담기, migration `V17__add_performances.sql`)
+
+- `GET /performances`, `GET /performances/{performanceId}`, `POST /trips/{tripId}/places`의 `performanceId`, `TripPlace.performanceId`, `PriceSources.performance`(D46). `PERFORMANCE_ENABLED`의 기본값은 `false`
+- 켜기 전에 할 일은 배포 안내서 11장 "공연 정보 켜기". 챗봇의 `app-guide.md`에는 화면을 공개할 때 사용법을 더한다
+- 입장료 안내는 이번 범위가 아니다
+
 ## 13. FE 쪽에 적용할 변경 목록
 
 다음 단계에서 같은 결정안으로 FE 저장소에 반영한다.
@@ -584,3 +624,13 @@
     - 더하기: 사용자가 확인한 뒤 `POST /trips/{tripId}/budget/transport-additions`에 `If-Match`와 새 `Idempotency-Key`를 보낸다. `amount`는 어른 운임에 인원수를 곱한 값이다. 조회한 운임은 `STANDARD_FARE`, 직접 넣거나 고친 금액은 `MANUAL`이다.
     - 응답을 못 받았으면 **같은 키와 같은 본문**으로 다시 보낸다. 오류 응답(예: `412`, `409 TRIP_COMPLETED`)도 그 키에 저장되므로, `412` 뒤에 예산을 다시 읽고 보낼 때는 **새 키**를 쓴다.
     - `503 PRICE_SOURCE_UNAVAILABLE`, `502 PRICE_SOURCE_ERROR`, `429 PRICE_SOURCE_LIMIT_EXCEEDED`면 직접 입력으로 안내한다. `429 RATE_LIMITED`면 `Retry-After` 뒤 다시 조회한다.
+    - 다른 탭에서 여행을 완료했으면 `409`가 아니라 `412`가 먼저 온다(11.22). `412`면 여행을 다시 읽어 `status`가 `COMPLETED`인지 보고, 완료됐으면 재개 안내를 보여 준다.
+38. 공연(D46): 여행 기간과 지역으로 공연을 찾아 담는 화면을 추가한다.
+    - 들어올 때 `GET /price-sources`의 `performance.status`가 `AVAILABLE`일 때만 찾기를 보여 준다. `UNAVAILABLE`이어도 담은 공연과 예산은 그대로 보여 준다.
+    - 찾기: `GET /performances?from=&to=&regionId=&keyword=`. 여행이 14일보다 길면 나눠 부른다. 목록에 "모든 공연이 나오지는 않아요"를 늘 보여 주고, 기간이 `collectedThrough`를 넘으면 "아직 다 모으지 못한 날짜예요"라고 알린다. "최저가", "가장 싼 공연"이라고 쓰지 않는다.
+    - 금액: `PAID`는 "`sortAmount`원부터", `FREE`는 "무료", `UNKNOWN`과 `UNCHECKED`는 "요금 확인 필요"다. null을 0원이나 무료로 보여 주지 않는다. 지역 옆에 `sigunguName`을 함께 쓴다.
+    - 상세: `fee.text` 원문을 줄바꿈을 살린 **일반 텍스트**로 보여 준다(`v-html` 금지). `SAVED`면 `checkedAt`에 확인한 값이라고 적는다. `linkUrl`은 "예매·안내 보기"로 새 창에서 연다(`rel="noopener noreferrer"`). `ENDED`는 "끝난 공연", `UNCONFIRMED`는 "지금은 확인되지 않아요"("취소"라고 쓰지 않는다)이고 담기를 막는다.
+    - 담기: `{ "performanceId": "..." }`와 새 `Idempotency-Key`. 그다음 사용자가 확인한 금액(`suggestedAmount`를 미리 채우고, null이면 `suggestions`에서 고르거나 직접 입력)에 인원수를 곱해 `PUT /places/{tripPlaceId}/budget`으로 저장한다. 409나 503도 그 키에 저장되므로 다시 담을 때는 **새 키**를 쓴다.
+    - 저장 장소: `performanceId`가 있으면 공연이다. 관광지 상세(`/attractions`)로 열지 않는다. `attractionId ?? place.id`처럼 다른 번호로 대신하지 않는다. 배포 전 멱등 응답에는 `performanceId`가 없을 수 있으므로 없으면 null로 본다. 담았는지는 `attractionId`와 `performanceId`를 따로 비교한다.
+    - 공연의 `imageUrl`은 null이다. 여행 대표 이미지는 이미지가 있는 첫 장소에서 고른다. 공연에서 지출을 기록할 때 분류의 기본값은 입장료(`admission`)가 알맞다.
+    - 공연 화면에 `공연정보 출처: 한국문화정보원(한눈에보는문화정보)`를 표시한다.

@@ -7,7 +7,8 @@ info:
     (including account withdrawal),
     region, trip (including soft delete), trip-place, attraction read, budget,
     expense, report, receipt, notification, web push subscription, travel
-    assistant chat (decision D42), transport fare comparison (decision D44), and idempotency lookup operations are implemented. Admin batch APIs are out of
+    assistant chat (decision D42), transport fare comparison (decision D44),
+    performance lookup (decision D46), and idempotency lookup operations are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -45,6 +46,14 @@ info:
       expenses use their own `version`.
     - Any write to a completed trip (trip fields, places, budget, expenses,
       receipts) returns 409 `TRIP_COMPLETED` until the trip is reopened.
+      The version is checked first. Completing or reopening a trip raises the
+      trip `version`, so a versioned trip, place, or budget write (including
+      `/budget/transport-additions`) that still carries the version from before
+      completion gets 412 `VERSION_CONFLICT`, not 409. Reload the trip after a
+      412 and look at `status`; 409 comes only with the current version.
+      Writes without `If-Match`, such as saving an attraction or a performance,
+      go straight to 409. Expense writes compare the expense's own version,
+      which completion does not change. Deleting a completed trip is allowed.
     - Offset lists use `page` (0-based) and `size` (default 20, max 100).
       Out-of-range values return 400 `INVALID_PAGE`; they are not clamped.
     - Cursor lists (notifications, receipts, chat) use an opaque `cursor` and
@@ -67,6 +76,7 @@ tags:
   - name: Idempotency
   - name: Chat
   - name: Transport
+  - name: Performances
 paths:
   /auth/register:
     post:
@@ -511,7 +521,7 @@ paths:
         Changing the `budget` value starts a new alert cycle and may create a
         budget notification right after the save (see `NotificationType`).
         Errors: 400 `VALIDATION_ERROR`, `INVALID_BUDGET`, `INVALID_IF_MATCH`;
-        409 `TRIP_COMPLETED`.
+        stale 412 `VERSION_CONFLICT`, checked before 409 `TRIP_COMPLETED`.
       parameters:
         - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
@@ -549,7 +559,8 @@ paths:
 
         The body, then `If-Match` (missing 428, malformed 400
         `INVALID_IF_MATCH`), then the key format are checked first and are not
-        stored under the key. Later results (404, 409 `TRIP_COMPLETED`, 412) are
+        stored under the key. Later results (404, 412, 409 `TRIP_COMPLETED`, in
+        this order: a trip completed after it was read is 412, not 409) are
         stored, so use a new key after a definite failure and the same key only
         when no response arrived.
         A replay returns the first response with `Idempotency-Replayed: true`;
@@ -601,15 +612,26 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
     post:
       tags: [Trips]
-      summary: Save an attraction to a trip
+      summary: Save an attraction or a performance to a trip
       description: |
-        Only a catalog `attractionId` is accepted; planned cost and visit date
+        Send exactly one of `attractionId` and `performanceId`; both or
+        neither is 400 `VALIDATION_ERROR`. The two IDs are separate number
+        spaces, so never pass one as the other. Planned cost and visit date
         are set afterwards with the place budget and place PATCH APIs. Adding
         an attraction that is already saved returns 200 with the existing
         place, and adding a removed one restores it with 200 (never 409 for
         duplicates). Unknown or inactive attractions return 404. Errors: 400
         `INVALID_ATTRACTION_ID`, `IDEMPOTENCY_KEY_REQUIRED`,
         `IDEMPOTENCY_KEY_INVALID`; 409 `TRIP_COMPLETED`, `IDEMPOTENCY_*`.
+
+        Performances (decision D46) follow the same 201/200 rules. The venue
+        name is stored in `address` and `imageUrl` is null. A new or removed
+        performance that has ended or can no longer be confirmed is 409
+        `PERFORMANCE_NOT_AVAILABLE`; one that is already saved still answers
+        200. While the feature is off a new performance is 503
+        `PRICE_SOURCE_UNAVAILABLE`. A malformed ID is 400
+        `INVALID_PERFORMANCE_ID` and an unknown one 404. Error responses are
+        stored under the key too, so send a new key after such an error.
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
@@ -617,11 +639,17 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [attractionId]
-              additionalProperties: false
-              properties:
-                attractionId: { $ref: '#/components/schemas/Id' }
+              oneOf:
+                - type: object
+                  required: [attractionId]
+                  additionalProperties: false
+                  properties:
+                    attractionId: { $ref: '#/components/schemas/Id' }
+                - type: object
+                  required: [performanceId]
+                  additionalProperties: false
+                  properties:
+                    performanceId: { $ref: '#/components/schemas/Id' }
       responses:
         '200':
           description: Existing or restored saved place
@@ -642,6 +670,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places/{tripPlaceId}:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -711,7 +740,8 @@ paths:
       description: |
         `plannedCost: null` means "not planned" and counts as 0 in `allocated`.
         `If-Match` carries the parent trip version. Errors: 400 `VALIDATION_ERROR`;
-        409 `TRIP_COMPLETED`.
+        stale 412 `VERSION_CONFLICT`, checked before 409 `TRIP_COMPLETED`.
+        Works the same for a saved attraction and a saved performance.
       parameters:
         - { $ref: '#/components/parameters/TripId' }
         - { $ref: '#/components/parameters/TripPlaceId' }
@@ -833,17 +863,78 @@ paths:
   /price-sources:
     get:
       tags: [Transport]
-      summary: Which transport modes can be compared
+      summary: Which transport modes and performances can be looked up
       description: |
         Always lists every mode, so a mode that cannot be compared is shown as
         such instead of disappearing. Never calls the external provider.
       responses:
         '200':
-          description: Status per mode
+          description: Status per source
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PriceSources' }
         '401': { $ref: '#/components/responses/Problem' }
+  /performances:
+    get:
+      tags: [Performances]
+      summary: Performances open in a period, lowest readable price first
+      description: |
+        Rows whose run overlaps `from`..`to` by at least one day. Ended and
+        unconfirmed performances are left out. A run that overlaps does not
+        mean there is a show on every day.
+
+        Order: `sortAmount` ascending (free is 0), then `UNKNOWN`, then
+        `UNCHECKED`; ties by start date, name, ID. Do not label the first row
+        as the cheapest performance: the provider does not list every
+        performance (`coverage`), and some prices are unreadable.
+
+        Only stored data is searched; the external provider is not called.
+        Attribution is required wherever performances are shown:
+        `공연정보 출처: 한국문화정보원(한눈에보는문화정보)`.
+        Errors: 400 `VALIDATION_ERROR` (`from`/`to` `INVALID_DATE` or `RANGE`),
+        `INVALID_REGION`, `INVALID_PAGE`; 429 `RATE_LIMITED`; 503
+        `PRICE_SOURCE_UNAVAILABLE` when off, or without a key and any
+        collected data.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' }, description: Days before today (Asia/Seoul) are ignored }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' }, description: 'From today to today + 365 days; `from`..`to` is 1 to 14 days, both ends included' }
+        - { name: regionId, in: query, schema: { $ref: '#/components/schemas/Id' }, description: '`Region.id`' }
+        - { name: keyword, in: query, schema: { type: string, maxLength: 100 }, description: Part of the name or the venue name }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Matching performances
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerformancePage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /performances/{performanceId}:
+    get:
+      tags: [Performances]
+      summary: Price text and booking link of one performance
+      description: |
+        Also answers for ended and unconfirmed performances, so a saved one can
+        still be opened. Price text older than 24 hours is fetched again; when
+        that fails or a limit is reached the stored text is returned with
+        `freshness: SAVED`, never an error. Errors: 400 `INVALID_ID`, 404, 429
+        `RATE_LIMITED`, 503 `PRICE_SOURCE_UNAVAILABLE` (feature off).
+      parameters:
+        - { name: performanceId, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200':
+          description: Performance detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerformanceDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /transport-nodes:
     get:
       tags: [Transport]
@@ -2074,8 +2165,16 @@ components:
         search answers it with 400 `TRANSPORT_MODE_NOT_SUPPORTED`.
     PriceSources:
       type: object
-      required: [transport]
+      required: [transport, performance]
       properties:
+        performance:
+          type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [AVAILABLE, UNAVAILABLE]
+              description: '`UNAVAILABLE`: turned off, or no service key and nothing collected yet'
         transport:
           type: array
           description: Every mode, always in the order of `TransportMode`
@@ -2109,6 +2208,114 @@ components:
                   properties:
                     name: { type: string }
                     url: { type: string, format: uri }
+    PerformancePriceState:
+      type: string
+      enum: [FREE, PAID, UNKNOWN, UNCHECKED]
+      description: |
+        `UNKNOWN`: the price text has no amount that could be read safely; show
+        "요금 확인 필요", not free. `UNCHECKED`: the text has not been fetched yet.
+    Performance:
+      type: object
+      required: [id, name, venueName, regionId, sigunguName, genreName, startDate, endDate, priceState, sortAmount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        venueName: { type: [string, 'null'] }
+        regionId:
+          description: null when the provider's region name is not known
+          $ref: '#/components/schemas/NullableId'
+        sigunguName:
+          type: [string, 'null']
+          description: Show it with the region; 전남 and 광주 are one region (decision D35)
+        genreName: { type: [string, 'null'] }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+        priceState: { $ref: '#/components/schemas/PerformancePriceState' }
+        sortAmount:
+          type: [integer, 'null']
+          description: |
+            Lowest amount an adult without a discount can pay, in won, used for
+            ordering ("30,000원부터"). 0 for `FREE`; null for `UNKNOWN` and
+            `UNCHECKED`.
+    PerformancePage:
+      allOf:
+        - { $ref: '#/components/schemas/Page' }
+        - type: object
+          required: [items, unknownCount, uncheckedCount, collectedThrough, collectedAt, coverage]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Performance' }
+            unknownCount: { type: integer, description: Matches in every page whose price is `UNKNOWN` }
+            uncheckedCount: { type: integer, description: Matches in every page whose price is `UNCHECKED` }
+            collectedThrough:
+              description: |
+                Last date covered by the latest complete collection; null
+                before the first one. Later dates may be missing performances.
+              anyOf:
+                - { $ref: '#/components/schemas/Date' }
+                - { type: 'null' }
+            collectedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+            coverage:
+              type: string
+              enum: [PARTIAL]
+              description: |
+                Always `PARTIAL`: the provider does not list every performance.
+                Tell the user "모든 공연이 나오지는 않아요".
+    PerformanceDetail:
+      type: object
+      required: [id, name, venueName, regionId, sigunguName, genreName, startDate, endDate, status, fee, linkUrl]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        venueName: { type: [string, 'null'] }
+        regionId: { $ref: '#/components/schemas/NullableId' }
+        sigunguName: { type: [string, 'null'] }
+        genreName: { type: [string, 'null'] }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+        status:
+          type: string
+          enum: [AVAILABLE, ENDED, UNCONFIRMED]
+          description: |
+            Only `AVAILABLE` can be newly saved. `UNCONFIRMED`: missing from the
+            provider's list for over 24 hours; do not call it cancelled. Saved
+            places and budgets are never changed because of this status.
+        fee:
+          type: object
+          required: [text, priceState, sortAmount, suggestions, suggestedAmount, checkedAt, freshness]
+          properties:
+            text: { type: [string, 'null'], description: Original price text as plain text without markup; show it next to any amount }
+            priceState: { $ref: '#/components/schemas/PerformancePriceState' }
+            sortAmount: { type: [integer, 'null'] }
+            suggestions:
+              type: array
+              maxItems: 10
+              description: Every amount read from the text, discounts included, in text order
+              items:
+                type: object
+                required: [label, amount]
+                properties:
+                  label: { type: [string, 'null'] }
+                  amount: { type: integer, minimum: 0 }
+            suggestedAmount:
+              type: [integer, 'null']
+              description: |
+                Prefill for the amount input when only one amount fits an
+                adult. null means the user chooses. Never saved without the
+                user's confirmation (`PUT .../places/{tripPlaceId}/budget`).
+            checkedAt: { $ref: '#/components/schemas/NullableTimestamp' }
+            freshness:
+              type: [string, 'null']
+              enum: [FRESH, SAVED, null]
+              description: '`SAVED` is older than 24 hours; null when never fetched'
+        linkUrl:
+          description: |
+            Booking or information page given by the provider ("예매·안내 보기"),
+            http or https only. Open it in a new tab with `rel="noopener noreferrer"`.
+          anyOf:
+            - { type: string, format: uri }
+            - { type: 'null' }
     TransportNode:
       type: object
       required: [id, mode, name, cityName]
@@ -2174,10 +2381,19 @@ components:
               arriveAt: { type: [string, 'null'], format: date-time }
     TripPlace:
       type: object
-      required: [id, attractionId, name, address, imageUrl, plannedCost, visitedOn, sortOrder, removedAt]
+      required: [id, attractionId, performanceId, name, address, imageUrl, plannedCost, visitedOn, sortOrder, removedAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        attractionId: { $ref: '#/components/schemas/NullableId' }
+        attractionId:
+          description: Set only for a saved attraction
+          $ref: '#/components/schemas/NullableId'
+        performanceId:
+          description: |
+            Set only for a saved performance; open it with
+            `/performances/{performanceId}`, not with `/attractions`. At most
+            one of the two IDs is set. Absent in idempotent replays stored
+            before decision D46; read that as null.
+          $ref: '#/components/schemas/NullableId'
         name: { type: string }
         address:
           anyOf:
