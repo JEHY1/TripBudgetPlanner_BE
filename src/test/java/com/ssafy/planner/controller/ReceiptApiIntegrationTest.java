@@ -210,7 +210,9 @@ class ReceiptApiIntegrationTest extends ApiIntegrationTestSupport {
         String location = uploadReady(tripId);
         String expenses = "/api/v1/trips/" + tripId + "/expenses";
         String expense = expenses + "/" + confirm(location, ",\"merchantName\":\"가상식당 Cafe\"", "가상식당 Cafe");
-        insertExpense(tripId, null, "food", 1_000, today());
+        long other = insertExpense(tripId, null, "food", 1_000, today());
+        // 기본 메모는 임의의 16진수라 드물게 "cafe"가 들어가 아래 검색에 함께 걸린다
+        jdbcTemplate.update("UPDATE expenses SET memo = '다른 지출' WHERE id = ?", other);
 
         mockMvc.perform(get(expense).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk())
