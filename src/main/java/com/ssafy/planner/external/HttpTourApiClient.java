@@ -124,7 +124,7 @@ public class HttpTourApiClient implements TourApiClient {
     public String fetchOverview(String contentId, Duration timeout) {
         JsonNode body = call("detailCommon2", Map.of("contentId", contentId), timeout);
         List<JsonNode> items = items(body);
-        return items.isEmpty() ? null : text(items.get(0), "overview");
+        return items.isEmpty() ? null : requiredText(items.get(0), "overview");
     }
 
     @Override
@@ -268,9 +268,18 @@ public class HttpTourApiClient implements TourApiClient {
         return items;
     }
 
+    /** 한 장소의 글. 배열이나 객체면 글이 없다고 보지 않고 실패로 알린다. */
+    private static String requiredText(JsonNode node, String field) {
+        if (node.path(field).isContainer()) {
+            throw new TourApiException(TourApiException.Kind.NON_RETRYABLE, "UNEXPECTED_FIELD");
+        }
+        return text(node, field);
+    }
+
+    /** 배열이나 객체는 빈 값으로 본다. 목록의 한 칸 때문에 동기화 전체가 멈추지 않게 한다. */
     private static String text(JsonNode node, String field) {
         JsonNode value = node.path(field);
-        if (value.isMissingNode() || value.isNull()) {
+        if (!value.isValueNode() || value.isNull()) {
             return null;
         }
         String text = value.asString().strip();
@@ -278,6 +287,9 @@ public class HttpTourApiClient implements TourApiClient {
     }
 
     private static int intValue(JsonNode node, String field, int fallback) {
+        if (node.path(field).isContainer()) {
+            throw new TourApiException(TourApiException.Kind.RETRYABLE, "UNEXPECTED_FIELD");
+        }
         String text = text(node, field);
         if (text == null) {
             return fallback;

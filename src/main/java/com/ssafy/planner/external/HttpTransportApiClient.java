@@ -230,6 +230,9 @@ public class HttpTransportApiClient implements TransportApiClient {
         if (value.isMissingNode() || value.isNull()) {
             return null;
         }
+        if (value.isContainer()) {
+            throw new TransportApiException(Kind.TEMPORARY, "UNEXPECTED_FIELD");
+        }
         String text = value.asString().strip();
         return text.isEmpty() ? null : text;
     }
