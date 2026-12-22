@@ -86,7 +86,9 @@ public class NotificationDeliveryRepository {
                         SELECT d.id, n.user_id, d.attempt_count, d.push_subscription_id,
                                s.endpoint_enc, s.p256dh_enc, s.auth_enc,
                                n.id AS notification_id, n.type, n.trip_id, n.report_id, n.title, n.body,
-                               n.created_at AS notification_created_at
+                               n.created_at AS notification_created_at,
+                               CASE WHEN n.type = 'TRIP_INVITATION'
+                                    THEN JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.invitationId')) END AS invitation_id
                         FROM notification_deliveries d
                         JOIN notifications n ON n.id = d.notification_id
                         LEFT JOIN push_subscriptions s ON s.id = d.push_subscription_id
@@ -106,7 +108,8 @@ public class NotificationDeliveryRepository {
                                 nullableLong(rs, "report_id"),
                                 rs.getString("title"),
                                 rs.getString("body"),
-                                rs.getTimestamp("notification_created_at").toInstant()),
+                                rs.getTimestamp("notification_created_at").toInstant(),
+                                rs.getString("invitation_id")),
                         id)
                 .stream()
                 .findFirst();
