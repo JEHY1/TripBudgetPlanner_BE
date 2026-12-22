@@ -1,5 +1,6 @@
 package com.ssafy.planner.service;
 
+import com.ssafy.planner.dto.PersonResponse;
 import com.ssafy.planner.dto.ReceiptConfirmRequest;
 import com.ssafy.planner.dto.ReceiptConfirmResponse;
 import com.ssafy.planner.dto.ReceiptPageResponse;
@@ -14,6 +15,7 @@ import com.ssafy.planner.model.TripRecord;
 import com.ssafy.planner.repository.ExpenseRepository;
 import com.ssafy.planner.repository.ReceiptRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
+import com.ssafy.planner.repository.TripSharingRepository;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -70,6 +72,7 @@ public class ReceiptService {
     private final ReceiptOcrProcessor ocrProcessor;
     private final TripAccess tripAccess;
     private final TripIdempotencyStore idempotencyStore;
+    private final TripSharingRepository sharingRepository;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -81,6 +84,7 @@ public class ReceiptService {
             ReceiptOcrProcessor ocrProcessor,
             TripAccess tripAccess,
             TripIdempotencyStore idempotencyStore,
+            TripSharingRepository sharingRepository,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
@@ -90,6 +94,7 @@ public class ReceiptService {
         this.ocrProcessor = ocrProcessor;
         this.tripAccess = tripAccess;
         this.idempotencyStore = idempotencyStore;
+        this.sharingRepository = sharingRepository;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -147,7 +152,7 @@ public class ReceiptService {
             }
         }
         TimeIdCursor after = TimeIdCursor.decodeOrNull(cursor);
-        tripAccess.read(userId, tripId, TripPermission.READ);
+        TripRecord trip = tripAccess.read(userId, tripId, TripPermission.READ);
         List<ReceiptRecord> rows = repository.list(
                 tripId,
                 statusFilter,
@@ -161,13 +166,13 @@ public class ReceiptService {
             ReceiptRecord last = page.get(page.size() - 1);
             nextCursor = new TimeIdCursor(last.uploadedAt(), last.id()).encode();
         }
-        return new ReceiptPageResponse(page.stream().map(this::toResponse).toList(), nextCursor);
+        return new ReceiptPageResponse(toResponses(page, userId, trip), nextCursor);
     }
 
     @Transactional
     public ReceiptResponse get(long userId, long tripId, long receiptId) {
-        tripAccess.read(userId, tripId, TripPermission.READ);
-        return toResponse(requireReceipt(tripId, receiptId, false));
+        TripRecord trip = tripAccess.read(userId, tripId, TripPermission.READ);
+        return toResponse(requireReceipt(tripId, receiptId, false), userId, trip);
     }
 
     @Transactional
@@ -242,7 +247,8 @@ public class ReceiptService {
                     ExpenseRecord linked = expenseRepository.findActive(tripId, created.id(), false).orElseThrow();
                     ReceiptRecord confirmed = repository.find(tripId, receiptId, false).orElseThrow();
                     return ResponseEntity.status(HttpStatus.CREATED)
-                            .body(new ReceiptConfirmResponse(toResponse(confirmed), ExpenseService.toResponse(linked)));
+                            .body(new ReceiptConfirmResponse(
+                                    toResponse(confirmed, userId, trip), ExpenseService.toResponse(linked)));
                 });
     }
 
@@ -422,7 +428,25 @@ public class ReceiptService {
                 POLL_AFTER_SECONDS);
     }
 
-    private ReceiptResponse toResponse(ReceiptRecord receipt) {
+    private ReceiptResponse toResponse(ReceiptRecord receipt, long viewerId, TripRecord trip) {
+        return toResponses(List.of(receipt), viewerId, trip).get(0);
+    }
+
+    /** 올린 사람은 같은 여행 멤버에게만 보인다. 탈퇴하면 영수증 행도 지우므로 올린 사람은 늘 있다(결정 D48). */
+    private List<ReceiptResponse> toResponses(List<ReceiptRecord> receipts, long viewerId, TripRecord trip) {
+        Map<Long, TripSharingRepository.Profile> profiles =
+                sharingRepository.profiles(receipts.stream().map(ReceiptRecord::userId).distinct().toList());
+        return receipts.stream().map(receipt -> {
+            TripSharingRepository.Profile profile = profiles.get(receipt.userId());
+            PersonResponse uploadedBy = profile == null
+                    ? PersonResponse.WITHDRAWN_USER
+                    : PersonResponse.user(receipt.userId(), profile.nickname(), profile.loginId());
+            return toResponse(receipt, uploadedBy,
+                    TripAccess.isOwner(trip, viewerId) || receipt.userId() == viewerId);
+        }).toList();
+    }
+
+    private ReceiptResponse toResponse(ReceiptRecord receipt, PersonResponse uploadedBy, boolean canDelete) {
         return new ReceiptResponse(
                 Long.toString(receipt.id()),
                 Long.toString(receipt.tripId()),
@@ -439,7 +463,9 @@ public class ReceiptService {
                 receipt.totalAmount(),
                 receipt.ocrErrorCode(),
                 confidence(receipt.confidencePayload()),
-                repository.hasDuplicateCandidate(receipt));
+                repository.hasDuplicateCandidate(receipt),
+                uploadedBy,
+                canDelete);
     }
 
     private Map<String, Double> confidence(String payload) {

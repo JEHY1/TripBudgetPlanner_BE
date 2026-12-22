@@ -269,6 +269,14 @@ public class ChatRepository {
                 .forEach(id -> deleteConversation(id, TRIP_DELETED));
     }
 
+    /** 여행에서 나가거나 내보내진 멤버의 그 여행 대화만 지운다(결정 D48). 그 사람에게 여행이 없어진 것과 같게 닫는다. */
+    public void deleteUserTripConversations(long userId, long tripId) {
+        jdbcTemplate.queryForList(
+                        "SELECT id FROM chat_conversations WHERE trip_id = ? AND user_id = ? ORDER BY id FOR UPDATE",
+                        Long.class, tripId, userId)
+                .forEach(id -> deleteConversation(id, TRIP_DELETED));
+    }
+
     private void deleteConversation(long conversationId, String errorCode) {
         jdbcTemplate.update(ERASE_TURNS + " WHERE conversation_id = ?", errorCode, conversationId);
         jdbcTemplate.update("DELETE FROM chat_conversations WHERE id = ?", conversationId);

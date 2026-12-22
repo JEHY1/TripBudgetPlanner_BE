@@ -128,6 +128,17 @@ public class ApiException extends RuntimeException {
         return forbidden("TRIP_PERMISSION_DENIED", "여행을 만든 사람만 할 수 있습니다.");
     }
 
+    /** 409 OWNER_CANNOT_LEAVE: 여행을 만든 사람은 나가거나 자기를 내보낼 수 없다(결정 D48). */
+    public static ApiException ownerCannotLeave() {
+        return conflict("OWNER_CANNOT_LEAVE", "여행을 만든 사람은 나갈 수 없습니다.");
+    }
+
+    /** 503 TRIP_SHARING_UNAVAILABLE: 여행 함께 쓰기가 꺼져 있다(결정 D48). */
+    public static ApiException tripSharingUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "TRIP_SHARING_UNAVAILABLE", "Service unavailable",
+                "지금은 여행 함께하기를 사용할 수 없습니다.", 0);
+    }
+
     public static ApiException rateLimited(long retryAfterSeconds) {
         return new ApiException(
                 HttpStatus.TOO_MANY_REQUESTS,

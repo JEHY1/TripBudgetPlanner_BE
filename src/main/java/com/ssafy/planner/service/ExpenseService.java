@@ -3,6 +3,7 @@ package com.ssafy.planner.service;
 import com.ssafy.planner.dto.ExpenseCreateRequest;
 import com.ssafy.planner.dto.ExpensePageResponse;
 import com.ssafy.planner.dto.ExpenseResponse;
+import com.ssafy.planner.dto.PersonResponse;
 import com.ssafy.planner.dto.ExpenseUpdateRequest;
 import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.exception.ProblemResponse;
@@ -327,7 +328,12 @@ public class ExpenseService {
                 expense.memo(),
                 expense.createdAt(),
                 expense.updatedAt(),
-                expense.version());
+                expense.version(),
+                PersonResponse.recorder(
+                        expense.recordedByTracked(),
+                        expense.recordedByUserId(),
+                        expense.recordedByNickname(),
+                        expense.recordedByLoginId()));
     }
 
     /** 형식 검사를 통과한 소비 입력값. */

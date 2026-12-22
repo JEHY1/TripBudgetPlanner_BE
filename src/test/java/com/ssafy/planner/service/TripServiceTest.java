@@ -57,6 +57,7 @@ class TripServiceTest {
         idempotencyStore = mock(TripIdempotencyStore.class);
         finalReportService = mock(FinalReportService.class);
         chatRepository = mock(ChatRepository.class);
+        TripSharingRepository sharingRepository = mock(TripSharingRepository.class);
         service = new TripService(
                 repository,
                 idempotencyStore,
@@ -64,7 +65,8 @@ class TripServiceTest {
                 finalReportService,
                 new TripAccess(repository, lifecycleService),
                 chatRepository,
-                mock(TripSharingRepository.class),
+                sharingRepository,
+                new TripViews(sharingRepository),
                 mock(PerformanceRepository.class),
                 new PerformanceProperties(true, "", "", null, null, null, null, 93, 500, 1, 1, 1),
                 CLOCK);

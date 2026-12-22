@@ -43,6 +43,7 @@ public class TripService {
     private final TripAccess tripAccess;
     private final ChatRepository chatRepository;
     private final TripSharingRepository sharingRepository;
+    private final TripViews tripViews;
     private final PerformanceRepository performanceRepository;
     private final PerformanceProperties performanceProperties;
     private final Clock clock;
@@ -55,6 +56,7 @@ public class TripService {
             TripAccess tripAccess,
             ChatRepository chatRepository,
             TripSharingRepository sharingRepository,
+            TripViews tripViews,
             PerformanceRepository performanceRepository,
             PerformanceProperties performanceProperties,
             Clock clock) {
@@ -65,6 +67,7 @@ public class TripService {
         this.tripAccess = tripAccess;
         this.chatRepository = chatRepository;
         this.sharingRepository = sharingRepository;
+        this.tripViews = tripViews;
         this.performanceRepository = performanceRepository;
         this.performanceProperties = performanceProperties;
         this.clock = clock;
@@ -120,7 +123,7 @@ public class TripService {
                 now);
         return ResponseEntity.created(URI.create("/api/v1/trips/" + created.id()))
                 .eTag(etag(created.version()))
-                .body(toTripResponse(created, today));
+                .body(toTripResponse(created, userId, today));
     }
 
     @Transactional
@@ -134,9 +137,7 @@ public class TripService {
         LocalDate today = lifecycleService.today();
         lifecycleService.reconcileTrips(repository.findUnfrozenStartedTripIds(today, userId));
         long totalItems = repository.countTrips(userId, status, today);
-        List<TripResponse> items = repository.listTrips(userId, status, today, page, size).stream()
-                .map(trip -> toTripResponse(trip, today))
-                .toList();
+        List<TripResponse> items = tripViews.list(repository.listTrips(userId, status, today, page, size), userId, today);
         int totalPages = totalItems == 0 ? 0 : (int) ((totalItems + size - 1) / size);
         return new TripPageResponse(items, page, size, totalItems, totalPages);
     }
@@ -145,7 +146,7 @@ public class TripService {
     public TripResponse getTrip(long userId, long tripId) {
         TripRecord trip = requireTrip(userId, tripId, false, TripPermission.READ);
         lifecycleService.reconcile(trip);
-        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.READ), lifecycleService.today());
+        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.READ), userId, lifecycleService.today());
     }
 
     @Transactional
@@ -215,7 +216,7 @@ public class TripService {
             TripRecord updatedTrip = requireTrip(userId, tripId, true, TripPermission.OWNER);
             lifecycleService.reconcile(updatedTrip);
         }
-        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.OWNER), lifecycleService.today());
+        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.OWNER), userId, lifecycleService.today());
     }
 
     /**
@@ -242,7 +243,7 @@ public class TripService {
         lifecycleService.reconcile(trip);
         trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.completedAt() != null) {
-            return toTripResponse(trip, lifecycleService.today());
+            return toTripResponse(trip, userId, lifecycleService.today());
         }
         if (trip.startDate().isAfter(lifecycleService.today())) {
             throw ApiException.conflict("TRIP_NOT_STARTED", "시작일이 지난 여행만 완료할 수 있습니다.");
@@ -251,7 +252,7 @@ public class TripService {
         TripRecord completed = requireTrip(userId, tripId, true, TripPermission.OWNER);
         // 최종 리포트는 완료와 같은 트랜잭션에서 저장한다. 재개 뒤 다시 완료하면 새 집계로 바꾼다.
         finalReportService.save(completed, lifecycleService.today());
-        return toTripResponse(completed, lifecycleService.today());
+        return toTripResponse(completed, userId, lifecycleService.today());
     }
 
     @Transactional
@@ -263,7 +264,7 @@ public class TripService {
             repository.reopenTrip(tripId, clock.instant());
             trip = requireTrip(userId, tripId, false, TripPermission.OWNER);
         }
-        return toTripResponse(trip, lifecycleService.today());
+        return toTripResponse(trip, userId, lifecycleService.today());
     }
 
     @Transactional
@@ -544,21 +545,8 @@ public class TripService {
         }
     }
 
-    private static TripResponse toTripResponse(TripRecord trip, LocalDate today) {
-        String status = trip.completedAt() != null
-                ? "COMPLETED"
-                : trip.startDate().isAfter(today) ? "PLANNING" : "ONGOING";
-        return new TripResponse(
-                Long.toString(trip.id()),
-                trip.name(),
-                trip.regionId() == null ? null : Long.toString(trip.regionId()),
-                trip.startDate(),
-                trip.endDate(),
-                trip.budget(),
-                trip.initialBudget(),
-                status,
-                trip.completedAt(),
-                trip.version());
+    private TripResponse toTripResponse(TripRecord trip, long viewerId, LocalDate today) {
+        return tripViews.of(trip, viewerId, today);
     }
 
     private static TripPlaceResponse toTripPlaceResponse(TripPlaceRecord place) {
