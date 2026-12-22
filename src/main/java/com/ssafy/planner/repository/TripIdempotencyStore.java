@@ -202,6 +202,7 @@ public class TripIdempotencyStore {
             byte[] keyDigest,
             byte[] fingerprint,
             Instant now) {
+        // 중복 INSERT가 이미 공유 잠금을 잡았다. FOR UPDATE로 올리면 같은 키의 요청 둘 이상이 서로 기다려 교착한다.
         StoredOperation stored = jdbcTemplate.query(
                         """
                         SELECT request_fingerprint, state, response_status,
@@ -209,7 +210,7 @@ public class TripIdempotencyStore {
                                resource_type, resource_id
                         FROM idempotency_operations
                         WHERE user_id = ? AND operation_scope = ? AND key_digest = ?
-                        FOR UPDATE
+                        FOR SHARE
                         """,
                         OPERATION_MAPPER,
                         userId,

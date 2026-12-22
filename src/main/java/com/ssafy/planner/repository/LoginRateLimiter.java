@@ -172,11 +172,13 @@ public class LoginRateLimiter {
             throw new IllegalStateException("Rate-limit settings must be positive.");
         }
         byte[] key = digests.rateLimitScopeHash(scope, value);
+        // lockBucket과 같은 이유로 INSERT IGNORE를 쓰지 않는다. 같은 사용자의 동시 요청이 교착한다.
         jdbcTemplate.update(
                 """
-                INSERT IGNORE INTO auth_login_rate_limits
+                INSERT INTO auth_login_rate_limits
                     (scope_hash, attempts, window_started_at, updated_at)
                 VALUES (?, 0, ?, ?)
+                ON DUPLICATE KEY UPDATE attempts = attempts
                 """,
                 key,
                 Timestamp.from(now),

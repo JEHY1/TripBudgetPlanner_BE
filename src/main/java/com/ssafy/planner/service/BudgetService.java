@@ -3,6 +3,8 @@ package com.ssafy.planner.service;
 import com.ssafy.planner.dto.BudgetSummaryResponse;
 import com.ssafy.planner.dto.BudgetUpdateRequest;
 import com.ssafy.planner.dto.PlaceBudgetUpdateRequest;
+import com.ssafy.planner.dto.TransportAdditionRequest;
+import com.ssafy.planner.dto.TransportAdditionResponse;
 import com.ssafy.planner.dto.TripPlaceResponse;
 import com.ssafy.planner.exception.ApiException;
 import com.ssafy.planner.exception.ProblemResponse;
@@ -11,6 +13,7 @@ import com.ssafy.planner.model.PlaceBudgetRecord;
 import com.ssafy.planner.model.TripPlaceRecord;
 import com.ssafy.planner.model.TripRecord;
 import com.ssafy.planner.repository.BudgetRepository;
+import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
 
 import java.time.Clock;
@@ -20,16 +23,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 @Service
 public class BudgetService {
+    private static final String TRANSPORT = "transport";
+
     private final BudgetRepository budgetRepository;
     private final TripRepository tripRepository;
     private final TripAccess tripAccess;
     private final BudgetAlertService budgetAlertService;
+    private final TripIdempotencyStore idempotencyStore;
     private final Clock clock;
 
     BudgetService(
@@ -37,11 +44,13 @@ public class BudgetService {
             TripRepository tripRepository,
             TripAccess tripAccess,
             BudgetAlertService budgetAlertService,
+            TripIdempotencyStore idempotencyStore,
             Clock clock) {
         this.budgetRepository = budgetRepository;
         this.tripRepository = tripRepository;
         this.tripAccess = tripAccess;
         this.budgetAlertService = budgetAlertService;
+        this.idempotencyStore = idempotencyStore;
         this.clock = clock;
     }
 
@@ -114,6 +123,73 @@ public class BudgetService {
         tripRepository.bumpTripVersion(tripId, userId, now);
         TripPlaceRecord updated = tripRepository.findTripPlace(tripId, tripPlaceId).orElseThrow();
         return new PlaceBudgetResult(toPlaceResponse(updated), tripAccess.reload(userId, tripId).version());
+    }
+
+    /**
+     * 확인한 교통비를 지금의 교통 예상 비용에 더한다(결정 D44, D45). 미정이면 0에 더한다.
+     *
+     * <p>요청 값과 If-Match 형식은 멱등 키를 쓰기 전에 본다. 지문에 If-Match를 넣지 않아, 응답을 못 받은 뒤 버전이
+     * 바뀌어도 같은 키로 첫 결과를 받는다. 다른 키로 두 번 보내면 두 번째는 버전이 달라 412다.
+     */
+    public ResponseEntity<?> addTransport(
+            long userId,
+            long tripId,
+            String idempotencyKey,
+            String ifMatch,
+            TransportAdditionRequest request,
+            String requestPath) {
+        List<TransportAdditionResponse.Item> items = parseTransportItems(request);
+        RequestValues.parseIfMatch(ifMatch);
+        return idempotencyStore.execute(
+                userId,
+                "budget.transport.add:trip:" + tripId,
+                idempotencyKey,
+                items,
+                requestPath,
+                () -> addTransportWithinRequest(userId, tripId, ifMatch, items));
+    }
+
+    private ResponseEntity<TransportAdditionResponse> addTransportWithinRequest(
+            long userId, long tripId, String ifMatch, List<TransportAdditionResponse.Item> items) {
+        tripAccess.lockVersioned(userId, tripId, ifMatch);
+        CommonBudgetRecord current = budgetRepository.findCommonBudgets(tripId).get(TRANSPORT);
+        long before = current == null || current.plannedCost() == null ? 0 : current.plannedCost();
+        long added = 0;
+        for (TransportAdditionResponse.Item item : items) {
+            if (item.amount() > RequestValues.MAX_SAFE_INTEGER - before - added) {
+                throw ApiException.validation("items", "INVALID_AMOUNT", "더한 교통비가 너무 큽니다.");
+            }
+            added += item.amount();
+        }
+        Instant now = clock.instant();
+        budgetRepository.upsertCommonBudget(tripId, TRANSPORT, before + added, now);
+        tripRepository.bumpTripVersion(tripId, userId, now);
+        BudgetSummaryResponse budget = summarize(tripAccess.reload(userId, tripId));
+        return ResponseEntity.ok()
+                .eTag(RequestValues.etag(budget.version()))
+                .body(new TransportAdditionResponse(added, items, budget));
+    }
+
+    /** 기준 운임을 조회하지 않는 수단(국내선)은 직접 넣은 금액만 받는다. */
+    private static List<TransportAdditionResponse.Item> parseTransportItems(TransportAdditionRequest request) {
+        List<ProblemResponse.FieldErrorDetail> errors = new ArrayList<>();
+        List<TransportAdditionResponse.Item> items = new ArrayList<>();
+        for (int i = 0; i < request.items().size(); i++) {
+            TransportAdditionRequest.Item item = request.items().get(i);
+            String field = "items[" + i + "].";
+            if (item.source() == TransportAdditionRequest.Source.STANDARD_FARE && !item.mode().comparable()) {
+                errors.add(RequestValues.fieldError(
+                        field + "source", "NOT_ALLOWED", "이 교통수단은 직접 넣은 금액만 더할 수 있습니다."));
+            }
+            if (RequestValues.isAmount(item.amount(), 1)) {
+                items.add(new TransportAdditionResponse.Item(item.mode(), item.source(), item.amount().asLong()));
+            } else {
+                errors.add(RequestValues.fieldError(
+                        field + "amount", "INVALID_AMOUNT", "금액은 1 이상의 원 단위 정수여야 합니다."));
+            }
+        }
+        RequestValues.throwIfInvalid(errors);
+        return items;
     }
 
     private BudgetSummaryResponse summarize(TripRecord trip) {

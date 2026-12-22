@@ -205,6 +205,24 @@ public class ApiException extends RuntimeException {
                 "답변이 너무 오래 걸려 멈췄습니다. 다시 물어봐 주세요.", 0);
     }
 
+    /** 503 PRICE_SOURCE_UNAVAILABLE: 운임 조회를 껐거나 키가 없고 보여 줄 저장 값도 없다. */
+    public static ApiException priceSourceUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "PRICE_SOURCE_UNAVAILABLE", "Service unavailable",
+                "지금은 운임을 조회할 수 없습니다. 예매처에서 확인한 금액을 직접 넣어 주세요.", 0);
+    }
+
+    /** 502 PRICE_SOURCE_ERROR: 제공처 장애이고 보여 줄 저장 값이 없다. */
+    public static ApiException priceSourceError() {
+        return new ApiException(HttpStatus.BAD_GATEWAY, "PRICE_SOURCE_ERROR", "Bad gateway",
+                "운임을 불러오지 못했습니다. 잠시 후 다시 시도하거나 금액을 직접 넣어 주세요.", 0);
+    }
+
+    /** 429 PRICE_SOURCE_LIMIT_EXCEEDED: 하루 외부 조회 몫을 다 썼고 보여 줄 저장 값이 없다. */
+    public static ApiException priceSourceLimitExceeded(long retryAfterSeconds) {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "PRICE_SOURCE_LIMIT_EXCEEDED", "Too many requests",
+                "오늘 조회할 수 있는 횟수를 모두 썼습니다. 예매처에서 확인한 금액을 직접 넣어 주세요.", retryAfterSeconds);
+    }
+
     public HttpStatus status() {
         return status;
     }
