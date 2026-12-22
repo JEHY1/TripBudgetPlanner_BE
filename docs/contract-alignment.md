@@ -658,6 +658,16 @@
 - 여행 알림은 만든 사람과 멤버 모두에게 각자 설정과 각자 키로 만든다. 한 사람의 실패는 SQL savepoint로 그 사람 것만 되돌린다(트랜잭션 관리자가 JPA라 중첩 트랜잭션을 쓸 수 없다)
 - 남은 단계: 앱 초대, 링크 초대, 새 알림 종류 둘, 탈퇴 시 넘기기, 횟수 제한(BE-3), 기본값 켜기
 
+**반영 완료**(여행 공유 3단계: 앱 초대, 링크 초대, 넘기기, migration 없음)
+
+- `POST /trips/{tripId}/invitee-lookup`, `GET·POST /trips/{tripId}/invitations`, `DELETE /trips/{tripId}/invitations/{invitationId}`, `POST /trips/{tripId}/invitation-links`, `GET /invitations/received`, `GET /invitations/{invitationId}`, `POST /invitations/{invitationId}/accept·decline`, `POST /invitation-links/preview`(로그인 없이), `POST /invitation-links/accept`
+- 알림 `TRIP_INVITATION`(웹 푸시에 `invitationId`), `TRIP_OWNERSHIP_TRANSFERRED`. Problem 확장 `invitationId`(409 `INVITATION_ALREADY_PENDING`)
+- 인원 상한 8명(대기 중 초대 포함)은 여행 행을 잠근 뒤 잠금 읽기로 센다. 링크 토큰은 해시만 저장하고, 멱등 재생 응답은 기존처럼 암호화한다
+- 횟수 제한: 아이디 확인 사용자당 10분 20회·하루 100회, 초대와 링크 하루 30건, 미리보기 IP당 10분 30회, 링크 수락 사용자당 10분 30회
+- 만든 사람이 탈퇴하면 가장 먼저 참여한 멤버에게 넘긴다(데이터 모델 3.8)
+- 기능이 꺼져 있으면 아이디 확인, 초대, 링크 만들기, 미리보기, 수락은 503 `TRIP_SHARING_UNAVAILABLE`. 받은 초대 보기, 거절, 보낸 초대 보기, 취소는 된다
+- 남은 단계: 기본값 켜기
+
 ## 13. FE 쪽에 적용할 변경 목록
 
 다음 단계에서 같은 결정안으로 FE 저장소에 반영한다.
@@ -759,3 +769,10 @@
     - 같은 사람을 가리킬 때는 `userId`로 비교한다. `loginIdMasked`는 같은 여행에서 겹치면 길어지므로 화면에 그대로 보여 준다.
     - 영수증 취소와 사진 삭제 버튼은 `canDelete`일 때만 보인다.
     - 멤버 화면: `GET /trips/{tripId}/members`. 나가기 `DELETE .../members/me`, 내보내기 `DELETE .../members/{userId}`. 204 뒤 나간 사람은 여행 목록으로 간다.
+42. 여행 함께 쓰기 3단계(D48, BE-3): 초대와 링크 API는 openapi의 `TripSharing` 태그를 따른다.
+    - `NotificationType`에 `TRIP_INVITATION`, `TRIP_OWNERSHIP_TRANSFERRED`를 더한다. 모르는 종류는 `title`, `body`로 보여 준다.
+    - `TRIP_INVITATION` 알림이나 푸시(`invitationId`가 있음)를 누르면 `GET /invitations/{invitationId}` 초대 카드로 간다. 초대받은 사람은 아직 멤버가 아니라 여행 목록에 그 여행이 없다.
+    - 링크는 `${origin}/invite#t=${token}`로 만든다. `/invite`는 로그인 없이 열리고, 토큰을 `sessionStorage`로 옮긴 뒤 주소에서 지운다.
+    - 수락 응답의 `alreadyMember`가 true면 "이미 함께하는 여행이에요". 나간 사람은 같은 초대나 링크로 다시 들어올 수 없다(409).
+    - 409 `INVITATION_ALREADY_PENDING`은 `invitationId`로 대기 중 초대를 보여 준다. 409 `TRIP_MEMBER_LIMIT`는 "함께할 수 있는 인원(8명, 대기 중 초대 포함)을 넘었어요".
+    - 탈퇴 안내 문구에 "함께하는 사람이 있는 내 여행은 가장 먼저 참여한 사람에게 넘어가요"를 더한다.
