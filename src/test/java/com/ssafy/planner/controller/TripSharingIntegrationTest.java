@@ -110,6 +110,7 @@ class TripSharingIntegrationTest extends ApiIntegrationTestSupport {
                 tripId, later, Timestamp.from(Instant.now().plusSeconds(60)));
         insertInvitation(tripId, Instant.now().plusSeconds(3600));
         insertInvitation(tripId, Instant.now().minusSeconds(60));
+        jdbcTemplate.update("UPDATE users SET nickname = '만든사람' WHERE id = ?", userId);
 
         members(tripId, bearer)
                 .andExpect(jsonPath("$.items[*].userId").value(org.hamcrest.Matchers.contains(
@@ -123,6 +124,41 @@ class TripSharingIntegrationTest extends ApiIntegrationTestSupport {
         members(tripId, otherBearer)
                 .andExpect(jsonPath("$.items[1].me").value(true))
                 .andExpect(jsonPath("$.pendingInvitationCount").isEmpty());
+    }
+
+    /** 같은 여행에서 닉네임과 가린 아이디가 함께 겹치면 구분될 때까지 더 보여 준다. 나간 사람의 지출도 함께 본다. */
+    @Test
+    void sameNicknamesInOneTripAreToldApartEverywhere() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        long tripId = insertTrip(userId, today(), today());
+        long left = insertUser();
+        insertMember(tripId, otherUserId);
+        jdbcTemplate.update("UPDATE users SET nickname = '같은이름', login_id = ? WHERE id = ?", "same" + suffix + "a", userId);
+        jdbcTemplate.update("UPDATE users SET nickname = '같은이름', login_id = ? WHERE id = ?",
+                "same" + suffix + "b", otherUserId);
+        jdbcTemplate.update("UPDATE users SET nickname = '같은이름', login_id = ? WHERE id = ?", "same" + suffix + "c", left);
+        long byLeft = insertExpense(tripId, null, "food", 1, today());
+        long byMember = insertExpense(tripId, null, "food", 2, today());
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                left, byLeft);
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                otherUserId, byMember);
+        long receipt = insertReceipt(otherUserId, tripId, "REVIEW_REQUIRED");
+        String owner = "same" + suffix + "a***";
+        String member = "same" + suffix + "b***";
+        String leftMask = "same" + suffix + "c***";
+
+        members(tripId, otherBearer)
+                .andExpect(jsonPath("$.items[0].loginIdMasked").value(owner))
+                .andExpect(jsonPath("$.items[1].loginIdMasked").value(member));
+        trip(tripId, otherBearer).andExpect(jsonPath("$.owner.loginIdMasked").value(owner));
+        expense(tripId, byLeft).andExpect(jsonPath("$.recordedBy.loginIdMasked").value(leftMask));
+        expense(tripId, byMember).andExpect(jsonPath("$.recordedBy.loginIdMasked").value(member));
+        receipt(tripId, receipt, bearer).andExpect(jsonPath("$.uploadedBy.loginIdMasked").value(member));
+
+        // 다른 여행에서는 겹치는 사람이 없으니 기본 규칙이다.
+        long solo = insertTrip(userId, today(), today());
+        trip(solo, bearer).andExpect(jsonPath("$.owner.loginIdMasked").value("sa***"));
     }
 
     /** 나가면 지출, 장소, 확정한 영수증은 남고 그 여행의 내 알림, 대화, 확정 안 한 영수증만 지워진다. */

@@ -92,6 +92,37 @@ public class TripSharingRepository {
         return result;
     }
 
+    /**
+     * 여행마다 그 여행에서 보이는 사람: 만든 사람, 멤버, 삭제하지 않은 지출을 기록한 사람, 삭제하지 않은 영수증을 올린 사람
+     * (나간 사람 포함, 탈퇴한 사람 제외).
+     */
+    public Map<Long, Map<Long, Profile>> people(Collection<Long> tripIds) {
+        if (tripIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        String placeholders = String.join(",", Collections.nCopies(tripIds.size(), "?"));
+        List<Object> args = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            args.addAll(tripIds);
+        }
+        Map<Long, Map<Long, Profile>> result = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT x.trip_id, u.id, u.nickname, u.login_id FROM ("
+                        + " SELECT id AS trip_id, user_id FROM trips WHERE id IN (" + placeholders + ")"
+                        + " UNION SELECT trip_id, user_id FROM trip_members WHERE trip_id IN (" + placeholders + ")"
+                        + " UNION SELECT trip_id, recorded_by_user_id FROM expenses WHERE trip_id IN (" + placeholders + ")"
+                        + " AND recorded_by_user_id IS NOT NULL AND deleted_at IS NULL"
+                        + " UNION SELECT trip_id, user_id FROM receipts WHERE trip_id IN (" + placeholders + ")"
+                        + " AND deleted_at IS NULL"
+                        + ") x JOIN users u ON u.id = x.user_id",
+                rs -> {
+                    result.computeIfAbsent(rs.getLong("trip_id"), id -> new HashMap<>())
+                            .put(rs.getLong("id"), new Profile(rs.getString("nickname"), rs.getString("login_id")));
+                },
+                args.toArray());
+        return result;
+    }
+
     /** 사용자 ID마다 닉네임과 아이디. 탈퇴한 사용자는 빠진다. */
     public Map<Long, Profile> profiles(Collection<Long> userIds) {
         if (userIds.isEmpty()) {

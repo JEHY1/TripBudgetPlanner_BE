@@ -14,9 +14,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class TripViews {
     private final TripSharingRepository sharingRepository;
+    private final TripPeople tripPeople;
 
-    TripViews(TripSharingRepository sharingRepository) {
+    TripViews(TripSharingRepository sharingRepository, TripPeople tripPeople) {
         this.sharingRepository = sharingRepository;
+        this.tripPeople = tripPeople;
     }
 
     public TripResponse of(TripRecord trip, long viewerId, LocalDate today) {
@@ -24,9 +26,13 @@ public class TripViews {
     }
 
     public List<TripResponse> list(List<TripRecord> trips, long viewerId, LocalDate today) {
-        Map<Long, TripSharingRepository.TripSummary> summaries =
-                sharingRepository.summaries(trips.stream().map(TripRecord::id).toList());
-        return trips.stream().map(trip -> toResponse(trip, viewerId, today, summaries.get(trip.id()))).toList();
+        List<Long> ids = trips.stream().map(TripRecord::id).toList();
+        Map<Long, TripSharingRepository.TripSummary> summaries = sharingRepository.summaries(ids);
+        Map<Long, Map<Long, String>> masks = tripPeople.masks(ids);
+        return trips.stream()
+                .map(trip -> toResponse(trip, viewerId, today, summaries.get(trip.id()),
+                        masks.getOrDefault(trip.id(), Map.of())))
+                .toList();
     }
 
     static String status(TripRecord trip, LocalDate today) {
@@ -36,10 +42,15 @@ public class TripViews {
     }
 
     private static TripResponse toResponse(
-            TripRecord trip, long viewerId, LocalDate today, TripSharingRepository.TripSummary summary) {
+            TripRecord trip,
+            long viewerId,
+            LocalDate today,
+            TripSharingRepository.TripSummary summary,
+            Map<Long, String> masks) {
         PersonResponse owner = summary == null
                 ? null
-                : PersonResponse.user(summary.ownerId(), summary.ownerNickname(), summary.ownerLoginId());
+                : PersonResponse.user(summary.ownerId(), summary.ownerNickname(),
+                        TripPeople.maskOf(masks, summary.ownerId(), summary.ownerLoginId()));
         return new TripResponse(
                 Long.toString(trip.id()),
                 trip.name(),

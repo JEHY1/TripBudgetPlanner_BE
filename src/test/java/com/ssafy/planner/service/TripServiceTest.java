@@ -66,7 +66,7 @@ class TripServiceTest {
                 new TripAccess(repository, lifecycleService),
                 chatRepository,
                 sharingRepository,
-                new TripViews(sharingRepository),
+                new TripViews(sharingRepository, new TripPeople(sharingRepository)),
                 mock(PerformanceRepository.class),
                 new PerformanceProperties(true, "", "", null, null, null, null, 93, 500, 1, 1, 1),
                 CLOCK);

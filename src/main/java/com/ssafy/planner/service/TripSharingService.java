@@ -1,7 +1,6 @@
 package com.ssafy.planner.service;
 
 import com.ssafy.planner.config.TripSharingProperties;
-import com.ssafy.planner.dto.PersonResponse;
 import com.ssafy.planner.dto.TripMemberListResponse;
 import com.ssafy.planner.dto.TripMemberResponse;
 import com.ssafy.planner.dto.TripSharingStatusResponse;
@@ -11,6 +10,7 @@ import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.repository.TripSharingRepository;
 
 import java.time.Clock;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +24,7 @@ public class TripSharingService {
     private final TripSharingRepository repository;
     private final ChatRepository chatRepository;
     private final TripAccess tripAccess;
+    private final TripPeople tripPeople;
     private final Clock clock;
 
     TripSharingService(
@@ -31,11 +32,13 @@ public class TripSharingService {
             TripSharingRepository repository,
             ChatRepository chatRepository,
             TripAccess tripAccess,
+            TripPeople tripPeople,
             Clock clock) {
         this.properties = properties;
         this.repository = repository;
         this.chatRepository = chatRepository;
         this.tripAccess = tripAccess;
+        this.tripPeople = tripPeople;
         this.clock = clock;
     }
 
@@ -51,11 +54,12 @@ public class TripSharingService {
     @Transactional(readOnly = true)
     public TripMemberListResponse listMembers(long userId, long tripId) {
         TripRecord trip = tripAccess.require(userId, tripId, TripPermission.READ);
+        Map<Long, String> masks = tripPeople.masks(tripId);
         var items = repository.listMembers(tripId).stream()
                 .map(member -> new TripMemberResponse(
                         Long.toString(member.userId()),
                         member.nickname(),
-                        PersonResponse.mask(member.loginId()),
+                        TripPeople.maskOf(masks, member.userId(), member.loginId()),
                         member.role(),
                         member.joinedAt(),
                         member.userId() == userId))

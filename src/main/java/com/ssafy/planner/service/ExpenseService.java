@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -36,6 +37,7 @@ public class ExpenseService {
     private final TripAccess tripAccess;
     private final TripIdempotencyStore idempotencyStore;
     private final BudgetAlertService budgetAlertService;
+    private final TripPeople tripPeople;
     private final Clock clock;
 
     ExpenseService(
@@ -43,11 +45,13 @@ public class ExpenseService {
             TripAccess tripAccess,
             TripIdempotencyStore idempotencyStore,
             BudgetAlertService budgetAlertService,
+            TripPeople tripPeople,
             Clock clock) {
         this.repository = repository;
         this.tripAccess = tripAccess;
         this.idempotencyStore = idempotencyStore;
         this.budgetAlertService = budgetAlertService;
+        this.tripPeople = tripPeople;
         this.clock = clock;
     }
 
@@ -80,8 +84,9 @@ public class ExpenseService {
                 category,
                 trimmedKeyword == null || trimmedKeyword.isEmpty() ? null : trimmedKeyword);
         long total = repository.count(tripId, filter);
+        Map<Long, String> masks = tripPeople.masks(tripId);
         List<ExpenseResponse> items = repository.search(tripId, filter, page, size).stream()
-                .map(ExpenseService::toResponse)
+                .map(expense -> toResponse(expense, masks))
                 .toList();
         int totalPages = total == 0 ? 0 : (int) ((total + size - 1) / size);
         return new ExpensePageResponse(items, page, size, total, totalPages);
@@ -314,7 +319,12 @@ public class ExpenseService {
         return date;
     }
 
-    public static ExpenseResponse toResponse(ExpenseRecord expense) {
+    /** 같은 여행 사람들 기준으로 가린 아이디를 만든다({@link TripPeople}). */
+    public ExpenseResponse toResponse(ExpenseRecord expense) {
+        return toResponse(expense, tripPeople.masks(expense.tripId()));
+    }
+
+    static ExpenseResponse toResponse(ExpenseRecord expense, Map<Long, String> masks) {
         return new ExpenseResponse(
                 Long.toString(expense.id()),
                 Long.toString(expense.tripId()),
@@ -333,7 +343,9 @@ public class ExpenseService {
                         expense.recordedByTracked(),
                         expense.recordedByUserId(),
                         expense.recordedByNickname(),
-                        expense.recordedByLoginId()));
+                        expense.recordedByUserId() == null || expense.recordedByLoginId() == null
+                                ? null
+                                : TripPeople.maskOf(masks, expense.recordedByUserId(), expense.recordedByLoginId())));
     }
 
     /** 형식 검사를 통과한 소비 입력값. */

@@ -2161,7 +2161,13 @@ components:
             - { type: string }
             - { type: 'null' }
         loginIdMasked:
-          description: First two characters of the login ID and `***` (first character when two or fewer).
+          description: |
+            First two characters of the login ID and `***` (first character when
+            two or fewer). When two people of the same trip (owner, members,
+            people who recorded expenses or uploaded receipts, including people
+            who left) have the same nickname and the same masked ID, more
+            characters are shown until they differ. The same person has the same
+            value in members, `owner`, `recordedBy` and `uploadedBy` of a trip.
           anyOf:
             - { type: string }
             - { type: 'null' }

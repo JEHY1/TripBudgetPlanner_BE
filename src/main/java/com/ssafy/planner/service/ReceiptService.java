@@ -73,6 +73,7 @@ public class ReceiptService {
     private final TripAccess tripAccess;
     private final TripIdempotencyStore idempotencyStore;
     private final TripSharingRepository sharingRepository;
+    private final TripPeople tripPeople;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -85,6 +86,7 @@ public class ReceiptService {
             TripAccess tripAccess,
             TripIdempotencyStore idempotencyStore,
             TripSharingRepository sharingRepository,
+            TripPeople tripPeople,
             ObjectMapper objectMapper,
             Clock clock) {
         this.repository = repository;
@@ -95,6 +97,7 @@ public class ReceiptService {
         this.tripAccess = tripAccess;
         this.idempotencyStore = idempotencyStore;
         this.sharingRepository = sharingRepository;
+        this.tripPeople = tripPeople;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -248,7 +251,7 @@ public class ReceiptService {
                     ReceiptRecord confirmed = repository.find(tripId, receiptId, false).orElseThrow();
                     return ResponseEntity.status(HttpStatus.CREATED)
                             .body(new ReceiptConfirmResponse(
-                                    toResponse(confirmed, userId, trip), ExpenseService.toResponse(linked)));
+                                    toResponse(confirmed, userId, trip), expenseService.toResponse(linked)));
                 });
     }
 
@@ -436,11 +439,13 @@ public class ReceiptService {
     private List<ReceiptResponse> toResponses(List<ReceiptRecord> receipts, long viewerId, TripRecord trip) {
         Map<Long, TripSharingRepository.Profile> profiles =
                 sharingRepository.profiles(receipts.stream().map(ReceiptRecord::userId).distinct().toList());
+        Map<Long, String> masks = receipts.isEmpty() ? Map.of() : tripPeople.masks(trip.id());
         return receipts.stream().map(receipt -> {
             TripSharingRepository.Profile profile = profiles.get(receipt.userId());
             PersonResponse uploadedBy = profile == null
                     ? PersonResponse.WITHDRAWN_USER
-                    : PersonResponse.user(receipt.userId(), profile.nickname(), profile.loginId());
+                    : PersonResponse.user(receipt.userId(), profile.nickname(),
+                            TripPeople.maskOf(masks, receipt.userId(), profile.loginId()));
             return toResponse(receipt, uploadedBy,
                     TripAccess.isOwner(trip, viewerId) || receipt.userId() == viewerId);
         }).toList();
