@@ -83,6 +83,7 @@ tags:
   - name: Transport
   - name: Performances
   - name: PlaceFees
+  - name: TripSharing
 paths:
   /auth/register:
     post:
@@ -314,6 +315,7 @@ paths:
       tags: [Trips]
       summary: List the authenticated user's trips
       description: |
+        Trips the user created and trips the user is a member of (decision D48).
         Soft-deleted trips are excluded. Sorted by `startDate ASC, id ASC`. `status` is evaluated against the
         Asia/Seoul current date. Errors: 400 `INVALID_PAGE`, `INVALID_TRIP_STATUS`.
       parameters:
@@ -363,7 +365,7 @@ paths:
       - { $ref: '#/components/parameters/TripId' }
     get:
       tags: [Trips]
-      summary: Get a trip owned by the authenticated user
+      summary: Get a trip the authenticated user created or is a member of
       responses:
         '200':
           description: Trip details
@@ -1068,6 +1070,76 @@ paths:
         '429': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /trip-sharing:
+    get:
+      tags: [TripSharing]
+      summary: Whether trip sharing can be used now (decision D48)
+      description: |
+        `UNAVAILABLE` while the server setting `ssafy.trip-sharing.enabled` is
+        off (code default: off). When off, lookup, invitations, invitation links,
+        link preview and accepting return 503 `TRIP_SHARING_UNAVAILABLE`; members,
+        leaving, removing, cancelling and declining still work so existing
+        members and invitations can be cleaned up. Clients treat 404 (older
+        server) and network errors as `UNAVAILABLE`.
+      responses:
+        '200':
+          description: Sharing status and limits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripSharingStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/members:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [TripSharing]
+      summary: People of a trip, owner first, then by join time
+      description: Every member can read it. `pendingInvitationCount` is null for members other than the owner.
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripMemberList' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/members/me:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    delete:
+      tags: [TripSharing]
+      summary: Leave a shared trip
+      description: |
+        Works on completed trips and while sharing is off. Expenses the member
+        recorded, places and confirmed receipts stay in the trip. The member's
+        notifications, chat conversations and unconfirmed receipts (with images)
+        of that trip are deleted. Afterwards the trip returns 404 to them.
+        The owner gets 409 `OWNER_CANNOT_LEAVE`.
+      responses:
+        '204': { description: Left }
+        '409': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/members/{userId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - name: userId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    delete:
+      tags: [TripSharing]
+      summary: Remove a member (owner only)
+      description: |
+        Same effect as the member leaving. 403 `TRIP_PERMISSION_DENIED` for
+        members, 409 `OWNER_CANNOT_LEAVE` for the owner's own ID, 404 when the
+        user is not a member (including one already removed).
+      responses:
+        '204': { description: Removed }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -2075,9 +2147,58 @@ components:
         regionId: { $ref: '#/components/schemas/NullableId' }
         startDate: { $ref: '#/components/schemas/Date' }
         endDate: { $ref: '#/components/schemas/Date' }
+    Person:
+      type: object
+      description: |
+        A person shown inside a trip (decision D48), only to people of the same
+        trip. `userId`, `nickname` and `loginIdMasked` are null unless `state` is `USER`.
+      required: [state, userId, nickname, loginIdMasked]
+      properties:
+        state: { type: string, enum: [USER, WITHDRAWN, UNKNOWN] }
+        userId: { $ref: '#/components/schemas/NullableId' }
+        nickname:
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+        loginIdMasked:
+          description: First two characters of the login ID and `***` (first character when two or fewer).
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+    TripSharingStatus:
+      type: object
+      required: [status, maxMembers, invitationValidDays]
+      properties:
+        status: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+        maxMembers: { type: integer, description: People per trip including the owner. }
+        invitationValidDays: { type: integer }
+    TripMember:
+      type: object
+      required: [userId, nickname, loginIdMasked, role, joinedAt, me]
+      properties:
+        userId: { $ref: '#/components/schemas/Id' }
+        nickname: { type: string }
+        loginIdMasked: { type: string }
+        role: { type: string, enum: [OWNER, EDITOR] }
+        joinedAt:
+          allOf: [{ $ref: '#/components/schemas/Timestamp' }]
+          description: Trip creation time for the owner.
+        me: { type: boolean }
+    TripMemberList:
+      type: object
+      required: [items, maxMembers, pendingInvitationCount]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TripMember' }
+        maxMembers: { type: integer }
+        pendingInvitationCount:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
     Trip:
       type: object
-      required: [id, name, regionId, startDate, endDate, budget, initialBudget, status, completedAt, version]
+      required: [id, name, regionId, startDate, endDate, budget, initialBudget, status, completedAt, version, myRole, owner, memberCount]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
@@ -2104,6 +2225,15 @@ components:
             start date and ONGOING from the start date (Asia/Seoul current date).
         completedAt: { $ref: '#/components/schemas/NullableTimestamp' }
         version: { type: integer, minimum: 0 }
+        myRole:
+          type: string
+          enum: [OWNER, EDITOR]
+          description: The caller's role (decision D48). Older servers omit it; treat a missing value as `OWNER`.
+        owner: { $ref: '#/components/schemas/Person' }
+        memberCount:
+          type: integer
+          minimum: 1
+          description: People in the trip including the owner.
     NullableAmount:
       anyOf:
         - { type: integer, minimum: 0, maximum: 9007199254740991 }
@@ -2663,7 +2793,7 @@ components:
             - { type: 'null' }
     Expense:
       type: object
-      required: [id, tripId, tripPlaceId, placeName, merchantName, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version]
+      required: [id, tripId, tripPlaceId, placeName, merchantName, receiptId, category, amount, spentOn, memo, createdAt, updatedAt, version, recordedBy]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tripId: { $ref: '#/components/schemas/Id' }
@@ -2695,6 +2825,13 @@ components:
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         updatedAt: { $ref: '#/components/schemas/Timestamp' }
         version: { type: integer, minimum: 0 }
+        recordedBy:
+          allOf: [{ $ref: '#/components/schemas/Person' }]
+          description: |
+            Who recorded the expense (not who paid; there is no settlement). The
+            person who confirmed the receipt for receipt expenses. `UNKNOWN` for
+            expenses created before decision D48, `WITHDRAWN` after the recorder
+            deleted the account. Leaving the trip keeps `USER`.
     ReceiptSummary:
       type: object
       required: [id, tripId, status, uploadedAt, pollAfterSeconds]
@@ -2709,7 +2846,7 @@ components:
       enum: [UPLOADED, PROCESSING, REVIEW_REQUIRED, CONFIRMED, FAILED, CANCELLED, EXPIRED]
     Receipt:
       type: object
-      required: [id, tripId, expenseId, status, uploadedAt, processedAt, confirmedAt, imageExpiresAt, imageDeletedAt, merchantName, transactionDate, currency, totalAmount, ocrErrorCode, possibleDuplicate]
+      required: [id, tripId, expenseId, status, uploadedAt, processedAt, confirmedAt, imageExpiresAt, imageDeletedAt, merchantName, transactionDate, currency, totalAmount, ocrErrorCode, possibleDuplicate, uploadedBy, canDelete]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tripId: { $ref: '#/components/schemas/Id' }
@@ -2761,6 +2898,10 @@ components:
               additionalProperties: { type: number, minimum: 0, maximum: 1 }
             - { type: 'null' }
         possibleDuplicate: { type: boolean }
+        uploadedBy: { $ref: '#/components/schemas/Person' }
+        canDelete:
+          type: boolean
+          description: True when the caller uploaded the receipt or owns the trip. Controls cancel and image delete.
     ReceiptPage:
       type: object
       required: [items, nextCursor]
@@ -2819,6 +2960,9 @@ components:
         `ReportSummary.dailyRecommendedAmount`. Not created when the target is
         0 or the budget is null. Checked on save only for expenses dated
         today (Asia/Seoul), and only while today is inside the trip period.
+        All four go to the owner and every member of the trip, each by their
+        own notification preferences and own dedupe keys (decision D48). A
+        failure for one person does not stop the others or the daily report.
     Notification:
       type: object
       required: [id, type, tripId, reportId, dedupeKey, title, body, payloadVersion, payload, createdAt, readAt]
