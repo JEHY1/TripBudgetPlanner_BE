@@ -19,16 +19,27 @@ public class TripSharingRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    /** 여행 삭제 때 대기 중인 초대를 모두 취소한다. 여행 행을 잠근 트랜잭션에서 부른다. */
+    /**
+     * 여행 삭제 때 대기 중인 초대를 모두 취소한다. 여행 행을 잠근 트랜잭션에서 부른다.
+     * 여행 번호만으로 UPDATE하면 REPEATABLE READ에서 색인 끝의 간격까지 잠가 다른 여행의 초대 INSERT와 교착한다
+     * (데이터 모델 4장의 규칙). 잠금 없이 찾은 행을 기본 키로 고친다. 이 읽기가 방금 만든 초대를 놓쳐도, 삭제된 여행의
+     * 대기 초대는 취소로 보이고 수락할 수 없으므로(410) 결과는 같다.
+     */
     public int cancelPendingInvitations(long tripId, Instant now) {
-        return jdbcTemplate.update(
-                """
-                UPDATE trip_invitations
-                SET status = 'CANCELLED', pending_invitee_user_id = NULL, responded_at = ?
-                WHERE trip_id = ? AND status = 'PENDING'
-                """,
-                Timestamp.from(now),
-                tripId);
+        List<Long> ids = jdbcTemplate.queryForList(
+                "SELECT id FROM trip_invitations WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId);
+        int cancelled = 0;
+        for (long id : ids) {
+            cancelled += jdbcTemplate.update(
+                    """
+                    UPDATE trip_invitations
+                    SET status = 'CANCELLED', pending_invitee_user_id = NULL, responded_at = ?
+                    WHERE id = ? AND status = 'PENDING'
+                    """,
+                    Timestamp.from(now),
+                    id);
+        }
+        return cancelled;
     }
 
     /** 만든 사람, 그다음 참여한 순서(같으면 사용자 ID 순서). 만든 사람의 joinedAt은 여행을 만든 시각이다. */
