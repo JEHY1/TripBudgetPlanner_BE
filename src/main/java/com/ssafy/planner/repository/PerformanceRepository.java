@@ -199,10 +199,16 @@ public class PerformanceRepository {
 
     /** 끝난 지 오래됐고 어느 여행에도 담긴 적이 없는 공연을 지운다. */
     public int deleteUnusedEndedBefore(LocalDate date) {
-        return jdbcTemplate.update(
-                "DELETE FROM performances WHERE end_date < ?"
-                        + " AND NOT EXISTS (SELECT 1 FROM trip_places p WHERE p.performance_id = performances.id)",
-                Date.valueOf(date));
+        // 한 문장으로 모두 지우면 trip_places의 구간을 잠근 채 다른 공연 행을 기다려 공연 담기와 교착할 수 있다
+        String unused = " AND NOT EXISTS (SELECT 1 FROM trip_places p WHERE p.performance_id = performances.id)";
+        int deleted = 0;
+        for (Long id : jdbcTemplate.queryForList(
+                "SELECT id FROM performances WHERE end_date < ?" + unused + " ORDER BY id",
+                Long.class, Date.valueOf(date))) {
+            deleted += jdbcTemplate.update(
+                    "DELETE FROM performances WHERE id = ? AND end_date < ?" + unused, id, Date.valueOf(date));
+        }
+        return deleted;
     }
 
     public Optional<SyncState> findSyncState() {

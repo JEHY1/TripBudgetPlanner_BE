@@ -310,7 +310,7 @@ class TripServiceTest {
                 new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Garden", "Seoul", "https://images.example.test/garden.jpg",
                         null, null, 0, null);
         when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
-        when(repository.lockTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.empty());
+        when(repository.findTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.empty());
         when(repository.lockAttraction(501L)).thenReturn(Optional.of(attraction));
         when(repository.createTripPlace(eq(TRIP_ID), eq(attraction), any())).thenReturn(savedPlace);
         when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(updatedTrip));
@@ -341,7 +341,7 @@ class TripServiceTest {
         TripPlaceRecord existing =
                 new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Saved snapshot", null, null, null, null, 0, null);
         when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
-        when(repository.lockTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.of(existing));
+        when(repository.findTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.of(existing));
         when(idempotencyStore.execute(
                         eq(USER_ID),
                         eq("trip.place.add:trip:" + TRIP_ID),

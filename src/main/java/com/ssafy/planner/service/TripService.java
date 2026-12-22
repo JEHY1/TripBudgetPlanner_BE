@@ -303,7 +303,7 @@ public class TripService {
         }
         long attractionId = parseRequiredNodeId(request.attractionId(), "INVALID_ATTRACTION_ID");
 
-        var existing = repository.lockTripPlaceByAttraction(tripId, attractionId);
+        var existing = repository.findTripPlaceByAttraction(tripId, attractionId);
         if (existing.isPresent()) {
             return existingPlace(trip, existing.get());
         }
@@ -321,7 +321,7 @@ public class TripService {
      * 다시 담을 때만 지금 담을 수 있는 공연인지 본다.
      */
     private ResponseEntity<TripPlaceResponse> addPerformance(TripRecord trip, long performanceId) {
-        var existing = repository.lockTripPlaceByPerformance(trip.id(), performanceId);
+        var existing = repository.findTripPlaceByPerformance(trip.id(), performanceId);
         if (existing.isPresent() && existing.get().removedAt() == null) {
             return existingPlace(trip, existing.get());
         }

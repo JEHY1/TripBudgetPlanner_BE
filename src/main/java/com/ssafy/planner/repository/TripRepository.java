@@ -259,22 +259,27 @@ public class TripRepository {
         if (updated == 0) {
             return;
         }
-        jdbcTemplate.update(
+        // 여행 번호만으로 UPDATE하면 색인의 빈 구간까지 잠겨, 이어서 장소나 공통 비용을 넣는 다른 여행과 교착한다.
+        // 있는 행을 찾아 기본 키로 하나씩 고친다.
+        List<Long> placeIds = jdbcTemplate.queryForList(
+                "SELECT id FROM trip_places WHERE trip_id = ? AND included_in_initial_plan = FALSE ORDER BY id",
+                Long.class, tripId);
+        jdbcTemplate.batchUpdate(
                 """
                 UPDATE trip_places
                 SET initial_planned_cost = planned_cost, included_in_initial_plan = TRUE, updated_at = ?
-                WHERE trip_id = ? AND included_in_initial_plan = FALSE
+                WHERE id = ?
                 """,
-                Timestamp.from(updatedAt),
-                tripId);
-        jdbcTemplate.update(
+                placeIds.stream().map(id -> new Object[] {Timestamp.from(updatedAt), id}).toList());
+        List<String> costTypes = jdbcTemplate.queryForList(
+                "SELECT cost_type FROM trip_common_budgets WHERE trip_id = ? ORDER BY cost_type", String.class, tripId);
+        jdbcTemplate.batchUpdate(
                 """
                 UPDATE trip_common_budgets
                 SET initial_planned_cost = planned_cost, updated_at = ?
-                WHERE trip_id = ?
+                WHERE trip_id = ? AND cost_type = ?
                 """,
-                Timestamp.from(updatedAt),
-                tripId);
+                costTypes.stream().map(type -> new Object[] {Timestamp.from(updatedAt), tripId, type}).toList());
     }
 
     public List<Long> findUnfrozenStartedTripIds(LocalDate today, Long userId) {
@@ -337,28 +342,31 @@ public class TripRepository {
                 tripPlaceId);
     }
 
-    public Optional<TripPlaceRecord> lockTripPlaceByAttraction(long tripId, long attractionId) {
+    /**
+     * 뺀 장소도 찾는다. 여행 행을 잠근 뒤에 부른다. 장소를 쓰는 쪽은 모두 여행 행을 먼저 잠그므로 그것으로 중복을 막는다.
+     * {@code FOR UPDATE}를 붙이지 않는다. 없는 행을 잠그면 색인의 빈 구간이 잠겨 다른 여행의 담기와 교착한다.
+     */
+    public Optional<TripPlaceRecord> findTripPlaceByAttraction(long tripId, long attractionId) {
         return queryOne(
                 """
                 SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
                        visited_on, sort_order, removed_at
                 FROM trip_places
                 WHERE trip_id = ? AND attraction_id = ?
-                FOR UPDATE
                 """,
                 PLACE_MAPPER,
                 tripId,
                 attractionId);
     }
 
-    public Optional<TripPlaceRecord> lockTripPlaceByPerformance(long tripId, long performanceId) {
+    /** {@link #findTripPlaceByAttraction}과 같은 조건에서 부른다. */
+    public Optional<TripPlaceRecord> findTripPlaceByPerformance(long tripId, long performanceId) {
         return queryOne(
                 """
                 SELECT id, trip_id, attraction_id, performance_id, name, address, image_url, planned_cost,
                        visited_on, sort_order, removed_at
                 FROM trip_places
                 WHERE trip_id = ? AND performance_id = ?
-                FOR UPDATE
                 """,
                 PLACE_MAPPER,
                 tripId,

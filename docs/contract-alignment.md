@@ -627,7 +627,7 @@
     - 다른 탭에서 여행을 완료했으면 `409`가 아니라 `412`가 먼저 온다(11.22). `412`면 여행을 다시 읽어 `status`가 `COMPLETED`인지 보고, 완료됐으면 재개 안내를 보여 준다.
 38. 공연(D46): 여행 기간과 지역으로 공연을 찾아 담는 화면을 추가한다.
     - 들어올 때 `GET /price-sources`의 `performance.status`가 `AVAILABLE`일 때만 찾기를 보여 준다. `UNAVAILABLE`이어도 담은 공연과 예산은 그대로 보여 준다.
-    - 찾기: `GET /performances?from=&to=&regionId=&keyword=`. 여행이 14일보다 길면 나눠 부른다. 목록에 "모든 공연이 나오지는 않아요"를 늘 보여 주고, 기간이 `collectedThrough`를 넘으면 "아직 다 모으지 못한 날짜예요"라고 알린다. "최저가", "가장 싼 공연"이라고 쓰지 않는다.
+    - 찾기: `GET /performances?from=&to=&regionId=&keyword=`. 한 번에 최대 14일이다. 여행이 14일보다 길면 여러 번 나눠 부르지 말고 사용자가 그 안에서 14일까지의 기간을 고르게 한다. 목록에 "모든 공연이 나오지는 않아요"를 늘 보여 주고, 기간이 `collectedThrough`를 넘으면 "아직 다 모으지 못한 날짜예요"라고 알린다. "최저가", "가장 싼 공연"이라고 쓰지 않는다.
     - 금액: `PAID`는 "`sortAmount`원부터", `FREE`는 "무료", `UNKNOWN`과 `UNCHECKED`는 "요금 확인 필요"다. null을 0원이나 무료로 보여 주지 않는다. 지역 옆에 `sigunguName`을 함께 쓴다.
     - 상세: `fee.text` 원문을 줄바꿈을 살린 **일반 텍스트**로 보여 준다(`v-html` 금지). `SAVED`면 `checkedAt`에 확인한 값이라고 적는다. `linkUrl`은 "예매·안내 보기"로 새 창에서 연다(`rel="noopener noreferrer"`). `ENDED`는 "끝난 공연", `UNCONFIRMED`는 "지금은 확인되지 않아요"("취소"라고 쓰지 않는다)이고 담기를 막는다.
     - 담기: `{ "performanceId": "..." }`와 새 `Idempotency-Key`. 그다음 사용자가 확인한 금액(`suggestedAmount`를 미리 채우고, null이면 `suggestions`에서 고르거나 직접 입력)에 인원수를 곱해 `PUT /places/{tripPlaceId}/budget`으로 저장한다. 409나 503도 그 키에 저장되므로 다시 담을 때는 **새 키**를 쓴다.
