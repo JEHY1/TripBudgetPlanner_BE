@@ -1,11 +1,10 @@
 package com.ssafy.planner.service;
 
 import com.ssafy.planner.config.PerformanceProperties;
+import com.ssafy.planner.dto.FeeResponse;
+import com.ssafy.planner.dto.FeeResponse.Freshness;
 import com.ssafy.planner.dto.PerformanceDetailResponse;
-import com.ssafy.planner.dto.PerformanceDetailResponse.Fee;
-import com.ssafy.planner.dto.PerformanceDetailResponse.Freshness;
 import com.ssafy.planner.dto.PerformanceDetailResponse.Status;
-import com.ssafy.planner.dto.PerformanceDetailResponse.Suggestion;
 import com.ssafy.planner.dto.PerformancePageResponse;
 import com.ssafy.planner.dto.PerformancePageResponse.Coverage;
 import com.ssafy.planner.dto.PerformanceResponse;
@@ -128,7 +127,8 @@ public class PerformanceService {
                 ? Status.UNCONFIRMED : Status.AVAILABLE;
     }
 
-    private static void requirePeriod(LocalDate from, LocalDate to, LocalDate today) {
+    /** 공연 검색과 담은 장소의 요금(결정 D47)이 함께 쓰는 비교 기간 규칙. */
+    static void requirePeriod(LocalDate from, LocalDate to, LocalDate today) {
         List<ProblemResponse.FieldErrorDetail> errors = new ArrayList<>();
         if (from == null) {
             errors.add(RequestValues.fieldError("from", "INVALID_DATE", "날짜는 YYYY-MM-DD 형식이어야 합니다."));
@@ -157,17 +157,20 @@ public class PerformanceService {
                 priceState(performance), performance.sortAmount());
     }
 
-    private PerformanceDetailResponse toDetail(PerformanceRecord performance) {
+    FeeResponse toFee(PerformanceRecord performance) {
         FeeText.Fee read = FeeText.read(performance.priceText());
-        Fee fee = new Fee(performance.priceText(), priceState(performance), performance.sortAmount(),
-                read.suggestions().stream().map(item -> new Suggestion(item.label(), item.amount())).toList(),
+        return new FeeResponse(performance.priceText(), priceState(performance), performance.sortAmount(),
+                read.suggestions().stream().map(item -> new FeeResponse.Suggestion(item.label(), item.amount())).toList(),
                 read.suggestedAmount(), performance.detailCheckedAt(),
                 performance.detailCheckedAt() == null ? null
                         : isFresh(performance) ? Freshness.FRESH : Freshness.SAVED);
+    }
+
+    private PerformanceDetailResponse toDetail(PerformanceRecord performance) {
         return new PerformanceDetailResponse(
                 Long.toString(performance.id()), performance.name(), performance.venueName(), regionId(performance),
                 performance.sigunguName(), performance.genreName(), performance.startDate(), performance.endDate(),
-                status(performance, clock), fee, performance.linkUrl());
+                status(performance, clock), toFee(performance), performance.linkUrl());
     }
 
     private static String regionId(PerformanceRecord performance) {

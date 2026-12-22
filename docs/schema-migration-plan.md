@@ -174,6 +174,26 @@ a place has at most one source. Existing rows are not changed.
   rollback. That would erase which performance a user saved. Clear them only in
   a new migration, after deciding what happens to saved places.
 
+### V18: attraction fees (decision D47)
+
+V18 only adds `attraction_fees`. It changes no existing table or row, and the
+table holds public provider text that can be fetched again.
+
+- **Feature rollback**: set `ATTRACTION_FEE_ENABLED=false` (the default) and
+  restart the backend. Both lookups return 503 and nothing is fetched. Budgets
+  already saved are ordinary place budgets and stay.
+- **Application rollback**: deploy the previous image and keep the schema. On
+  2026-12-22 the V17 code (`ceabc33`) was started against a V18 MySQL 9.7
+  database, and its performance, trip, budget, and TourAPI sync tests passed.
+  The previous image does not read the table, and the foreign key uses
+  `ON DELETE CASCADE`, so it does not block that image either.
+- **TourAPI quota on the day of a rollback**: the previous image gives the sync
+  40 more calls, so the total can pass 1,000 only if the sync uses its whole
+  share that day. The provider then answers with a quota error and the sync
+  continues the next day.
+- **Dropping the table** loses only the stored text. Do it in a new migration
+  after the feature is abandoned.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

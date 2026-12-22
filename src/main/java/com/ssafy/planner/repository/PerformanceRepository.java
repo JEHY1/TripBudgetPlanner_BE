@@ -9,6 +9,8 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -106,6 +108,16 @@ public class PerformanceRepository {
     public Optional<PerformanceRecord> find(long id) {
         return jdbcTemplate.query("SELECT " + COLUMNS + " FROM performances WHERE id = ?", MAPPER, id)
                 .stream().findFirst();
+    }
+
+    public List<PerformanceRecord> findAll(Collection<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbcTemplate.query(
+                "SELECT " + COLUMNS + " FROM performances WHERE id IN ("
+                        + String.join(", ", Collections.nCopies(ids.size(), "?")) + ")",
+                MAPPER, ids.toArray());
     }
 
     /** 담는 동안 정리 작업이 지우지 못하게 잠근다. */

@@ -24,6 +24,12 @@ public interface TourApiClient {
     String fetchOverview(String contentId, Duration timeout);
 
     /**
+     * 요금 안내 원문. 관광지(12)는 반복정보(`detailInfo2`)의 입장료, 관람료, 시설이용료 항목이고,
+     * 문화시설(14)과 축제(15)는 소개정보(`detailIntro2`)의 이용요금이다. 없으면 빈 목록.
+     */
+    List<TourApiFee> fetchFees(String contentId, String contentTypeId, Duration timeout);
+
+    /**
      * @param contentTypeId 관광타입. null이면 모든 유형
      * @param modifiedDate 수정일(yyyyMMdd). null이면 수정일 조건 없음
      * @param showflag "1"이면 표출 콘텐츠만, null이면 표출·비표출 모두
@@ -42,6 +48,10 @@ public interface TourApiClient {
                 String contentTypeId, String modifiedDate, String showflag, String arrange, int pageNo, int numOfRows) {
             this(contentTypeId, modifiedDate, showflag, arrange, pageNo, numOfRows, null);
         }
+    }
+
+    /** @param name 항목 이름. 이용요금 필드에서 온 글이면 null */
+    record TourApiFee(String name, String text) {
     }
 
     record TourApiRegion(String code, String name) {

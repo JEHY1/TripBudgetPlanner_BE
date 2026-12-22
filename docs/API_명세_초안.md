@@ -204,6 +204,15 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 상세 계약은 openapi `Performances`, 동작은 `contract-alignment.md` 11.23(결정 D46)이 기준이다.
 
+### 4.4 담은 장소의 입장료
+
+| Method | Path | 인증 | 목적 |
+|---|---|---|---|
+| GET | `/trips/{tripId}/place-fees?from=&to=` | 필요 | 담은 장소를 비용이 적은 순서로 보기 |
+| GET | `/attractions/{attractionId}/fee` | 필요 | 한 곳의 요금 안내 |
+
+상세 계약은 openapi `PlaceFees`, 동작은 `contract-alignment.md` 11.24(결정 D47)가 기준이다. 금액 저장은 `PUT /trips/{tripId}/places/{tripPlaceId}/budget`을 쓴다.
+
 ## 5. 소비 및 리포트
 
 | Method | Path | 목적 |
