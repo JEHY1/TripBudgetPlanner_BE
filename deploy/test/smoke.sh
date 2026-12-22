@@ -33,6 +33,8 @@ fail() {
     echo "  실패: $*" >&2
     cat "$work/refused" deploy/.deploy.log >&2 2>/dev/null || true
     deploy/dc.sh --profile mysql ps -a >&2 || true
+    echo "80, 443 포트를 쓰는 프로세스:" >&2
+    sudo ss -Htlnp '( sport = :80 or sport = :443 )' >&2 || true
     cat "$slice/memory.events" "$work/memory.json" >&2 2>/dev/null || true
     deploy/dc.sh logs --tail 80 >&2 || true
     exit 1
@@ -197,6 +199,13 @@ chmod 600 deploy/.env
 deploy/dc.sh config --quiet
 expect "기본으로 켜지는 서비스" "$(deploy/dc.sh config --services | sort | xargs)" "backend web"
 
+# 일부 GitHub 러너는 127.0.0.2:443에 자기 프록시(outbound-proxy)를 띄워 두어 0.0.0.0:443을 열 수 없다.
+# 운영 설정이 여는 주소를 먼저 확인하고, 이 CI 체크아웃의 사본에서만 겹치지 않는 127.0.0.1:443을 연다
+expect "운영 설정의 공개 포트" "$(deploy/dc.sh config --format json \
+    | jq -r '.services.web.ports[] | "\(.host_ip):\(.published)->\(.target)/\(.protocol)"' | sort | xargs)" \
+    "0.0.0.0:443->443/tcp 0.0.0.0:80->80/tcp"
+sed -i 's|"0\.0\.0\.0:443:443"|"127.0.0.1:443:443"|' deploy/compose.yaml
+
 expect "백엔드 메모리 상한" "$(deploy/dc.sh config --format json | jq -r .services.backend.mem_limit)" \
     "$([[ $size == small ]] && echo 1048576000 || echo 3221225472)"
 sed 's/^SERVER_SIZE=.*//; $aSERVER_SIZE=tiny' deploy/.env >"$work/tiny.env"
@@ -228,7 +237,7 @@ expect "Flyway 밖에서 만든 AI 테이블" "$(sql tripbudgetplanner -e "SHOW 
 section "격리"
 expect "백엔드 공개 포트" "$(docker port tripbudgetplanner-backend-1 | wc -l)" 0
 expect "MySQL 공개 포트" "$(docker port tripbudgetplanner-mysql-1 | wc -l)" 0
-expect "Caddy 공개 포트" "$(docker port tripbudgetplanner-web-1 | sort | xargs)" "443/tcp -> 0.0.0.0:443 80/tcp -> 0.0.0.0:80"
+expect "Caddy 공개 포트" "$(docker port tripbudgetplanner-web-1 | sort | xargs)" "443/tcp -> 127.0.0.1:443 80/tcp -> 0.0.0.0:80"
 expect "백엔드 실행 사용자" "$(docker exec tripbudgetplanner-backend-1 id -u)" 10001
 docker exec tripbudgetplanner-backend-1 java -XX:+PrintFlagsFinal -version 2>/dev/null | grep -E ' (MaxHeapSize|UseG1GC) '
 docker exec tripbudgetplanner-backend-1 env | grep -E 'BACKUP_|MYSQL_ROOT' && fail "백엔드에 필요 없는 비밀값이 들어감"
