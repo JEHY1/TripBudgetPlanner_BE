@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -270,11 +271,91 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
         storage.delete(ownersKey);
     }
 
-    /** 만든 사람이 탈퇴하면 그 여행의 멤버 행(영수증, 알림, 대화, 멤버, 초대)까지 FK 오류 없이 지워진다. */
+    /**
+     * 만든 사람이 탈퇴하면 멤버가 있는 여행은 가장 먼저 참여한 멤버에게 넘어간다(결정 D48). 지출, 장소, 예산, 리포트는 남고
+     * 탈퇴한 사람의 개인 자료(영수증, 알림, 대화)와 대기 중 초대만 정리된다. 넘겨받은 사람은 알림을 받는다.
+     */
     @Test
-    void ownerWithdrawalRemovesMembersRowsOfOwnTrips() throws Exception {
+    void ownerWithdrawalHandsSharedTripToEarliestMember() throws Exception {
+        long sharedTrip = insertTrip(userId, today(), today());
+        long later = insertUser();
+        jdbcTemplate.update("INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, 'EDITOR', ?)",
+                sharedTrip, later, Timestamp.from(Instant.now().plusSeconds(60)));
+        insertMember(sharedTrip, otherUserId);
+        long place = insertPlace(sharedTrip, "kept-" + UUID.randomUUID(), 1_000L);
+        long mine = insertExpense(sharedTrip, place, "food", 1000, today());
+        long theirs = insertExpense(sharedTrip, null, "food", 2000, today());
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                userId, mine);
+        jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
+                otherUserId, theirs);
+        jdbcTemplate.update("INSERT INTO trip_common_budgets (trip_id, cost_type, planned_cost, updated_at)"
+                + " VALUES (?, 'lodging', 5000, NOW(3))", sharedTrip);
+        assertTrue(dailyReportService.generateFor(sharedTrip, today()));
+        String ownersKey = insertReceipt(userId, sharedTrip, mine, null);
+        String membersKey = insertReceipt(otherUserId, sharedTrip, null, null);
+        jdbcTemplate.update("INSERT INTO chat_conversations (user_id, trip_id, title, created_at, last_message_at)"
+                + " VALUES (?, ?, 'it', NOW(3), NOW(3)), (?, ?, 'it', NOW(3), NOW(3))",
+                userId, sharedTrip, otherUserId, sharedTrip);
+        insertInvitation(sharedTrip, userId, insertUser());
+        long versionBefore = tripVersion(sharedTrip);
+
+        withdraw(bearer, PASSWORD).andExpect(status().isNoContent());
+
+        assertEquals(otherUserId, jdbcTemplate.queryForObject(
+                "SELECT user_id FROM trips WHERE id = ? AND deleted_at IS NULL", Long.class, sharedTrip));
+        assertTrue(tripVersion(sharedTrip) > versionBefore);
+        assertEquals(List.of(later), jdbcTemplate.queryForList(
+                "SELECT user_id FROM trip_members WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(1L, count("trip_places", sharedTrip));
+        assertEquals(1L, count("trip_common_budgets", sharedTrip));
+        assertEquals(1L, count("reports", sharedTrip));
+        assertEquals(2L, count("expenses", sharedTrip));
+        assertEquals(Map.of("recorded_by_user_id", Optional.empty(), "recorded_by_tracked", true),
+                recorder(mine), "the withdrawn recorder shows as WITHDRAWN");
+        assertEquals(List.of(membersKey), jdbcTemplate.queryForList(
+                "SELECT storage_key FROM receipts WHERE trip_id = ?", String.class, sharedTrip));
+        assertEquals(List.of(otherUserId), jdbcTemplate.queryForList(
+                "SELECT user_id FROM chat_conversations WHERE trip_id = ?", Long.class, sharedTrip));
+        assertEquals(List.of("CANCELLED"), jdbcTemplate.queryForList(
+                "SELECT status FROM trip_invitations WHERE trip_id = ?", String.class, sharedTrip));
+        assertEquals(List.of("DAILY_REPORT", "TRIP_OWNERSHIP_TRANSFERRED"), jdbcTemplate.queryForList(
+                "SELECT type FROM notifications WHERE trip_id = ? AND user_id = ? ORDER BY CAST(type AS CHAR)",
+                String.class, sharedTrip, otherUserId));
+        assertEquals(List.of("DAILY_REPORT"), jdbcTemplate.queryForList(
+                "SELECT type FROM notifications WHERE trip_id = ? AND user_id = ?", String.class, sharedTrip, later));
+
+        mockMvc.perform(get("/api/v1/trips/" + sharedTrip).header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.myRole").value("OWNER"))
+                .andExpect(jsonPath("$.memberCount").value(2));
+        mockMvc.perform(get("/api/v1/trips/" + sharedTrip + "/expenses/" + mine)
+                        .header(HttpHeaders.AUTHORIZATION, otherBearer))
+                .andExpect(jsonPath("$.recordedBy.state").value("WITHDRAWN"))
+                .andExpect(jsonPath("$.receiptId").isEmpty());
+        retentionService.purgeQueuedImages();
+        assertTrue(storage.read(ownersKey).isEmpty());
+        assertTrue(storage.read(membersKey).isPresent());
+        storage.delete(membersKey);
+    }
+
+    private long count(String table, long tripId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE trip_id = ?", Long.class, tripId);
+    }
+
+    private Map<String, Object> recorder(long expenseId) {
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT recorded_by_user_id, recorded_by_tracked FROM expenses WHERE id = ?", expenseId);
+        return Map.of("recorded_by_user_id", Optional.ofNullable(row.get("recorded_by_user_id")),
+                "recorded_by_tracked", row.get("recorded_by_tracked"));
+    }
+
+    /** 삭제한 여행은 넘기지 않는다. 그 여행의 멤버 행(영수증, 알림, 대화, 멤버, 초대)까지 FK 오류 없이 지워진다. */
+    @Test
+    void ownerWithdrawalRemovesMembersRowsOfOwnDeletedTrips() throws Exception {
         long ownTrip = insertTrip(userId, today(), today());
         insertMember(ownTrip, otherUserId);
+        jdbcTemplate.update("UPDATE trips SET deleted_at = NOW(3) WHERE id = ?", ownTrip);
         long expenseId = insertExpense(ownTrip, null, "food", 1000, today());
         jdbcTemplate.update("UPDATE expenses SET recorded_by_user_id = ?, recorded_by_tracked = TRUE WHERE id = ?",
                 otherUserId, expenseId);
@@ -749,12 +830,13 @@ class AccountWithdrawalIntegrationTest extends ApiIntegrationTestSupport {
                 jdbcTemplate.update("UPDATE trips SET deleted_at = ? WHERE id = ?", now, tripId);
             }
         }
-        // 함께 쓰는 여행(결정 D48): 내 여행의 멤버와 초대, 남의 여행에서 나의 멤버 자격과 받은 초대
+        // 함께 쓰는 여행(결정 D48): 내 여행의 멤버와 초대, 남의 여행에서 나의 멤버 자격과 받은 초대.
+        // 살아 있는 여행에 멤버가 있으면 탈퇴 때 넘어가므로(ownerWithdrawalHandsSharedTripToEarliestMember) 삭제한 여행에 둔다.
         long friend = insertUser();
         long friendTrip = insertTrip(friend, today(), today());
-        insertMember(trips.get(0), friend);
+        insertMember(trips.get(1), friend);
         insertMember(friendTrip, id);
-        insertInvitation(trips.get(0), id, friend);
+        insertInvitation(trips.get(1), id, friend);
         insertInvitation(friendTrip, friend, id);
         jdbcTemplate.update("INSERT INTO notification_preferences (user_id, updated_at) VALUES (?, ?)", id, now);
         jdbcTemplate.update(

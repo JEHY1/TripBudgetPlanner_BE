@@ -235,6 +235,10 @@ public class WebPushDispatcher {
         message.put("reportId", target.reportId() == null ? null : Long.toString(target.reportId()));
         message.put("title", target.title());
         message.put("body", target.body());
+        // 초대받은 사람은 아직 멤버가 아니라 여행으로 열 수 없다. 초대 카드로 바로 열게 초대 ID를 준다(결정 D48).
+        if ("TRIP_INVITATION".equals(target.type())) {
+            message.put("invitationId", target.invitationId());
+        }
         try {
             return objectMapper.writeValueAsBytes(message);
         } catch (JacksonException exception) {

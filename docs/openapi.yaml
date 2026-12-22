@@ -1140,6 +1140,258 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/invitee-lookup:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    post:
+      tags: [TripSharing]
+      summary: Check a login ID before inviting (owner only)
+      description: |
+        Exact login ID match with the same normalization as login; no partial or
+        nickname search. Returns the nickname only. 404 `USER_NOT_FOUND` does not
+        tell missing and withdrawn accounts apart. Limited to 20 per 10 minutes
+        and 100 per day per user, misses included (429 `RATE_LIMITED` with
+        `Retry-After`). 403 for members, 404 for non-members, 503 while off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteeLoginIdRequest' }
+      responses:
+        '200':
+          description: The account and whether it can be invited
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InviteeLookup' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/invitations:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    get:
+      tags: [TripSharing]
+      summary: Pending invitations of a trip (owner only)
+      description: App and link invitations still waiting. Links have no `token` and `invitee` null. Works while off.
+      responses:
+        '200':
+          description: Pending invitations, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [TripSharing]
+      summary: Invite a signed-up user by login ID (owner only)
+      description: |
+        The invitee gets a `TRIP_INVITATION` notification (always in-app; web
+        push when they enabled it). Expires after `invitationValidDays`. The
+        owner, members and pending invitations together may not exceed
+        `maxMembers` (409 `TRIP_MEMBER_LIMIT`). 400 `CANNOT_INVITE_SELF`,
+        404 `USER_NOT_FOUND`, 409 `ALREADY_MEMBER`, 409
+        `INVITATION_ALREADY_PENDING` with the `invitationId` extension. App
+        invitations and links together are limited to 30 per day per user (429).
+        Every processed request counts, 4xx results included; a replay with
+        the same `Idempotency-Key` returns the stored response and does not
+        count again. 429 is not stored for the key, so the same key can be
+        sent again after `Retry-After`. A request that ends in 5xx is neither
+        counted nor stored; send it again with the same key. Lock conflicts
+        inside the server are retried from the start up to three times.
+        The same `Idempotency-Key` replays the stored response.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteeLoginIdRequest' }
+      responses:
+        '201':
+          description: Invitation sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invitation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/invitations/{invitationId}:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+      - { $ref: '#/components/parameters/InvitationId' }
+    delete:
+      tags: [TripSharing]
+      summary: Cancel an invitation (owner only)
+      description: |
+        204 also when it was already cancelled or expired. 409
+        `INVITATION_NOT_PENDING` when it was accepted or declined. Works while off.
+      responses:
+        '204': { description: Cancelled }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/invitation-links:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    post:
+      tags: [TripSharing]
+      summary: Create a single-use invitation link (owner only)
+      description: |
+        The response is the only place the `token` appears (a replay with the
+        same `Idempotency-Key` returns it again from the encrypted store). The
+        server keeps only its SHA-256 hash. Build the link as
+        `${origin}/invite#t=${token}` so the token stays out of server logs and
+        `Referer`. One person can use a link. Same member limit and daily limit
+        as app invitations.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '201':
+          description: Link created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invitation' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /invitations/received:
+    get:
+      tags: [TripSharing]
+      summary: App invitations waiting for me
+      description: Pending and unexpired app invitations to live trips, newest first. No amounts or spending. Works while off.
+      responses:
+        '200':
+          description: Received invitations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceivedInvitationList' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /invitations/{invitationId}:
+    parameters:
+      - { $ref: '#/components/parameters/InvitationId' }
+    get:
+      tags: [TripSharing]
+      summary: One app invitation sent to me, in any state
+      description: |
+        For opening a `TRIP_INVITATION` notification. 404 when it is not my app
+        invitation. A deleted trip shows `CANCELLED` with `trip` null; a
+        withdrawn inviter shows `inviter.nickname` null. Works while off.
+      responses:
+        '200':
+          description: The invitation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceivedInvitation' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /invitations/{invitationId}/accept:
+    parameters:
+      - { $ref: '#/components/parameters/InvitationId' }
+    post:
+      tags: [TripSharing]
+      summary: Accept an app invitation
+      description: |
+        Joins as `EDITOR`. 200 `alreadyMember: true` when already in the trip.
+        410 `INVITATION_EXPIRED`, 410 `INVITATION_CANCELLED` (also for a deleted
+        trip), 409 `INVITATION_NOT_PENDING` (declined, or accepted and later left
+        or removed), 409 `TRIP_MEMBER_LIMIT`, 404 when not mine, 503 while off.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200':
+          description: Joined (or already a member)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationAccept' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /invitations/{invitationId}/decline:
+    parameters:
+      - { $ref: '#/components/parameters/InvitationId' }
+    post:
+      tags: [TripSharing]
+      summary: Decline an app invitation
+      description: |
+        204 also when already declined, cancelled or expired. 409
+        `INVITATION_NOT_PENDING` when already accepted. Works while off.
+      responses:
+        '204': { description: Declined }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /invitation-links/preview:
+    post:
+      tags: [TripSharing]
+      summary: What a link invites to (no sign-in)
+      description: |
+        Trip name and dates and the inviter's nickname, only while `PENDING`;
+        otherwise `trip` and `inviter` are null. No amounts, spending or
+        members. 404 `INVITATION_NOT_FOUND` for an unknown token. Limited to 30
+        per 10 minutes per client address (429). Like login, no Origin check.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationTokenRequest' }
+      responses:
+        '200':
+          description: Link state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkPreview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /invitation-links/accept:
+    post:
+      tags: [TripSharing]
+      summary: Join a trip with a link
+      description: |
+        Joins as `EDITOR` and uses up the link. When the owner or a current
+        member opens it (including the person who used it), 200
+        `alreadyMember: true` and the link stays as it was. Someone who used it
+        and then left or was removed gets 409 `INVITATION_ALREADY_USED`, as does
+        anyone else after it was used. When two people accept at once only one
+        joins. 404 `INVITATION_NOT_FOUND`, 410 `INVITATION_EXPIRED`, 410
+        `INVITATION_CANCELLED`, 409 `TRIP_MEMBER_LIMIT`, 429 (30 per 10 minutes
+        per user), 503 while off.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationTokenRequest' }
+      responses:
+        '200':
+          description: Joined (or already a member)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationAccept' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -1994,6 +2246,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
     ReceiptId:
       name: receiptId
       in: path
@@ -2092,6 +2349,10 @@ components:
           allOf:
             - { $ref: '#/components/schemas/Id' }
           description: Present only with 409 `IDEMPOTENCY_RESULT_EXPIRED`.
+        invitationId:
+          allOf:
+            - { $ref: '#/components/schemas/Id' }
+          description: Present only with 409 `INVITATION_ALREADY_PENDING` (the pending invitation).
         resourceLocation:
           type: string
           format: uri-reference
@@ -2201,6 +2462,117 @@ components:
         pendingInvitationCount:
           anyOf:
             - { type: integer, minimum: 0 }
+            - { type: 'null' }
+    InviteeLoginIdRequest:
+      type: object
+      required: [loginId]
+      properties:
+        loginId: { type: string, minLength: 1, maxLength: 100 }
+    InviteeLookup:
+      type: object
+      required: [loginId, nickname, status]
+      properties:
+        loginId: { type: string }
+        nickname: { type: string }
+        status:
+          type: string
+          enum: [INVITABLE, ALREADY_MEMBER, ALREADY_INVITED, SELF]
+          description: '`ALREADY_INVITED`: a pending app invitation exists.'
+    InvitationStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, DECLINED, CANCELLED, EXPIRED]
+    Invitation:
+      type: object
+      required: [id, channel, status, invitee, createdAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        channel: { type: string, enum: [USER, LINK] }
+        status: { $ref: '#/components/schemas/InvitationStatus' }
+        invitee:
+          description: null for links.
+          anyOf:
+            - type: object
+              required: [nickname, loginIdMasked]
+              properties:
+                nickname: { type: string }
+                loginIdMasked: { type: string }
+            - { type: 'null' }
+        token:
+          type: string
+          description: Only in the response of `POST /trips/{tripId}/invitation-links` (43 base64url characters).
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+    InvitationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Invitation' }
+    InvitationTripSummary:
+      type: object
+      required: [name, startDate, endDate]
+      properties:
+        name: { type: string }
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+    InvitationInviter:
+      type: object
+      required: [nickname]
+      properties:
+        nickname:
+          description: null when the inviter withdrew.
+          anyOf:
+            - { type: string }
+            - { type: 'null' }
+    ReceivedInvitation:
+      type: object
+      required: [id, status, expiresAt, trip, inviter]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        status: { $ref: '#/components/schemas/InvitationStatus' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        trip:
+          description: null when the trip was deleted.
+          anyOf:
+            - { $ref: '#/components/schemas/InvitationTripSummary' }
+            - { type: 'null' }
+        inviter: { $ref: '#/components/schemas/InvitationInviter' }
+    ReceivedInvitationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReceivedInvitation' }
+    InvitationAccept:
+      type: object
+      required: [tripId, alreadyMember, trip]
+      properties:
+        tripId: { $ref: '#/components/schemas/Id' }
+        alreadyMember: { type: boolean }
+        trip: { $ref: '#/components/schemas/Trip' }
+    InvitationTokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 100 }
+    LinkPreview:
+      type: object
+      required: [status, expiresAt, trip, inviter]
+      properties:
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, CANCELLED, EXPIRED]
+          description: '`ACCEPTED`: someone already used the link.'
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        trip:
+          anyOf:
+            - { $ref: '#/components/schemas/InvitationTripSummary' }
+            - { type: 'null' }
+        inviter:
+          anyOf:
+            - { $ref: '#/components/schemas/InvitationInviter' }
             - { type: 'null' }
     Trip:
       type: object
@@ -2943,8 +3315,17 @@ components:
             - { type: 'null' }
     NotificationType:
       type: string
-      enum: [DAILY_REPORT, BUDGET_80_PERCENT, BUDGET_EXCEEDED, DAILY_TARGET_EXCEEDED]
+      enum: [DAILY_REPORT, BUDGET_80_PERCENT, BUDGET_EXCEEDED, DAILY_TARGET_EXCEEDED, TRIP_INVITATION,
+             TRIP_OWNERSHIP_TRANSFERRED]
       description: |
+        Clients show unknown types with the server's `title` and `body`.
+        `TRIP_INVITATION` (decision D48): an app invitation to `tripId`; payload
+        `{invitationId, tripName, startDate, endDate, inviterNickname}`, no
+        amounts. The invitee is not a member yet, so open
+        `GET /invitations/{invitationId}`. Not affected by notification
+        preferences in-app; web push follows `webPushEnabled`.
+        `TRIP_OWNERSHIP_TRANSFERRED`: the owner withdrew and the receiver now
+        owns `tripId`; payload `{tripName}`.
         `DAILY_REPORT` is created by the 23:00 Asia/Seoul daily report. The
         other three are created asynchronously right after the change that
         crosses the threshold is committed, so they may appear in
@@ -2984,7 +3365,8 @@ components:
         dedupeKey:
           type: string
           description: |
-            Daily report: trip:{tripId}:daily-report:{date}; budget warning:
+            Trip invitation: trip-invitation:{invitationId}; ownership:
+            trip:{tripId}:owner:{userId}. Daily report: trip:{tripId}:daily-report:{date}; budget warning:
             trip:{tripId}:budget:v{budgetVersion}:threshold:{80|100};
             daily target: trip:{tripId}:daily-target:{date}. Unique per user,
             not globally (decision D48): two members of a trip can each have a
@@ -3081,6 +3463,9 @@ components:
           $ref: '#/components/schemas/NullableId'
         title: { type: string }
         body: { type: string }
+        invitationId:
+          description: Only for `TRIP_INVITATION` (decision D48); other types do not have the field.
+          $ref: '#/components/schemas/Id'
     ChatStatus:
       type: object
       required: [available, unavailableReason, weatherAvailable, maxMessageLength, retentionDays, usage, quickQuestions]

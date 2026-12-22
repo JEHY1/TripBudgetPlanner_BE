@@ -85,6 +85,8 @@ public class AuthSecurityConfiguration {
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
+                                // 초대 링크 미리보기는 가입 전에도 연다(결정 D48). IP마다 횟수를 센다.
+                                "/api/v1/invitation-links/preview",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html")
