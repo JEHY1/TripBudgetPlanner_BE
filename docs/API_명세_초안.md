@@ -183,6 +183,17 @@ Refresh token 원문은 JSON 본문·로그·DB에 넣지 않는다. 서버에�
 
 상세 계약은 openapi `Chat`, 동작은 `contract-alignment.md` 11.20(결정 D42)과 11.21(결정 D43)이 기준이다.
 
+### 4.2 교통수단별 기준 운임
+
+| Method | Path | 인증 | 목적 |
+|---|---|---|---|
+| GET | `/price-sources` | 필요 | 수단별 조회 가능 여부와 공식 예매처 링크 |
+| GET | `/transport-nodes?mode=&keyword=` | 필요 | 터미널과 역 찾기 |
+| GET | `/transport-fares?originId=&destinationId=&date=` | 필요 | 한 수단, 한 방향, 하루의 공식 기준 운임 |
+| POST | `/trips/{tripId}/budget/transport-additions` | 필요 | 확인한 교통비를 예산에 더하기(`Idempotency-Key`, `If-Match` 필수) |
+
+상세 계약은 openapi `Transport`, 동작은 `contract-alignment.md` 11.22(결정 D44, D45)가 기준이다.
+
 ## 5. 소비 및 리포트
 
 | Method | Path | 목적 |

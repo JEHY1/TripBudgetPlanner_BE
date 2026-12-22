@@ -129,6 +129,8 @@ public class AccountWithdrawalService {
         // 로그인은 한도 행을 잡은 채 세션을 넣는다. 같은 순서로 잡아, 먼저 시작한 로그인의 세션까지 지운다.
         loginRateLimiter.forgetLogin(loginIdKey);
         loginRateLimiter.forget(IdempotencyOperationService.RATE_LIMIT_SCOPE, Long.toString(userId));
+        loginRateLimiter.forget(TransportCaller.REQUEST_SCOPE, Long.toString(userId));
+        loginRateLimiter.forget(TransportCaller.CALL_SCOPE, Long.toString(userId));
         Optional<String> passwordHash = withdrawalRepository.lockUser(userId);
         if (passwordHash.isEmpty()) {
             return Result.ALREADY_GONE;

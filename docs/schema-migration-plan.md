@@ -137,6 +137,21 @@ has stopped the old container and taken a backup.
 - **Later cleanup**: when `chat_merge_conversations` is empty (about 30 days
   after V15), drop both merge tables in a new migration.
 
+### V16: transport reference fares (decisions D44, D45)
+
+V16 only adds `transport_nodes` and `transport_fare_cache`. It changes no
+existing table or row, and both tables hold public provider data only.
+
+- **Feature rollback**: set `TRANSPORT_FARE_ENABLED=false` (the default) and
+  restart the backend. Lookups return 503; booking links and adding a transport
+  cost to the budget keep working.
+- **Application rollback**: deploy the previous image and keep the schema. The
+  previous image does not read the new tables. Amounts already added stay in
+  the transport row of `trip_common_budgets` as ordinary planned cost.
+- **Do not drop the tables** during a rollback. If the feature is abandoned,
+  drop `transport_fare_cache` first and then `transport_nodes` in a new
+  migration.
+
 ## Deferred framework schema ownership
 
 Spring Security and JJWT dependencies are commented out; Spring Batch is not

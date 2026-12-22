@@ -7,7 +7,7 @@ info:
     (including account withdrawal),
     region, trip (including soft delete), trip-place, attraction read, budget,
     expense, report, receipt, notification, web push subscription, travel
-    assistant chat (decision D42), and idempotency lookup operations are implemented. Admin batch APIs are out of
+    assistant chat (decision D42), transport fare comparison (decision D44), and idempotency lookup operations are implemented. Admin batch APIs are out of
     MVP scope (decision D13): TourAPI synchronization runs only as the 02:00
     Asia/Seoul scheduler. Alignment decisions are recorded in
     `docs/contract-alignment.md`.
@@ -66,6 +66,7 @@ tags:
   - name: Notifications
   - name: Idempotency
   - name: Chat
+  - name: Transport
 paths:
   /auth/register:
     post:
@@ -532,6 +533,51 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /trips/{tripId}/budget/transport-additions:
+    parameters:
+      - { $ref: '#/components/parameters/TripId' }
+    post:
+      tags: [Transport]
+      summary: Add confirmed legs to the trip's planned transport cost
+      description: |
+        Adds the sum of `items[].amount` to the current `transport` common cost
+        (null counts as 0). Send one item per leg, already multiplied by the
+        head count. `source` keeps official standard fares apart from amounts
+        the user typed; `FLIGHT` accepts `MANUAL` only. The response repeats the
+        items next to the new budget. The budget itself keeps one transport
+        total, so the split is not available from `GET /budget` later.
+
+        The body, then `If-Match` (missing 428, malformed 400
+        `INVALID_IF_MATCH`), then the key format are checked first and are not
+        stored under the key. Later results (404, 409 `TRIP_COMPLETED`, 412) are
+        stored, so use a new key after a definite failure and the same key only
+        when no response arrived.
+        A replay returns the first response with `Idempotency-Replayed: true`;
+        reload the budget then, because it may have changed since.
+        Works even when fare lookup is off.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransportAddition' }
+      responses:
+        '200':
+          description: Added
+          headers:
+            ETag: { schema: { type: string } }
+            Idempotency-Replayed: { schema: { type: string, const: 'true' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransportAdditionResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/places:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -784,6 +830,80 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/AttractionType' }
+  /price-sources:
+    get:
+      tags: [Transport]
+      summary: Which transport modes can be compared
+      description: |
+        Always lists every mode, so a mode that cannot be compared is shown as
+        such instead of disappearing. Never calls the external provider.
+      responses:
+        '200':
+          description: Status per mode
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceSources' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /transport-nodes:
+    get:
+      tags: [Transport]
+      summary: Search terminals and stations
+      description: |
+        At most 30 rows whose name or city contains `keyword`; exact names
+        first, then names that start with it. Express bus terminals that share a
+        name are one row. The intercity bus provider has no Seoul terminals.
+      parameters:
+        - { name: mode, in: query, required: true, schema: { $ref: '#/components/schemas/TransportMode' } }
+        - { name: keyword, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 50 } }
+      responses:
+        '200':
+          description: Matching nodes, empty when none match
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 30
+                items: { $ref: '#/components/schemas/TransportNode' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /transport-fares:
+    get:
+      tags: [Transport]
+      summary: Standard adult fares of one mode, one direction, one day
+      description: |
+        The mode comes from the two nodes. Call once per mode and direction and
+        merge on screen; one mode failing does not affect the others.
+
+        Fares are official standard fares, not sale prices. When `date` is
+        further ahead than the provider publishes, today's fares are returned
+        with `state: REFERENCE` and no departures. Never present those as the
+        fares of `requestedDate`.
+
+        Errors: 400 `VALIDATION_ERROR` (past date, more than 365 days ahead,
+        different modes, same place) or `INVALID_ID`; 404 `RESOURCE_NOT_FOUND`;
+        429 `RATE_LIMITED` (60 requests a minute per user, with `Retry-After`)
+        or `PRICE_SOURCE_LIMIT_EXCEEDED` (daily external quota used up); 502
+        `PRICE_SOURCE_ERROR`; 503 `PRICE_SOURCE_UNAVAILABLE` (turned off or no
+        key). The last three are returned only when there is nothing saved to
+        show. Offer manual entry for them.
+      parameters:
+        - { name: originId, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: destinationId, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: date, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+      responses:
+        '200':
+          description: Fares, cheapest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransportFares' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /trips/{tripId}/expenses:
     parameters:
       - { $ref: '#/components/parameters/TripId' }
@@ -1662,7 +1782,7 @@ components:
       required: true
       description: |
         Required only for trip creation, trip-place addition, expense creation,
-        receipt upload, OCR retry, receipt confirmation, and chat messages. Reuse the same
+        receipt upload, OCR retry, receipt confirmation, chat messages, and transport cost additions. Reuse the same
         lowercase UUID v4 only for retries of the same user intent and identical
         request; never resend changed data with the same key.
       schema:
@@ -1913,6 +2033,145 @@ components:
             transport: { $ref: '#/components/schemas/NullableAmount' }
             lodging: { $ref: '#/components/schemas/NullableAmount' }
             etc: { $ref: '#/components/schemas/NullableAmount' }
+    TransportAddition:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { $ref: '#/components/schemas/TransportAdditionItem' }
+    TransportAdditionItem:
+      type: object
+      additionalProperties: false
+      required: [mode, source, amount]
+      properties:
+        mode: { $ref: '#/components/schemas/TransportMode' }
+        source:
+          type: string
+          enum: [STANDARD_FARE, MANUAL]
+          description: |
+            `STANDARD_FARE`: an unchanged `adultFare` from `/transport-fares`
+            times the head count, including `REFERENCE` fares. `MANUAL`: typed or
+            edited by the user. The server does not check the fare itself.
+        amount: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+    TransportAdditionResult:
+      type: object
+      required: [addedAmount, items, budget]
+      properties:
+        addedAmount: { type: integer, format: int64, minimum: 1 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TransportAdditionItem' }
+        budget: { $ref: '#/components/schemas/BudgetSummary' }
+    TransportMode:
+      type: string
+      enum: [EXPRESS_BUS, INTERCITY_BUS, TRAIN, FLIGHT]
+      description: |
+        `FLIGHT` has booking links and manual entry only (decision D45). Node
+        search answers it with 400 `TRANSPORT_MODE_NOT_SUPPORTED`.
+    PriceSources:
+      type: object
+      required: [transport]
+      properties:
+        transport:
+          type: array
+          description: Every mode, always in the order of `TransportMode`
+          items:
+            type: object
+            required: [mode, status, searchableDays, bookingLinks]
+            properties:
+              mode: { $ref: '#/components/schemas/TransportMode' }
+              status:
+                type: string
+                enum: [AVAILABLE, UNAVAILABLE, LINK_ONLY]
+                description: |
+                  `UNAVAILABLE`: turned off or no service key. `LINK_ONLY`:
+                  the app never shows or ranks fares of this mode; show
+                  `bookingLinks` and manual entry (`FLIGHT`).
+              searchableDays:
+                type: [integer, 'null']
+                description: |
+                  Dates up to this many days from today (Asia/Seoul) have their
+                  own fares; later dates get a reference fare. null unless
+                  `AVAILABLE`.
+              bookingLinks:
+                type: array
+                minItems: 1
+                description: |
+                  Official operator sites without affiliate parameters, present
+                  for every status. Open in a new tab with `rel="noopener noreferrer"`.
+                items:
+                  type: object
+                  required: [name, url]
+                  properties:
+                    name: { type: string }
+                    url: { type: string, format: uri }
+    TransportNode:
+      type: object
+      required: [id, mode, name, cityName]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        mode: { $ref: '#/components/schemas/TransportMode' }
+        name: { type: string }
+        cityName: { type: [string, 'null'] }
+    TransportFares:
+      type: object
+      required: [mode, origin, destination, requestedDate, state, basisDate, freshness, fetchedAt, incomplete, options]
+      properties:
+        mode: { $ref: '#/components/schemas/TransportMode' }
+        origin: { $ref: '#/components/schemas/TransportNode' }
+        destination: { $ref: '#/components/schemas/TransportNode' }
+        requestedDate: { $ref: '#/components/schemas/Date' }
+        state:
+          type: string
+          enum: [FARES, REFERENCE, NO_RESULT]
+          description: |
+            `FARES`: fares of `requestedDate`. `REFERENCE`: fares of `basisDate`,
+            not of `requestedDate`. `NO_RESULT`: the provider returned no trips.
+            That does not prove there is no service.
+        basisDate:
+          allOf: [{ $ref: '#/components/schemas/Date' }]
+          description: The service date that was looked up. Equals `requestedDate` for `FARES`.
+        freshness:
+          type: string
+          enum: [FRESH, SAVED]
+          description: |
+            `SAVED`: the provider could not be reached or the quota was used up,
+            so values up to 14 days old are shown. Show `fetchedAt` with them.
+        fetchedAt: { $ref: '#/components/schemas/Timestamp' }
+        incomplete:
+          type: boolean
+          description: Some terminal codes of this name could not be checked, so trips may be missing.
+        options:
+          type: array
+          description: |
+            One row per grade and fare. Order: fare ascending, unknown fares
+            last, then earliest departure, then grade. Empty for `NO_RESULT`.
+          items: { $ref: '#/components/schemas/TransportFareOption' }
+    TransportFareOption:
+      type: object
+      required: [gradeName, adultFare, departures]
+      properties:
+        gradeName:
+          type: string
+          description: Bus grade or train type. All KTX train types are `KTX`.
+        adultFare:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          description: Standard fare of one adult in won. null when the provider gave none.
+        departures:
+          type: array
+          description: In departure order. Always empty for `REFERENCE`.
+          items:
+            type: object
+            required: [departAt, arriveAt]
+            properties:
+              departAt: { type: string, format: date-time, description: Asia/Seoul offset (+09:00) }
+              arriveAt: { type: [string, 'null'], format: date-time }
     TripPlace:
       type: object
       required: [id, attractionId, name, address, imageUrl, plannedCost, visitedOn, sortOrder, removedAt]
