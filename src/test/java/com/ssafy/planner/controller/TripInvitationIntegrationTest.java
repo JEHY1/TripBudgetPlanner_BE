@@ -48,12 +48,10 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** 앱 초대와 링크 초대(결정 D48). 기능을 켠 상태로 시험한다. userId가 만든 사람, otherUserId가 초대받는 사람이다. */
-@TestPropertySource(properties = "ssafy.trip-sharing.enabled=true")
+/** 앱 초대와 링크 초대(결정 D48). 기본 설정(켜짐)으로 시험한다. userId가 만든 사람, otherUserId가 초대받는 사람이다. */
 @ExtendWith(OutputCaptureExtension.class)
 class TripInvitationIntegrationTest extends ApiIntegrationTestSupport {
     @Autowired
@@ -67,6 +65,16 @@ class TripInvitationIntegrationTest extends ApiIntegrationTestSupport {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    /** 설정을 따로 두지 않은 기본 설정에서 켜져 있다(TRIP_SHARING_ENABLED가 없으면 켜짐). 이 클래스는 기본 설정으로 돈다. */
+    @Test
+    void sharingIsOnByDefault() throws Exception {
+        mockMvc.perform(get("/api/v1/trip-sharing").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.maxMembers").value(8))
+                .andExpect(jsonPath("$.invitationValidDays").value(7));
+    }
 
     @Test
     void lookupFindsExactLoginIdAndShowsOnlyNickname() throws Exception {

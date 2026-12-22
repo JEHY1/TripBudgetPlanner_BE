@@ -1075,8 +1075,8 @@ paths:
       tags: [TripSharing]
       summary: Whether trip sharing can be used now (decision D48)
       description: |
-        `UNAVAILABLE` while the server setting `ssafy.trip-sharing.enabled` is
-        off (code default: off). When off, lookup, invitations, invitation links,
+        `AVAILABLE` by default. `UNAVAILABLE` while the server setting
+        `ssafy.trip-sharing.enabled` is off (`TRIP_SHARING_ENABLED=false`). When off, lookup, invitations, invitation links,
         link preview and accepting return 503 `TRIP_SHARING_UNAVAILABLE`; members,
         leaving, removing, cancelling and declining still work so existing
         members and invitations can be cleaned up. Clients treat 404 (older

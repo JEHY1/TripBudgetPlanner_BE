@@ -469,7 +469,7 @@
 
 | # | 항목 | 결정 | 문서 반영 |
 |---|---|---|---|
-| D48 | 여행 공유 | 여행을 만든 사람이 다른 사용자를 초대해 같은 여행의 장소, 예산, 지출, 영수증을 함께 관리한다. 만든 사람은 계속 `trips.user_id`이고 참여한 사람만 `trip_members`에 둔다. 앱 초대(아이디 정확히 일치로 찾기)와 링크 초대가 있다. 여행 알림은 모든 멤버가 각자 설정대로 받고, 챗봇 대화는 각자 것만 본다. 만든 사람이 탈퇴하면 가장 먼저 참여한 멤버에게 넘긴다. 기본은 꺼짐이고 마지막 PR에서 코드 기본값을 바꿔 켠다. migration `V19`~`V22` | openapi(403 `TRIP_PERMISSION_DENIED`, 알림 `dedupeKey`), 데이터 모델 3.5, 3.8, 3.13, schema-migration-plan |
+| D48 | 여행 공유 | 여행을 만든 사람이 다른 사용자를 초대해 같은 여행의 장소, 예산, 지출, 영수증을 함께 관리한다. 만든 사람은 계속 `trips.user_id`이고 참여한 사람만 `trip_members`에 둔다. 앱 초대(아이디 정확히 일치로 찾기)와 링크 초대가 있다. 여행 알림은 모든 멤버가 각자 설정대로 받고, 챗봇 대화는 각자 것만 본다. 만든 사람이 탈퇴하면 가장 먼저 참여한 멤버에게 넘긴다. 기본은 켜짐이고 `TRIP_SHARING_ENABLED=false`로 끈다(끄면 새로 함께하는 요청만 503). migration `V19`~`V22` | openapi(403 `TRIP_PERMISSION_DENIED`, 알림 `dedupeKey`), 데이터 모델 3.5, 3.8, 3.13, schema-migration-plan |
 
 **권한**
 
@@ -508,7 +508,7 @@
 **되돌리기**
 
 - V19~V22는 표와 컬럼을 더하고 유일 키와 FK를 넓히기만 한다. 기존 행은 고치지 않는다. 이전 이미지는 만든 사람 기준으로 그대로 동작하고, 멤버는 그동안 여행을 보지 못한다(404). 다시 배포할 때 할 일은 없다.
-- 이전 이미지는 멤버가 영수증이나 알림을 남긴 여행의 만든 사람 탈퇴를 처리하지 못한다(FK 오류, 500). 공유를 켜기 전에는 멤버가 없으므로 생기지 않는다. 자세한 내용은 schema-migration-plan "V19~V22".
+- 이전 이미지는 멤버가 영수증이나 알림을 남긴 여행의 만든 사람 탈퇴를 처리하지 못한다(FK 오류, 500). 공유를 켠 뒤 이전 이미지로 되돌리면 생길 수 있다(배포 안내서 11장 "여행 함께 쓰기 끄기"). 자세한 내용은 schema-migration-plan "V19~V22".
 
 ## 12. 문서가 구현보다 앞선 부분 (BE 구현 후속)
 
@@ -653,7 +653,7 @@
 
 **반영 완료**(여행 공유 2단계: 켜짐 확인, 멤버, 알림 수신자, migration 없음)
 
-- `GET /trip-sharing`(설정 `ssafy.trip-sharing.enabled`, 코드 기본값 `false`), `GET /trips/{tripId}/members`, `DELETE /trips/{tripId}/members/me`, `DELETE /trips/{tripId}/members/{userId}`
+- `GET /trip-sharing`(설정 `ssafy.trip-sharing.enabled`, 들어갈 때 코드 기본값 `false`, 켜는 PR에서 `true`), `GET /trips/{tripId}/members`, `DELETE /trips/{tripId}/members/me`, `DELETE /trips/{tripId}/members/{userId}`
 - 응답 필드: `Trip.myRole`·`owner`·`memberCount`, `Expense.recordedBy`, `Receipt.uploadedBy`·`canDelete`. 기능이 꺼져 있어도 항상 들어간다
 - 여행 알림은 만든 사람과 멤버 모두에게 각자 설정과 각자 키로 만든다. 한 사람의 실패는 SQL savepoint로 그 사람 것만 되돌린다(트랜잭션 관리자가 JPA라 중첩 트랜잭션을 쓸 수 없다)
 - 남은 단계: 앱 초대, 링크 초대, 새 알림 종류 둘, 탈퇴 시 넘기기, 횟수 제한(BE-3), 기본값 켜기
@@ -668,6 +668,11 @@
 - 만든 사람이 탈퇴하면 가장 먼저 참여한 멤버에게 넘긴다(데이터 모델 3.8)
 - 기능이 꺼져 있으면 아이디 확인, 초대, 링크 만들기, 미리보기, 수락은 503 `TRIP_SHARING_UNAVAILABLE`. 받은 초대 보기, 거절, 보낸 초대 보기, 취소는 된다
 - 남은 단계: 기본값 켜기
+
+**반영 완료**(여행 공유 켜기, migration 없음)
+
+- `ssafy.trip-sharing.enabled`의 코드 기본값을 `true`로 바꿨다. `TRIP_SHARING_ENABLED=false`로 끈다. 운영 compose는 이 키를 넘기도록 더했다(끌 때만 필요). 끄는 법과 이전 이미지로 되돌릴 때의 제한은 배포 안내서 11장 "여행 함께 쓰기 끄기"
+- API 모양은 바뀌지 않는다. 기본 설정에서 `GET /trip-sharing`이 `AVAILABLE`이 되고 초대와 링크 API가 503 대신 동작한다
 
 ## 13. FE 쪽에 적용할 변경 목록
 
