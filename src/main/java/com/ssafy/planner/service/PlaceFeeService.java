@@ -100,7 +100,7 @@ public class PlaceFeeService {
         LocalDate from = RequestValues.parseDateOrNull(rawFrom);
         LocalDate to = RequestValues.parseDateOrNull(rawTo);
         PerformanceService.requirePeriod(from, to, today);
-        tripAccess.requireOwned(userId, tripId);
+        tripAccess.require(userId, tripId, TripPermission.READ);
         requireEnabled();
         requestLimiter.requireRequestAllowed(userId);
 

@@ -65,6 +65,20 @@ public class TripRepository {
             rs.getString("image_url"),
             rs.getBoolean("is_active"));
 
+    /** 만든 사람이거나 멤버인 여행 하나. 매개변수: 여행 ID, 사용자 ID, 사용자 ID. 멤버 하위 질의는 잠그지 않는다. */
+    private static final String ACCESSIBLE_FROM = """
+            FROM trips t
+            WHERE t.id = ?
+              AND (t.user_id = ? OR EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id AND m.user_id = ?))
+            """;
+
+    private static final String ACCESSIBLE_TRIP = "t.id, t.user_id, t.region_id, t.name, t.start_date, t.end_date, "
+            + "t.budget, t.initial_budget, t.initial_plan_frozen_at, t.completed_at, t.data_version " + ACCESSIBLE_FROM;
+
+    /** 사용자가 만든 사람이거나 멤버인 여행 조건. 매개변수: 사용자 ID, 사용자 ID. */
+    private static final String ACCESSIBLE_BY_USER =
+            "(user_id = ? OR id IN (SELECT trip_id FROM trip_members WHERE user_id = ?))";
+
     private final JdbcTemplate jdbcTemplate;
 
     TripRepository(JdbcTemplate jdbcTemplate) {
@@ -84,27 +98,43 @@ public class TripRepository {
                 regionId));
     }
 
-    public Optional<TripRecord> findTrip(long tripId, long userId) {
+    /**
+     * 사용자가 만든 사람이거나 멤버인 삭제되지 않은 여행(결정 D48). 권한 구분은 호출자({@code TripAccess})가 한다.
+     * 다른 사용자의 여행, 삭제된 여행, 없는 여행은 모두 빈 값이다.
+     */
+    public Optional<TripRecord> findAccessibleTrip(long tripId, long userId) {
         return queryOne(
-                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+                "SELECT " + ACCESSIBLE_TRIP + " AND t.deleted_at IS NULL",
                 TRIP_MAPPER,
                 tripId,
+                userId,
                 userId);
     }
 
-    /** 소프트 삭제 여부와 관계없이 사용자가 소유한(소유했던) 여행인지. 멱등성 조회의 scope 재검증용. */
-    public boolean isOwnedIncludingDeleted(long tripId, long userId) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM trips WHERE id = ? AND user_id = ?", Integer.class, tripId, userId);
-        return count != null && count > 0;
-    }
-
-    public Optional<TripRecord> lockTrip(long tripId, long userId) {
-        return queryOne(
-                "SELECT " + TRIP_COLUMNS + " FROM trips WHERE id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE",
+    /**
+     * {@link #findAccessibleTrip}처럼 찾고 여행 행만 잠근다. 멤버면 잠근 뒤 멤버 행을 공유 잠금으로 다시 읽어, 같은 여행 행을
+     * 먼저 잠그고 멤버를 지우는 작업(나가기, 내보내기)이 커밋된 뒤의 상태를 본다.
+     */
+    public Optional<TripRecord> lockAccessibleTrip(long tripId, long userId) {
+        Optional<TripRecord> trip = queryOne(
+                "SELECT " + ACCESSIBLE_TRIP + " AND t.deleted_at IS NULL FOR UPDATE OF t",
                 TRIP_MAPPER,
                 tripId,
+                userId,
                 userId);
+        if (trip.isEmpty() || trip.get().userId() == userId) {
+            return trip;
+        }
+        boolean member = !jdbcTemplate.queryForList(
+                "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ? FOR SHARE",
+                String.class, tripId, userId).isEmpty();
+        return member ? trip : Optional.empty();
+    }
+
+    /** 소프트 삭제 여부와 관계없이 사용자가 만든 사람이거나 지금 멤버인 여행인지. 멱등성 조회의 scope 재검증용. */
+    public boolean isAccessibleIncludingDeleted(long tripId, long userId) {
+        return !jdbcTemplate.queryForList("SELECT t.id " + ACCESSIBLE_FROM, Long.class, tripId, userId, userId)
+                .isEmpty();
     }
 
     /** Batch용: 소유자와 관계없이 삭제되지 않은 여행 행을 잠근다. */
@@ -162,7 +192,8 @@ public class TripRepository {
     public List<TripRecord> listTrips(long userId, String status, LocalDate today, int page, int size) {
         String statusExpression = statusCaseExpression();
         List<Object> arguments = new ArrayList<>();
-        String where = " WHERE user_id = ? AND deleted_at IS NULL";
+        String where = " WHERE " + ACCESSIBLE_BY_USER + " AND deleted_at IS NULL";
+        arguments.add(userId);
         arguments.add(userId);
         if (status != null) {
             where += " AND " + statusExpression + " = ?";
@@ -178,8 +209,9 @@ public class TripRepository {
     }
 
     public long countTrips(long userId, String status, LocalDate today) {
-        String where = " WHERE user_id = ? AND deleted_at IS NULL";
+        String where = " WHERE " + ACCESSIBLE_BY_USER + " AND deleted_at IS NULL";
         List<Object> arguments = new ArrayList<>();
+        arguments.add(userId);
         arguments.add(userId);
         if (status != null) {
             where += " AND " + statusCaseExpression() + " = ?";
@@ -193,9 +225,9 @@ public class TripRepository {
         return count == null ? 0 : count;
     }
 
+    /** 접근 검사와 행 잠금은 호출자가 끝냈다. 아래 갱신들도 같다. */
     public int updateTrip(
             long tripId,
-            long userId,
             long expectedVersion,
             String name,
             Long regionId,
@@ -207,8 +239,7 @@ public class TripRepository {
                 UPDATE trips
                 SET name = ?, region_id = ?, start_date = ?, end_date = ?,
                     updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND data_version = ? AND completed_at IS NULL
-                  AND deleted_at IS NULL
+                WHERE id = ? AND data_version = ? AND completed_at IS NULL AND deleted_at IS NULL
                 """,
                 name,
                 regionId,
@@ -216,33 +247,30 @@ public class TripRepository {
                 Date.valueOf(endDate),
                 Timestamp.from(now),
                 tripId,
-                userId,
                 expectedVersion);
     }
 
-    public int completeTrip(long tripId, long userId, Instant now) {
+    public int completeTrip(long tripId, Instant now) {
         return jdbcTemplate.update(
                 """
                 UPDATE trips
                 SET completed_at = ?, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND completed_at IS NULL AND deleted_at IS NULL
+                WHERE id = ? AND completed_at IS NULL AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
                 Timestamp.from(now),
-                tripId,
-                userId);
+                tripId);
     }
 
-    public int reopenTrip(long tripId, long userId, Instant now) {
+    public int reopenTrip(long tripId, Instant now) {
         return jdbcTemplate.update(
                 """
                 UPDATE trips
                 SET completed_at = NULL, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL
+                WHERE id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
-                tripId,
-                userId);
+                tripId);
     }
 
     public void freezeInitialPlan(long tripId, Instant frozenAt, Instant updatedAt) {
@@ -296,11 +324,12 @@ public class TripRepository {
         return jdbcTemplate.query(
                 """
                 SELECT id FROM trips
-                WHERE user_id = ? AND start_date <= ? AND initial_plan_frozen_at IS NULL
-                  AND deleted_at IS NULL
+                WHERE (user_id = ? OR id IN (SELECT trip_id FROM trip_members WHERE user_id = ?))
+                  AND start_date <= ? AND initial_plan_frozen_at IS NULL AND deleted_at IS NULL
                 ORDER BY id
                 """,
                 (rs, row) -> rs.getLong("id"),
+                userId,
                 userId,
                 Date.valueOf(today));
     }
@@ -469,28 +498,26 @@ public class TripRepository {
                 tripPlaceId) == 1;
     }
 
-    public int bumpTripVersion(long tripId, long userId, Instant now) {
+    public int bumpTripVersion(long tripId, Instant now) {
         return jdbcTemplate.update(
                 """
                 UPDATE trips SET updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+                WHERE id = ? AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
-                tripId,
-                userId);
+                tripId);
     }
 
-    public int softDeleteTrip(long tripId, long userId, long expectedVersion, Instant now) {
+    public int softDeleteTrip(long tripId, long expectedVersion, Instant now) {
         return jdbcTemplate.update(
                 """
                 UPDATE trips
                 SET deleted_at = ?, updated_at = ?, data_version = data_version + 1
-                WHERE id = ? AND user_id = ? AND data_version = ? AND deleted_at IS NULL
+                WHERE id = ? AND data_version = ? AND deleted_at IS NULL
                 """,
                 Timestamp.from(now),
                 Timestamp.from(now),
                 tripId,
-                userId,
                 expectedVersion);
     }
 

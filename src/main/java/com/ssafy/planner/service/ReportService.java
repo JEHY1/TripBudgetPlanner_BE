@@ -38,14 +38,14 @@ public class ReportService {
     @Transactional
     public ReportSummaryResponse summary(long userId, long tripId, String asOf) {
         LocalDate asOfDate = asOf == null ? tripAccess.today() : requireDate("asOf", asOf);
-        TripRecord trip = tripAccess.read(userId, tripId);
+        TripRecord trip = tripAccess.read(userId, tripId, TripPermission.READ);
         return calculator.summarize(trip, asOfDate);
     }
 
     @Transactional(readOnly = true)
     public ReportResponse daily(long userId, long tripId, String date) {
         LocalDate reportDate = requireDate("date", date);
-        tripAccess.reload(userId, tripId);
+        tripAccess.reload(userId, tripId, TripPermission.READ);
         return repository.findLatest(tripId, "daily", reportDate)
                 .map(this::toResponse)
                 .orElseThrow(ApiException::notFound);
@@ -58,7 +58,7 @@ public class ReportService {
             throw ApiException.validation(List.of(RequestValues.fieldError(
                     "kind", "INVALID_KIND", "리포트 종류는 daily 또는 final이어야 합니다.")));
         }
-        tripAccess.reload(userId, tripId);
+        tripAccess.reload(userId, tripId, TripPermission.READ);
         long total = repository.count(tripId, kind);
         List<ReportResponse> items = repository.list(tripId, kind, page, size).stream()
                 .map(this::toResponse)

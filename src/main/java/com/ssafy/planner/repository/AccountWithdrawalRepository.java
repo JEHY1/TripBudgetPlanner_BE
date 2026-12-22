@@ -11,24 +11,49 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class AccountWithdrawalRepository {
-    /** 외래키의 자식부터. 매개변수는 모두 사용자 ID 하나다. */
+    /**
+     * 외래키의 자식부터. 매개변수는 모두 사용자 ID 하나이며 SQL의 {@code ?}마다 같은 값을 넣는다.
+     * 여행 공유(결정 D48): "내 여행"은 내가 만든 여행(trips.user_id)이다. 내 여행에 딸린 것은 멤버가 만든 행(알림, 영수증, 챗봇
+     * 대화)까지 여행 기준으로 지우고, 남의 여행에 내가 남긴 것은 내 것만 지운다. 남의 여행에 기록한 지출은 남기고
+     * 기록한 사람만 비워 "탈퇴한 사용자"로 보이게 한다(V20). 멤버가 있는 여행을 넘기는 것은 다음 단계에서 이 앞에 넣는다.
+     */
     private static final List<String> DELETES = List.of(
             """
             DELETE d FROM notification_deliveries d
-            JOIN notifications n ON n.id = d.notification_id WHERE n.user_id = ?
+            JOIN notifications n ON n.id = d.notification_id
+            LEFT JOIN trips t ON t.id = n.trip_id
+            WHERE n.user_id = ? OR t.user_id = ?
             """,
             "DELETE FROM push_subscriptions WHERE user_id = ?",
-            "DELETE FROM notifications WHERE user_id = ?",
+            "DELETE n FROM notifications n LEFT JOIN trips t ON t.id = n.trip_id WHERE n.user_id = ? OR t.user_id = ?",
             "DELETE FROM notification_preferences WHERE user_id = ?",
-            "DELETE FROM receipts WHERE user_id = ?",
+            "DELETE r FROM receipts r LEFT JOIN trips t ON t.id = r.trip_id WHERE r.user_id = ? OR t.user_id = ?",
             """
             DELETE s FROM ai_summaries s
             JOIN reports r ON r.id = s.report_id JOIN trips t ON t.id = r.trip_id WHERE t.user_id = ?
             """,
             "DELETE r FROM reports r JOIN trips t ON t.id = r.trip_id WHERE t.user_id = ?",
             "DELETE e FROM expenses e JOIN trips t ON t.id = e.trip_id WHERE t.user_id = ?",
+            "UPDATE expenses SET recorded_by_user_id = NULL WHERE recorded_by_user_id = ?",
             "DELETE b FROM trip_common_budgets b JOIN trips t ON t.id = b.trip_id WHERE t.user_id = ?",
             "DELETE p FROM trip_places p JOIN trips t ON t.id = p.trip_id WHERE t.user_id = ?",
+            "DELETE i FROM trip_invitations i JOIN trips t ON t.id = i.trip_id WHERE t.user_id = ?",
+            "DELETE FROM trip_invitations WHERE invitee_user_id = ? OR pending_invitee_user_id = ?",
+            "UPDATE trip_invitations SET inviter_user_id = NULL WHERE inviter_user_id = ?",
+            "UPDATE trip_invitations SET accepted_user_id = NULL WHERE accepted_user_id = ?",
+            "DELETE m FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE t.user_id = ?",
+            "DELETE FROM trip_members WHERE user_id = ?",
+            "UPDATE trip_members SET invited_by_user_id = NULL WHERE invited_by_user_id = ?",
+            // 내 여행의 멤버 대화는 질문 기록을 남기고(같은 키 재전송 대비) 내용만 지운 뒤 대화를 지운다(ChatRepository와 같은 방식).
+            """
+            UPDATE chat_turns ct
+            JOIN chat_conversations c ON c.id = ct.conversation_id
+            JOIN trips t ON t.id = c.trip_id
+            SET ct.state = 'FAILED', ct.error_code = 'TRIP_DELETED', ct.conversation_id = NULL, ct.question = NULL,
+                ct.answer = NULL, ct.places = NULL, ct.notices = NULL, ct.sources = NULL
+            WHERE t.user_id = ? AND c.user_id <> t.user_id
+            """,
+            "DELETE c FROM chat_conversations c JOIN trips t ON t.id = c.trip_id WHERE t.user_id = ? AND c.user_id <> t.user_id",
             "DELETE FROM chat_turns WHERE user_id = ?",
             "DELETE FROM chat_conversations WHERE user_id = ?",
             "DELETE FROM chat_daily_usage WHERE user_id = ?",
@@ -56,15 +81,26 @@ public class AccountWithdrawalRepository {
                 .findFirst();
     }
 
-    /** 삭제된 여행을 포함해 모든 여행 행을 잠근다. 여행 행만 잠그고 쓰는 작업(소비 수정, 23:00 배치 등)이 먼저 끝나게 한다. */
+    /**
+     * 삭제된 여행을 포함해 내가 만든 여행과 멤버인 여행의 행을 ID 순서로 잠근다. 여행 행만 잠그고 쓰는 작업(소비 수정,
+     * 23:00 배치 등)이 먼저 끝나게 한다. 멤버 하위 질의는 잠그지 않는다.
+     */
     public void lockTrips(long userId) {
-        jdbcTemplate.queryForList("SELECT id FROM trips WHERE user_id = ? ORDER BY id FOR UPDATE", Long.class, userId);
+        jdbcTemplate.queryForList(
+                """
+                SELECT id FROM trips
+                WHERE user_id = ? OR id IN (SELECT trip_id FROM trip_members WHERE user_id = ?)
+                ORDER BY id FOR UPDATE
+                """,
+                Long.class, userId, userId);
     }
 
     /** {@link #lockUser}와 {@link #lockTrips} 뒤에 부른다. */
     public void deleteAll(long userId) {
         for (String sql : DELETES) {
-            jdbcTemplate.update(sql, userId);
+            Object[] arguments = new Object[(int) sql.chars().filter(c -> c == '?').count()];
+            java.util.Arrays.fill(arguments, userId);
+            jdbcTemplate.update(sql, arguments);
         }
     }
 }

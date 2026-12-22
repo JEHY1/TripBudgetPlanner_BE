@@ -56,7 +56,7 @@ public class BudgetService {
 
     @Transactional
     public BudgetSummaryResponse getBudget(long userId, long tripId) {
-        TripRecord trip = tripAccess.read(userId, tripId);
+        TripRecord trip = tripAccess.read(userId, tripId, TripPermission.READ);
         return summarize(trip);
     }
 
@@ -66,7 +66,7 @@ public class BudgetService {
             long tripId,
             String ifMatch,
             BudgetUpdateRequest request) {
-        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch);
+        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch, TripPermission.EDIT);
         Long budget = parseBudget(request.budget());
         Map<String, Long> commonCosts = parseCommonCosts(request.commonCosts());
 
@@ -87,12 +87,12 @@ public class BudgetService {
             }
         }
         if (changed) {
-            tripRepository.bumpTripVersion(tripId, userId, now);
+            tripRepository.bumpTripVersion(tripId, now);
         }
         if (budgetChanged) {
             budgetAlertService.budgetChanged(tripId);
         }
-        return summarize(tripAccess.reload(userId, tripId));
+        return summarize(tripAccess.reload(userId, tripId, TripPermission.READ));
     }
 
     /** 장소 예상 비용을 대입하고 바뀐 장소와 새 trip version을 돌려준다. */
@@ -103,7 +103,7 @@ public class BudgetService {
             long tripPlaceId,
             String ifMatch,
             PlaceBudgetUpdateRequest request) {
-        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch);
+        TripRecord trip = tripAccess.lockVersioned(userId, tripId, ifMatch, TripPermission.EDIT);
         TripPlaceRecord place = tripRepository.findTripPlace(tripId, tripPlaceId)
                 .filter(row -> row.removedAt() == null)
                 .orElseThrow(ApiException::notFound);
@@ -120,9 +120,9 @@ public class BudgetService {
         }
         Instant now = clock.instant();
         budgetRepository.updatePlacePlannedCost(tripId, tripPlaceId, plannedCost, now);
-        tripRepository.bumpTripVersion(tripId, userId, now);
+        tripRepository.bumpTripVersion(tripId, now);
         TripPlaceRecord updated = tripRepository.findTripPlace(tripId, tripPlaceId).orElseThrow();
-        return new PlaceBudgetResult(toPlaceResponse(updated), tripAccess.reload(userId, tripId).version());
+        return new PlaceBudgetResult(toPlaceResponse(updated), tripAccess.reload(userId, tripId, TripPermission.READ).version());
     }
 
     /**
@@ -151,7 +151,7 @@ public class BudgetService {
 
     private ResponseEntity<TransportAdditionResponse> addTransportWithinRequest(
             long userId, long tripId, String ifMatch, List<TransportAdditionResponse.Item> items) {
-        tripAccess.lockVersioned(userId, tripId, ifMatch);
+        tripAccess.lockVersioned(userId, tripId, ifMatch, TripPermission.EDIT);
         CommonBudgetRecord current = budgetRepository.findCommonBudgets(tripId).get(TRANSPORT);
         long before = current == null || current.plannedCost() == null ? 0 : current.plannedCost();
         long added = 0;
@@ -163,8 +163,8 @@ public class BudgetService {
         }
         Instant now = clock.instant();
         budgetRepository.upsertCommonBudget(tripId, TRANSPORT, before + added, now);
-        tripRepository.bumpTripVersion(tripId, userId, now);
-        BudgetSummaryResponse budget = summarize(tripAccess.reload(userId, tripId));
+        tripRepository.bumpTripVersion(tripId, now);
+        BudgetSummaryResponse budget = summarize(tripAccess.reload(userId, tripId, TripPermission.READ));
         return ResponseEntity.ok()
                 .eTag(RequestValues.etag(budget.version()))
                 .body(new TransportAdditionResponse(added, items, budget));

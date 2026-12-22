@@ -18,6 +18,7 @@ import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.repository.PerformanceRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
+import com.ssafy.planner.repository.TripSharingRepository;
 
 import tools.jackson.databind.JsonNode;
 import java.net.URI;
@@ -41,6 +42,7 @@ public class TripService {
     private final FinalReportService finalReportService;
     private final TripAccess tripAccess;
     private final ChatRepository chatRepository;
+    private final TripSharingRepository sharingRepository;
     private final PerformanceRepository performanceRepository;
     private final PerformanceProperties performanceProperties;
     private final Clock clock;
@@ -52,6 +54,7 @@ public class TripService {
             FinalReportService finalReportService,
             TripAccess tripAccess,
             ChatRepository chatRepository,
+            TripSharingRepository sharingRepository,
             PerformanceRepository performanceRepository,
             PerformanceProperties performanceProperties,
             Clock clock) {
@@ -61,6 +64,7 @@ public class TripService {
         this.finalReportService = finalReportService;
         this.tripAccess = tripAccess;
         this.chatRepository = chatRepository;
+        this.sharingRepository = sharingRepository;
         this.performanceRepository = performanceRepository;
         this.performanceProperties = performanceProperties;
         this.clock = clock;
@@ -139,20 +143,20 @@ public class TripService {
 
     @Transactional
     public TripResponse getTrip(long userId, long tripId) {
-        TripRecord trip = requireTrip(userId, tripId, false);
+        TripRecord trip = requireTrip(userId, tripId, false, TripPermission.READ);
         lifecycleService.reconcile(trip);
-        return toTripResponse(requireTrip(userId, tripId, false), lifecycleService.today());
+        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.READ), lifecycleService.today());
     }
 
     @Transactional
     public TripResponse updateTrip(long userId, long tripId, String ifMatch, TripUpdateRequest request) {
         long expectedVersion = parseIfMatch(ifMatch);
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
         }
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
         }
@@ -199,7 +203,6 @@ public class TripService {
         if (changed) {
             int updated = repository.updateTrip(
                     tripId,
-                    userId,
                     expectedVersion,
                     name,
                     regionId,
@@ -209,39 +212,43 @@ public class TripService {
             if (updated != 1) {
                 throw ApiException.preconditionFailed();
             }
-            TripRecord updatedTrip = requireTrip(userId, tripId, true);
+            TripRecord updatedTrip = requireTrip(userId, tripId, true, TripPermission.OWNER);
             lifecycleService.reconcile(updatedTrip);
         }
-        return toTripResponse(requireTrip(userId, tripId, false), lifecycleService.today());
+        return toTripResponse(requireTrip(userId, tripId, false, TripPermission.OWNER), lifecycleService.today());
     }
 
-    /** 여행을 소프트 삭제하고 그 여행의 챗봇 대화는 함께 물리 삭제한다(결정 D43). */
+    /**
+     * 여행을 소프트 삭제하고 그 여행의 챗봇 대화는 멤버 것까지 함께 물리 삭제한다(결정 D43, D48).
+     * 대기 중인 초대는 취소한다. 멤버에게 알리지 않으며 멤버는 다음 요청에서 404를 받는다.
+     */
     @Transactional
     public void deleteTrip(long userId, long tripId, String ifMatch) {
         long expectedVersion = parseIfMatch(ifMatch);
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
         }
-        if (repository.softDeleteTrip(tripId, userId, expectedVersion, clock.instant()) != 1) {
+        if (repository.softDeleteTrip(tripId, expectedVersion, clock.instant()) != 1) {
             throw ApiException.preconditionFailed();
         }
-        chatRepository.deleteTripConversations(userId, tripId);
+        chatRepository.deleteTripConversations(tripId);
+        sharingRepository.cancelPendingInvitations(tripId, clock.instant());
     }
 
     @Transactional
     public TripResponse completeTrip(long userId, long tripId) {
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.completedAt() != null) {
             return toTripResponse(trip, lifecycleService.today());
         }
         if (trip.startDate().isAfter(lifecycleService.today())) {
             throw ApiException.conflict("TRIP_NOT_STARTED", "시작일이 지난 여행만 완료할 수 있습니다.");
         }
-        repository.completeTrip(tripId, userId, clock.instant());
-        TripRecord completed = requireTrip(userId, tripId, true);
+        repository.completeTrip(tripId, clock.instant());
+        TripRecord completed = requireTrip(userId, tripId, true, TripPermission.OWNER);
         // 최종 리포트는 완료와 같은 트랜잭션에서 저장한다. 재개 뒤 다시 완료하면 새 집계로 바꾼다.
         finalReportService.save(completed, lifecycleService.today());
         return toTripResponse(completed, lifecycleService.today());
@@ -249,19 +256,19 @@ public class TripService {
 
     @Transactional
     public TripResponse reopenTrip(long userId, long tripId) {
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.OWNER);
         if (trip.completedAt() != null) {
-            repository.reopenTrip(tripId, userId, clock.instant());
-            trip = requireTrip(userId, tripId, false);
+            repository.reopenTrip(tripId, clock.instant());
+            trip = requireTrip(userId, tripId, false, TripPermission.OWNER);
         }
         return toTripResponse(trip, lifecycleService.today());
     }
 
     @Transactional
     public List<TripPlaceResponse> listTripPlaces(long userId, long tripId) {
-        TripRecord trip = requireTrip(userId, tripId, false);
+        TripRecord trip = requireTrip(userId, tripId, false, TripPermission.READ);
         lifecycleService.reconcile(trip);
         return repository.listTripPlaces(tripId).stream().map(TripService::toTripPlaceResponse).toList();
     }
@@ -294,18 +301,18 @@ public class TripService {
             long userId,
             long tripId,
             TripPlaceAddRequest request) {
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         requireNotCompleted(trip);
         if (request.performanceId() != null) {
-            return addPerformance(trip, parseRequiredNodeId(request.performanceId(), "INVALID_PERFORMANCE_ID"));
+            return addPerformance(userId, trip, parseRequiredNodeId(request.performanceId(), "INVALID_PERFORMANCE_ID"));
         }
         long attractionId = parseRequiredNodeId(request.attractionId(), "INVALID_ATTRACTION_ID");
 
         var existing = repository.findTripPlaceByAttraction(tripId, attractionId);
         if (existing.isPresent()) {
-            return existingPlace(trip, existing.get());
+            return existingPlace(userId, trip, existing.get());
         }
 
         AttractionSnapshot attraction = repository.lockAttraction(attractionId)
@@ -313,17 +320,17 @@ public class TripService {
         if (!attraction.active()) {
             throw ApiException.notFound();
         }
-        return createdPlace(trip, repository.createTripPlace(tripId, attraction, clock.instant()));
+        return createdPlace(userId, trip, repository.createTripPlace(tripId, attraction, clock.instant()));
     }
 
     /**
      * 공연 담기(결정 D46). 이미 담겨 있으면 공연이 끝났거나 기능이 꺼져 있어도 그대로 준다. 새로 담거나 뺐던 것을
      * 다시 담을 때만 지금 담을 수 있는 공연인지 본다.
      */
-    private ResponseEntity<TripPlaceResponse> addPerformance(TripRecord trip, long performanceId) {
+    private ResponseEntity<TripPlaceResponse> addPerformance(long userId, TripRecord trip, long performanceId) {
         var existing = repository.findTripPlaceByPerformance(trip.id(), performanceId);
         if (existing.isPresent() && existing.get().removedAt() == null) {
-            return existingPlace(trip, existing.get());
+            return existingPlace(userId, trip, existing.get());
         }
         if (!performanceProperties.enabled()) {
             throw ApiException.priceSourceUnavailable();
@@ -334,26 +341,26 @@ public class TripService {
                     "PERFORMANCE_NOT_AVAILABLE", "끝났거나 지금 확인되지 않는 공연은 담을 수 없습니다.");
         }
         return existing.isPresent()
-                ? existingPlace(trip, existing.get())
-                : createdPlace(trip, repository.createTripPlace(trip.id(), performance, clock.instant()));
+                ? existingPlace(userId, trip, existing.get())
+                : createdPlace(userId, trip, repository.createTripPlace(trip.id(), performance, clock.instant()));
     }
 
     /** 이미 담긴 장소. 뺐던 것이면 되살린다. */
-    private ResponseEntity<TripPlaceResponse> existingPlace(TripRecord trip, TripPlaceRecord place) {
+    private ResponseEntity<TripPlaceResponse> existingPlace(long userId, TripRecord trip, TripPlaceRecord place) {
         if (place.removedAt() != null) {
             place = repository.restoreTripPlace(trip.id(), place.id(), clock.instant());
-            repository.bumpTripVersion(trip.id(), trip.userId(), clock.instant());
-            trip = requireTrip(trip.userId(), trip.id(), false);
+            repository.bumpTripVersion(trip.id(), clock.instant());
+            trip = requireTrip(userId, trip.id(), false, TripPermission.EDIT);
         }
         return ResponseEntity.ok()
                 .eTag(etag(trip.version()))
                 .body(toTripPlaceResponse(place));
     }
 
-    private ResponseEntity<TripPlaceResponse> createdPlace(TripRecord trip, TripPlaceRecord place) {
-        repository.bumpTripVersion(trip.id(), trip.userId(), clock.instant());
+    private ResponseEntity<TripPlaceResponse> createdPlace(long userId, TripRecord trip, TripPlaceRecord place) {
+        repository.bumpTripVersion(trip.id(), clock.instant());
         return ResponseEntity.status(201)
-                .eTag(etag(requireTrip(trip.userId(), trip.id(), false).version()))
+                .eTag(etag(requireTrip(userId, trip.id(), false, TripPermission.EDIT).version()))
                 .body(toTripPlaceResponse(place));
     }
 
@@ -365,12 +372,12 @@ public class TripService {
             String ifMatch,
             TripPlaceUpdateRequest request) {
         long expectedVersion = parseIfMatch(ifMatch);
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         if (trip.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
         }
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         if (trip.version() != expectedVersion) {
             throw ApiException.preconditionFailed();
         }
@@ -402,16 +409,16 @@ public class TripService {
                 visitedOn,
                 sortOrder,
                 clock.instant());
-        repository.bumpTripVersion(tripId, userId, clock.instant());
+        repository.bumpTripVersion(tripId, clock.instant());
         return toTripPlaceResponse(updated);
     }
 
     @Transactional
     public long removeTripPlace(long userId, long tripId, long tripPlaceId, String ifMatch) {
         long expectedVersion = parseIfMatch(ifMatch);
-        TripRecord trip = requireTrip(userId, tripId, true);
+        TripRecord trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         lifecycleService.reconcile(trip);
-        trip = requireTrip(userId, tripId, true);
+        trip = requireTrip(userId, tripId, true, TripPermission.EDIT);
         TripPlaceRecord place = repository.findTripPlace(tripId, tripPlaceId)
                 .orElseThrow(ApiException::notFound);
         if (place.removedAt() != null) {
@@ -423,13 +430,13 @@ public class TripService {
         }
         requireNotCompleted(trip);
         repository.removeTripPlace(tripId, tripPlaceId, clock.instant());
-        repository.bumpTripVersion(tripId, userId, clock.instant());
-        return requireTrip(userId, tripId, false).version();
+        repository.bumpTripVersion(tripId, clock.instant());
+        return requireTrip(userId, tripId, false, TripPermission.EDIT).version();
     }
 
-    /** 소유권 검사는 {@link TripAccess}로 모은다. 비소유·삭제·미존재 여행은 모두 404. */
-    private TripRecord requireTrip(long userId, long tripId, boolean lock) {
-        return lock ? tripAccess.lockOwned(userId, tripId) : tripAccess.requireOwned(userId, tripId);
+    /** 접근 검사는 {@link TripAccess}로 모은다. 멤버 아님·삭제·미존재 여행은 404, 권한이 모자라면 403. */
+    private TripRecord requireTrip(long userId, long tripId, boolean lock, TripPermission permission) {
+        return lock ? tripAccess.lockOnly(userId, tripId, permission) : tripAccess.require(userId, tripId, permission);
     }
 
     private void validateRegion(Long regionId) {

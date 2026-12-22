@@ -12,6 +12,7 @@ import com.ssafy.planner.repository.ChatRepository;
 import com.ssafy.planner.repository.PerformanceRepository;
 import com.ssafy.planner.repository.TripIdempotencyStore;
 import com.ssafy.planner.repository.TripRepository;
+import com.ssafy.planner.repository.TripSharingRepository;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,6 +64,7 @@ class TripServiceTest {
                 finalReportService,
                 new TripAccess(repository, lifecycleService),
                 chatRepository,
+                mock(TripSharingRepository.class),
                 mock(PerformanceRepository.class),
                 new PerformanceProperties(true, "", "", null, null, null, null, 93, 500, 1, 1, 1),
                 CLOCK);
@@ -73,7 +75,7 @@ class TripServiceTest {
     void tripStatusChangesAtSeoulStartDateWithoutAutomaticCompletionAtEndDate() {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
         TripRecord activeTrip = trip(TODAY, TODAY, null);
-        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(
+        when(repository.findAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(
                 Optional.of(futureTrip),
                 Optional.of(futureTrip),
                 Optional.of(activeTrip),
@@ -90,12 +92,12 @@ class TripServiceTest {
         TripRecord movedTrip = new TripRecord(
                 TRIP_ID, USER_ID, null, "Seoul trip", TODAY.plusDays(1), TODAY.plusDays(2),
                 100_000L, 100_000L, frozenAt, null, 1L);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(
                 Optional.of(activeTrip), Optional.of(activeTrip), Optional.of(movedTrip));
-        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(movedTrip));
+        when(repository.findAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(movedTrip));
         when(repository.hasVisitOutsideDates(TRIP_ID, TODAY.plusDays(1), TODAY.plusDays(2))).thenReturn(false);
         when(repository.updateTrip(
-                        eq(TRIP_ID), eq(USER_ID), eq(0L), eq("Seoul trip"), eq(null),
+                        eq(TRIP_ID), eq(0L), eq("Seoul trip"), eq(null),
                         eq(TODAY.plusDays(1)), eq(TODAY.plusDays(2)), any()))
                 .thenReturn(1);
         TripUpdateRequest request = new TripUpdateRequest(
@@ -115,7 +117,7 @@ class TripServiceTest {
     @Test
     void rejectsDateChangeThatLeavesVisitsOutsideThePeriod() {
         TripRecord activeTrip = trip(TODAY, TODAY.plusDays(2), Instant.parse("2026-12-16T15:00:00Z"));
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(activeTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(activeTrip));
         when(repository.hasVisitOutsideDates(TRIP_ID, TODAY, TODAY.plusDays(1))).thenReturn(true);
         TripUpdateRequest request = new TripUpdateRequest(
                 null,
@@ -131,13 +133,13 @@ class TripServiceTest {
         assertEquals(409, error.status().value());
         assertEquals("TRIP_DATES_CONFLICT_WITH_VISITS", error.code());
         verify(repository, never()).updateTrip(
-                anyLong(), anyLong(), anyLong(), any(), any(), any(), any(), any());
+                anyLong(), anyLong(), any(), any(), any(), any(), any());
     }
 
     @Test
     void stillRejectsCompletingTripBeforeStart() {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
 
         ApiException error = assertThrows(ApiException.class, () -> service.completeTrip(USER_ID, TRIP_ID));
 
@@ -151,13 +153,13 @@ class TripServiceTest {
         TripRecord completedTrip = new TripRecord(
                 TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(1), TODAY,
                 100_000L, 100_000L, activeTrip.initialPlanFrozenAt(), Instant.parse("2026-12-17T00:00:00Z"), 1L);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(
                 Optional.of(activeTrip), Optional.of(activeTrip), Optional.of(completedTrip));
 
         TripResponse response = service.completeTrip(USER_ID, TRIP_ID);
 
         assertEquals("COMPLETED", response.status());
-        verify(repository).completeTrip(eq(TRIP_ID), eq(USER_ID), any());
+        verify(repository).completeTrip(eq(TRIP_ID), any());
         verify(finalReportService).save(completedTrip, TODAY);
     }
 
@@ -166,12 +168,12 @@ class TripServiceTest {
         TripRecord completedTrip = new TripRecord(
                 TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(1), TODAY,
                 100_000L, 100_000L, Instant.parse("2026-12-15T15:00:00Z"), Instant.parse("2026-12-16T00:00:00Z"), 1L);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completedTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completedTrip));
 
         service.completeTrip(USER_ID, TRIP_ID);
 
         verify(finalReportService, never()).save(any(), any());
-        verify(repository, never()).completeTrip(anyLong(), anyLong(), any());
+        verify(repository, never()).completeTrip(anyLong(), any());
     }
 
     @Test
@@ -180,14 +182,14 @@ class TripServiceTest {
                 ApiException.class, () -> service.removeTripPlace(USER_ID, TRIP_ID, 5L, null));
 
         assertEquals(428, error.status().value());
-        verify(repository, never()).lockTrip(anyLong(), anyLong());
+        verify(repository, never()).lockAccessibleTrip(anyLong(), anyLong());
         verify(repository, never()).removeTripPlace(anyLong(), anyLong(), any());
     }
 
     @Test
     void tripResponseIncludesInitialBudget() {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
-        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+        when(repository.findAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
 
         assertEquals(100_000L, service.getTrip(USER_ID, TRIP_ID).initialBudget());
     }
@@ -198,12 +200,12 @@ class TripServiceTest {
 
         assertEquals(428, error.status().value());
         assertEquals("PRECONDITION_REQUIRED", error.code());
-        verify(repository, never()).lockTrip(anyLong(), anyLong());
+        verify(repository, never()).lockAccessibleTrip(anyLong(), anyLong());
     }
 
     @Test
     void deleteTripRejectsStaleVersion() {
-        when(repository.lockTrip(TRIP_ID, USER_ID))
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID))
                 .thenReturn(Optional.of(trip(TODAY.plusDays(1), TODAY.plusDays(2), null)));
 
         ApiException error = assertThrows(
@@ -212,13 +214,13 @@ class TripServiceTest {
 
         assertEquals(412, error.status().value());
         assertEquals("VERSION_CONFLICT", error.code());
-        verify(repository, never()).softDeleteTrip(anyLong(), anyLong(), anyLong(), any());
-        verify(chatRepository, never()).deleteTripConversations(anyLong(), anyLong());
+        verify(repository, never()).softDeleteTrip(anyLong(), anyLong(), any());
+        verify(chatRepository, never()).deleteTripConversations(anyLong());
     }
 
     @Test
     void deleteTripOfOtherUserOrAlreadyDeletedIsNotFound() {
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.empty());
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.empty());
 
         ApiException error = assertThrows(
                 ApiException.class,
@@ -234,13 +236,13 @@ class TripServiceTest {
                 TRIP_ID, USER_ID, null, "Seoul trip", TODAY.minusDays(3), TODAY.minusDays(1),
                 100_000L, 100_000L, Instant.parse("2026-12-13T15:00:00Z"),
                 Instant.parse("2026-12-16T15:00:00Z"), 3L);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completed));
-        when(repository.softDeleteTrip(eq(TRIP_ID), eq(USER_ID), eq(3L), any())).thenReturn(1);
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(completed));
+        when(repository.softDeleteTrip(eq(TRIP_ID), eq(3L), any())).thenReturn(1);
 
         service.deleteTrip(USER_ID, TRIP_ID, "\"3\"");
 
-        verify(repository).softDeleteTrip(eq(TRIP_ID), eq(USER_ID), eq(3L), any());
-        verify(chatRepository).deleteTripConversations(USER_ID, TRIP_ID);
+        verify(repository).softDeleteTrip(eq(TRIP_ID), eq(3L), any());
+        verify(chatRepository).deleteTripConversations(TRIP_ID);
     }
 
     @Test
@@ -260,7 +262,7 @@ class TripServiceTest {
     @Test
     void rejectsBudgetUpdatesOutsideBudgetApi() {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
         TripUpdateRequest request = new TripUpdateRequest(
                 null,
                 NullNode.getInstance(),
@@ -277,7 +279,7 @@ class TripServiceTest {
 
     @Test
     void reportsOtherUsersTripAsNotFound() {
-        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.empty());
+        when(repository.findAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.empty());
 
         ApiException error = assertThrows(ApiException.class, () -> service.getTrip(USER_ID, TRIP_ID));
 
@@ -309,11 +311,11 @@ class TripServiceTest {
         TripPlaceRecord savedPlace =
                 new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Garden", "Seoul", "https://images.example.test/garden.jpg",
                         null, null, 0, null);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
         when(repository.findTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.empty());
         when(repository.lockAttraction(501L)).thenReturn(Optional.of(attraction));
         when(repository.createTripPlace(eq(TRIP_ID), eq(attraction), any())).thenReturn(savedPlace);
-        when(repository.findTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(updatedTrip));
+        when(repository.findAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(updatedTrip));
         when(idempotencyStore.execute(
                         eq(USER_ID),
                         eq("trip.place.add:trip:" + TRIP_ID),
@@ -340,7 +342,7 @@ class TripServiceTest {
         TripRecord futureTrip = trip(TODAY.plusDays(1), TODAY.plusDays(2), null);
         TripPlaceRecord existing =
                 new TripPlaceRecord(73L, TRIP_ID, 501L, null, "Saved snapshot", null, null, null, null, 0, null);
-        when(repository.lockTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
+        when(repository.lockAccessibleTrip(TRIP_ID, USER_ID)).thenReturn(Optional.of(futureTrip));
         when(repository.findTripPlaceByAttraction(TRIP_ID, 501L)).thenReturn(Optional.of(existing));
         when(idempotencyStore.execute(
                         eq(USER_ID),

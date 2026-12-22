@@ -343,6 +343,7 @@ class BudgetAlertIntegrationTest extends ApiIntegrationTestSupport {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             expenseService.insertValidated(
                     tripRepository.lockActiveTripById(tripId).orElseThrow(),
+                    userId,
                     new ExpenseService.ExpenseInput(null, "food", 60_000, today(), ""),
                     null);
             status.setRollbackOnly();
