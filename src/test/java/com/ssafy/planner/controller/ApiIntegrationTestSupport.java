@@ -70,7 +70,7 @@ abstract class ApiIntegrationTestSupport {
         Instant now = Instant.now();
         authRepository.createRefreshSession(
                 id, secretDigests.refreshTokenHash(sessionId.toString()), sessionId, now, now.plusSeconds(3600));
-        return "Bearer " + jwtService.issue(new UserAccount(id, "it", "x", "it"), sessionId).value();
+        return "Bearer " + jwtService.issue(new UserAccount(id, "it", "x", "it", false), sessionId).value();
     }
 
     @AfterEach

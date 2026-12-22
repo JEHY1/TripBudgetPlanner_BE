@@ -67,6 +67,7 @@ Idempotency-Key는 중복 실행 시 새 리소스/작업을 만들 수 있는 �
 | POST | `/auth/logout` | access/refresh | refresh 세션 폐기 및 쿠키 만료 |
 | GET | `/users/me` | 필요 | 현재 사용자 프로필 조회 |
 | PATCH | `/users/me` | 필요 | 닉네임 등 수정 |
+| PUT | `/users/me/tutorial-completion` | 필요 | 첫 로그인 튜토리얼을 끝냈거나 건너뜀(본문 없음, 204, 반복 가능, 결정 D49) |
 | PATCH | `/users/me/password` | 필요 | 비밀번호 변경 |
 | POST | `/users/me/withdrawal` | 필요 | 회원 탈퇴(현재 비밀번호 확인, 즉시 물리 삭제, 결정 D38) |
 

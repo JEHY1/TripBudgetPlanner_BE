@@ -23,7 +23,8 @@ public class AuthRepository {
                     resultSet.getLong("id"),
                     resultSet.getString("login_id"),
                     resultSet.getString("password_hash"),
-                    resultSet.getString("nickname"));
+                    resultSet.getString("nickname"),
+                    resultSet.getTimestamp("tutorial_completed_at") != null);
 
     private static final RowMapper<RefreshSession> SESSION_MAPPER = (resultSet, rowNumber) ->
             new RefreshSession(
@@ -60,12 +61,12 @@ public class AuthRepository {
         long id = Optional.ofNullable(keyHolder.getKey())
                 .orElseThrow(() -> new IllegalStateException("User insert returned no id."))
                 .longValue();
-        return new UserAccount(id, loginId, passwordHash, nickname);
+        return new UserAccount(id, loginId, passwordHash, nickname, false);
     }
 
     public Optional<UserAccount> findUserByLoginId(String loginId) {
         return queryOne(
-                "SELECT id, login_id, password_hash, nickname FROM users WHERE login_id = ?",
+                "SELECT id, login_id, password_hash, nickname, tutorial_completed_at FROM users WHERE login_id = ?",
                 USER_MAPPER,
                 loginId);
     }
@@ -85,7 +86,7 @@ public class AuthRepository {
 
     public Optional<UserAccount> findUserById(long userId) {
         return queryOne(
-                "SELECT id, login_id, password_hash, nickname FROM users WHERE id = ?",
+                "SELECT id, login_id, password_hash, nickname, tutorial_completed_at FROM users WHERE id = ?",
                 USER_MAPPER,
                 userId);
     }
@@ -107,6 +108,14 @@ public class AuthRepository {
         return jdbcTemplate.update(
                 "UPDATE users SET nickname = ?, updated_at = ? WHERE id = ?",
                 nickname,
+                Timestamp.from(now),
+                userId) == 1;
+    }
+
+    /** 처음 끝낸 시각을 유지한다(결정 D49). 프로필 수정이 아니므로 updated_at은 바꾸지 않는다. 사용자가 없으면 false. */
+    public boolean completeTutorial(long userId, Instant now) {
+        return jdbcTemplate.update(
+                "UPDATE users SET tutorial_completed_at = COALESCE(tutorial_completed_at, ?) WHERE id = ?",
                 Timestamp.from(now),
                 userId) == 1;
     }

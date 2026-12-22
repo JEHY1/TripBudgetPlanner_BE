@@ -17,12 +17,13 @@
 
 | Method | Path | 인증 | 성공 응답 |
 |---|---|---|---|
-| POST | `/auth/register` | 불필요 | `201`, `{ id, loginId, nickname }` |
+| POST | `/auth/register` | 불필요 | `201`, `{ id, loginId, nickname, tutorialCompleted }` |
 | POST | `/auth/login` | 불필요 | `200`, access token과 사용자 정보; refresh 쿠키는 `Set-Cookie` |
 | POST | `/auth/refresh` | refresh 쿠키 + CSRF 검사 | `200`, 새 access token; refresh 쿠키도 회전 |
 | POST | `/auth/logout` | access token(+ refresh 쿠키) | `204`, refresh 쿠키 만료 |
 | GET | `/users/me` | access token | `200`, 현재 사용자 |
 | PATCH | `/users/me` | access token | `200`, 갱신된 사용자 |
+| PUT | `/users/me/tutorial-completion` | access token | `204`; 튜토리얼을 끝냈거나 건너뜀 |
 | PATCH | `/users/me/password` | access token | `204`; 모든 세션 폐기(쓰던 access token도 바로 401) |
 | POST | `/users/me/withdrawal` | access token | `204`; 계정과 모든 데이터 삭제, refresh 쿠키 만료 |
 
@@ -63,7 +64,8 @@ Content-Type: application/json
   "user": {
     "id": "123",
     "loginId": "traveler01",
-    "nickname": "여행자"
+    "nickname": "여행자",
+    "tutorialCompleted": false
   }
 }
 ```
@@ -118,6 +120,8 @@ Content-Type: application/json
 
 { "nickname": "새 닉네임" }
 ```
+
+첫 로그인 튜토리얼(결정 D49): 사용자 정보의 `tutorialCompleted`가 `false`면 튜토리얼을 보여 준다. 끝까지 봤을 때와 건너뛰었을 때 모두 `PUT /api/v1/users/me/tutorial-completion`을 본문 없이 부른다(`204`, 여러 번 불러도 같다). 갱신(`/auth/refresh`) 응답에는 사용자 정보가 없으므로 세션을 복구한 뒤에는 `GET /users/me`의 값을 쓴다.
 
 비밀번호 변경:
 
