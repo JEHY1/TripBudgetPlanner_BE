@@ -14,6 +14,9 @@ public class TourApiException extends RuntimeException {
         ABORT_RUN
     }
 
+    /** 글이어야 할 칸이 배열이나 객체다. */
+    public static final String UNEXPECTED_FIELD = "UNEXPECTED_FIELD";
+
     private final Kind kind;
     private final String code;
 

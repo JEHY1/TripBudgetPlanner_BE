@@ -262,6 +262,9 @@ public class PlaceFeeService {
             }
             Outcome outcome =
                     fetcher.fetch(attraction, userId, left.compareTo(CALL_TIMEOUT) < 0 ? left : CALL_TIMEOUT);
+            if (outcome == Outcome.WAITING) {
+                return FeeState.FAILED;
+            }
             if (outcome != Outcome.BUSY) {
                 calls++;
             }
@@ -270,7 +273,7 @@ public class PlaceFeeService {
                 case SAVED -> FeeState.READY;
                 case BUSY -> FeeState.PENDING;
                 case LIMITED -> FeeState.LIMITED;
-                case FAILED, ABORTED -> FeeState.FAILED;
+                case FAILED, UNREADABLE, WAITING, ABORTED -> FeeState.FAILED;
             };
             if (outcome == Outcome.LIMITED || outcome == Outcome.ABORTED || failures == MAX_CONSECUTIVE_FAILURES) {
                 blocked = state;

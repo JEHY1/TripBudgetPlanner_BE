@@ -137,9 +137,12 @@ public class HttpTourApiClient implements TourApiClient {
             case "12" -> {
                 params.put("numOfRows", "50");
                 for (JsonNode item : items(call("detailInfo2", params, timeout))) {
-                    String name = text(item, "infoname");
-                    String text = text(item, "infotext");
-                    if (name != null && text != null && FEE_ITEMS.contains(name.replaceAll("\\s", ""))) {
+                    String name = requiredText(item, "infoname");
+                    if (name == null || !FEE_ITEMS.contains(name.replaceAll("\\s", ""))) {
+                        continue;
+                    }
+                    String text = requiredText(item, "infotext");
+                    if (text != null) {
                         fees.add(new TourApiFee(name.replaceAll("\\s", ""), text));
                     }
                 }
@@ -147,7 +150,7 @@ public class HttpTourApiClient implements TourApiClient {
             case "14", "15" -> {
                 String field = contentTypeId.equals("14") ? "usefee" : "usetimefestival";
                 for (JsonNode item : items(call("detailIntro2", params, timeout))) {
-                    String text = text(item, field);
+                    String text = requiredText(item, field);
                     if (text != null) {
                         fees.add(new TourApiFee(null, text));
                     }
@@ -271,7 +274,7 @@ public class HttpTourApiClient implements TourApiClient {
     /** 한 장소의 글. 배열이나 객체면 글이 없다고 보지 않고 실패로 알린다. */
     private static String requiredText(JsonNode node, String field) {
         if (node.path(field).isContainer()) {
-            throw new TourApiException(TourApiException.Kind.NON_RETRYABLE, "UNEXPECTED_FIELD");
+            throw new TourApiException(TourApiException.Kind.NON_RETRYABLE, TourApiException.UNEXPECTED_FIELD);
         }
         return text(node, field);
     }
@@ -288,7 +291,7 @@ public class HttpTourApiClient implements TourApiClient {
 
     private static int intValue(JsonNode node, String field, int fallback) {
         if (node.path(field).isContainer()) {
-            throw new TourApiException(TourApiException.Kind.RETRYABLE, "UNEXPECTED_FIELD");
+            throw new TourApiException(TourApiException.Kind.RETRYABLE, TourApiException.UNEXPECTED_FIELD);
         }
         String text = text(node, field);
         if (text == null) {

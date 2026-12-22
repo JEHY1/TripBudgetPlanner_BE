@@ -20,6 +20,7 @@ public class TourApiProperties {
     private boolean feeEnabled = false;
     private int feeMaxCallsPerDay = 40;
     private int feeMaxCallsPerUserPerDay = 15;
+    private Duration feeRetryInterval = Duration.ofMinutes(10);
     private int pageSize = 100;
     private int maxAttempts = 3;
     private Duration initialBackoff = Duration.ofSeconds(2);
@@ -156,6 +157,15 @@ public class TourApiProperties {
 
     public void setFeeMaxCallsPerUserPerDay(int feeMaxCallsPerUserPerDay) {
         this.feeMaxCallsPerUserPerDay = feeMaxCallsPerUserPerDay;
+    }
+
+    /** 입장료 조회가 실패한 뒤 다시 부르기까지의 시간. */
+    public Duration getFeeRetryInterval() {
+        return feeRetryInterval;
+    }
+
+    public void setFeeRetryInterval(Duration feeRetryInterval) {
+        this.feeRetryInterval = feeRetryInterval;
     }
 
     public int getPageSize() {

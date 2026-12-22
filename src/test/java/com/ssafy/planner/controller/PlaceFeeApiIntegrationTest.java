@@ -54,6 +54,8 @@ import org.springframework.test.web.servlet.ResultActions;
 class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
     private static final String KEY = "it-secret/key+0123==";
     private static final int USER_LIMIT = 15;
+    /** 이 표시로 시작하는 글은 따옴표 없이 JSON 값 그대로 응답한다. */
+    private static final String RAW = "raw:";
     private static final TourApiMockServer SERVER = startServer();
 
     @Autowired
@@ -89,6 +91,7 @@ class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
         originalSource = properties.getSource();
         prefix = "ITFEE-" + UUID.randomUUID().toString().substring(0, 8) + "-";
         properties.setSource(prefix);
+        properties.setFeeRetryInterval(Duration.ZERO);
         tripId = insertTrip(userId, day(1), day(5));
     }
 
@@ -96,6 +99,7 @@ class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
     void deleteAttractions() {
         properties.setSource(originalSource);
         properties.setFeeMaxCallsPerDay(40);
+        properties.setFeeRetryInterval(Duration.ofMinutes(10));
         jdbcTemplate.update("DELETE FROM trip_places WHERE trip_id IN (SELECT id FROM trips WHERE user_id IN (?, ?))",
                 userId, otherUserId);
         jdbcTemplate.update("DELETE FROM attractions WHERE external_content_id LIKE ?", prefix + "%");
@@ -271,6 +275,95 @@ class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
         fee(emptyOld).andExpect(jsonPath("$.fee.sortAmount").value(4000));
     }
 
+    /** 요금 칸이 글이 아니면 그 장소만 실패다. */
+    @Test
+    void unreadableFeeFieldFailsOnlyThatPlace() throws Exception {
+        Map<String, String> fields = Map.of("배열", "[\"5,000원\"]", "객체", "{\"a\": 1}", "숫자", "3000", "null", "null");
+        for (String type : List.of("12", "14", "15")) {
+            tripId = insertTrip(userId, day(1), day(5));
+            for (Map.Entry<String, String> field : fields.entrySet()) {
+                texts.put(externalId(save(field.getKey(), type, null)), RAW + field.getValue());
+            }
+            save("정상", type, "2,000원");
+
+            fees(1, 2).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items", hasSize(5)))
+                    .andExpect(jsonPath("$.items[0].name").value("정상"))
+                    .andExpect(jsonPath("$.items[0].fee.sortAmount").value(2000))
+                    .andExpect(jsonPath("$.items[?(@.name=='배열')].feeState").value("FAILED"))
+                    .andExpect(jsonPath("$.items[?(@.name=='배열')].fee.priceState").value("UNCHECKED"))
+                    .andExpect(jsonPath("$.items[?(@.name=='객체')].feeState").value("FAILED"))
+                    .andExpect(jsonPath("$.items[?(@.name=='숫자')].feeState").value("READY"))
+                    .andExpect(jsonPath("$.items[?(@.name=='숫자')].fee.priceState").value("UNKNOWN"))
+                    .andExpect(jsonPath("$.items[?(@.name=='null')].feeState").value("READY"))
+                    .andExpect(jsonPath("$.items[?(@.name=='null')].fee.priceState").value("UNKNOWN"));
+        }
+    }
+
+    /** 읽을 수 없는 곳이 이어져도 제공처 장애로 보지 않고 다음 장소를 부른다. */
+    @Test
+    void unreadablePlacesDoNotStopTheNextOne() throws Exception {
+        for (int i = 0; i < 4; i++) {
+            texts.put(externalId(save("고장" + i, "14", null)), RAW + "[]");
+        }
+        save("정상", "14", "2,000원");
+
+        fees(1, 2).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.feeState=='FAILED')]", hasSize(4)))
+                .andExpect(jsonPath("$.items[0].fee.sortAmount").value(2000));
+    }
+
+    /** 실패한 곳을 되풀이해 눌러도 하루 몫을 쓰지 않는다. */
+    @Test
+    void failedPlaceIsNotCalledAgainForAWhile() throws Exception {
+        long good = save("정상", "14", "무료");
+        long bad = save("고장", "14", null);
+        texts.put(externalId(bad), RAW + "[]");
+        properties.setFeeRetryInterval(Duration.ofMinutes(10));
+
+        for (int i = 0; i < 3; i++) {
+            fee(bad).andExpect(status().isOk()).andExpect(jsonPath("$.feeState").value("FAILED"));
+        }
+        assertEquals(1, counters.count(prefix + ":FEE", today()));
+        // 데이터가 이상한 곳은 다른 장소를 막지 않는다
+        fee(good).andExpect(jsonPath("$.feeState").value("READY"));
+
+        texts.put(externalId(bad), "3,000원");
+        properties.setFeeRetryInterval(Duration.ZERO);
+        fee(bad).andExpect(jsonPath("$.feeState").value("READY")).andExpect(jsonPath("$.fee.sortAmount").value(3000));
+    }
+
+    /** 제공처 장애나 키 거부가 이어지면 장소를 바꿔 가며 물어도 더 부르지 않는다. */
+    @Test
+    void providerFailuresPauseEveryPlace() throws Exception {
+        for (int i = 0; i < 9; i++) {
+            save("장소" + i, "14", "무료");
+        }
+        long another = attraction("다른 곳", "14", "무료");
+        fee(attraction("먼저", "14", "무료")).andExpect(jsonPath("$.feeState").value("READY"));
+        properties.setFeeRetryInterval(Duration.ofMinutes(10));
+        SERVER.requests().clear();
+        SERVER.handler(request -> new Response(503, ""));
+
+        for (int i = 0; i < 3; i++) {
+            fees(1, 2).andExpect(jsonPath("$.items[?(@.feeState=='FAILED')]", hasSize(9)))
+                    .andExpect(jsonPath("$.retryAfterSeconds").isEmpty());
+        }
+        fee(another).andExpect(jsonPath("$.feeState").value("FAILED"));
+        assertEquals(3, SERVER.requests().size());
+
+        properties.setFeeRetryInterval(Duration.ZERO);
+        SERVER.handler(request -> new Response(200, TourApiMockServer.gatewayError("22", "LIMITED")));
+        fee(another).andExpect(jsonPath("$.feeState").value("LIMITED"));
+        properties.setFeeRetryInterval(Duration.ofMinutes(10));
+        fees(1, 2).andExpect(jsonPath("$.items[?(@.feeState=='LIMITED')]", hasSize(9)));
+        assertEquals(4, SERVER.requests().size());
+
+        properties.setFeeRetryInterval(Duration.ZERO);
+        SERVER.handler(this::answer);
+        fee(another).andExpect(jsonPath("$.feeState").value("READY"));
+    }
+
     @Test
     void ownShareEndsWithoutTouchingTheOthers() throws Exception {
         properties.setFeeMaxCallsPerDay(2);
@@ -389,10 +482,11 @@ class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
         if (text == null) {
             return Response.json(TourApiMockServer.okBody(1, 10, 0, null));
         }
+        String value = text.startsWith(RAW) ? text.substring(RAW.length()) : "\"" + text + "\"";
         return Response.json(TourApiMockServer.okBody(1, 10, 1, switch (request.params().get("contentTypeId")) {
-            case "12" -> "[{\"infoname\": \"입장료\", \"infotext\": \"" + text + "\"}]";
-            case "14" -> "[{\"usefee\": \"" + text + "\"}]";
-            default -> "[{\"usetimefestival\": \"" + text + "\"}]";
+            case "12" -> "[{\"infoname\": \"입장료\", \"infotext\": " + value + "}]";
+            case "14" -> "[{\"usefee\": " + value + "}]";
+            default -> "[{\"usetimefestival\": " + value + "}]";
         }));
     }
 
@@ -407,6 +501,11 @@ class PlaceFeeApiIntegrationTest extends ApiIntegrationTestSupport {
                 externalId, type, name);
         return jdbcTemplate.queryForObject(
                 "SELECT id FROM attractions WHERE external_content_id = ?", Long.class, externalId);
+    }
+
+    private String externalId(long attractionId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT external_content_id FROM attractions WHERE id = ?", String.class, attractionId);
     }
 
     /** 장소를 만들어 현재 여행에 담는다. */

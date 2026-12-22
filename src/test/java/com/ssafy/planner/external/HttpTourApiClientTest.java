@@ -107,6 +107,11 @@ class HttpTourApiClientTest {
         server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 0, null)));
         assertEquals(List.of(), client.fetchFees("1", "12", timeout));
         assertThrows(IllegalArgumentException.class, () -> client.fetchFees("1", "28", timeout));
+
+        // 요금이 아닌 항목이 이상한 것은 요금과 상관없다
+        server.handler(request -> Response.json(TourApiMockServer.okBody(1, 10, 2,
+                "[{\"infoname\": \"주차\", \"infotext\": []}, {\"infoname\": \"입장료\", \"infotext\": \"무료\"}]")));
+        assertEquals(List.of(new TourApiFee("입장료", "무료")), client.fetchFees("1", "12", timeout));
     }
 
     @Test
