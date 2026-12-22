@@ -12,6 +12,7 @@ attempts=$((${#waits[@]} + 1))
 output=$(mktemp)
 
 # 어떻게 끝나든 로그아웃한다. 로그아웃 결과가 push의 성공, 실패를 바꾸지 않는다
+# shellcheck disable=SC2317 # trap이 부른다
 cleanup() {
     rm -f "$output"
     docker logout ghcr.io || echo "::warning::docker logout에 실패했습니다."
