@@ -1,0 +1,32 @@
+erDiagram
+  direction LR
+  users["users 사용자"]
+  trips["trips 여행"]
+  trip_members["trip_members 함께하는 사람"]
+  trip_places["trip_places 담은 장소"]
+  attractions["attractions 관광지, 축제"]
+  performances["performances 공연"]
+  trip_common_budgets["trip_common_budgets 공통 예산"]
+  expenses["expenses 지출"]
+  receipts["receipts 영수증"]
+  reports["reports 리포트"]
+  notifications["notifications 알림"]
+  chat_conversations["chat_conversations 챗봇 대화"]
+  chat_turns["chat_turns 질문과 답"]
+  users ||--o{ trips : "만든다"
+  users ||--o{ trip_members : "참여한다"
+  trips ||--o{ trip_members : "멤버"
+  trips ||--o{ trip_places : "담는다"
+  attractions |o--o{ trip_places : "관광지면"
+  performances |o--o{ trip_places : "공연이면"
+  trips ||--o{ trip_common_budgets : "나눈다"
+  trips ||--o{ expenses : "기록한다"
+  trip_places |o--o{ expenses : "쓴 곳"
+  trips ||--o{ receipts : "올린다"
+  expenses |o--o| receipts : "증빙"
+  trips ||--o{ reports : "집계"
+  trips ||--o{ notifications : "생긴다"
+  users ||--o{ notifications : "받는다"
+  users ||--o{ chat_conversations : "묻는다"
+  trips |o--o{ chat_conversations : "여행별 하나"
+  chat_conversations |o--o{ chat_turns : "쌓인다"

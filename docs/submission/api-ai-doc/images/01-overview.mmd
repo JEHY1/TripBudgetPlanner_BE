@@ -1,0 +1,6 @@
+flowchart TB
+  U["사용자 브라우저<br/>Vue 3 화면 (FE)"] -->|"/api/v1 만 호출"| B["Spring Boot 백엔드 (BE)<br/>외부 키 보관, 한도, 캐시, 실패 처리"]
+  B --> E1["공공 데이터<br/>한국관광공사 TourAPI<br/>기상청 단기·중기예보"]
+  B --> E2["AI<br/>SSAFY GMS의 gpt-6-luna (챗봇)<br/>Azure Document Intelligence (영수증)"]
+  B --> E3["저장과 알림<br/>AWS S3<br/>브라우저 푸시 서비스"]
+  B -.->|"기본 꺼짐"| E4["비용 정보<br/>국토교통부 TAGO (운임)<br/>한국문화정보원 (공연)<br/>TourAPI 입장료 조회"]
