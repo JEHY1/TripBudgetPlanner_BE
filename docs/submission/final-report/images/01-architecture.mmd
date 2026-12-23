@@ -1,0 +1,12 @@
+flowchart TB
+  U["휴대폰, PC 브라우저<br/>Vue 3 화면"]
+  subgraph S["운영 서버 한 대 (Docker Compose, arm64)"]
+    direction LR
+    C["Caddy<br/>HTTPS, 화면 파일, API 전달"] -->|"/api/v1"| B["Spring Boot 백엔드<br/>REST API, 정기 작업"]
+    B --> D[("MySQL")]
+  end
+  U -->|HTTPS| S
+  S --> E1["관광과 날씨<br/>한국관광공사 TourAPI<br/>기상청 예보"]
+  S --> E2["AI<br/>SSAFY GMS (챗봇)<br/>Azure (영수증 읽기)"]
+  S --> E3["저장과 알림<br/>AWS S3<br/>브라우저 푸시 서비스"]
+  S -.->|기본 꺼짐| E4["비용 정보<br/>국토교통부 TAGO (운임)<br/>한국문화정보원 (공연)"]

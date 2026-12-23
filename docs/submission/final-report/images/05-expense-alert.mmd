@@ -1,0 +1,15 @@
+sequenceDiagram
+  participant U as 사용자
+  participant F as 화면
+  participant B as 백엔드
+  participant D as MySQL
+  participant W as 알림 작업
+  U->>F: 지출 저장
+  F->>B: POST 지출 (Idempotency-Key)
+  B->>D: 키 확인, 지출 저장, 커밋
+  B-->>F: 201 저장 결과
+  Note over B,W: 커밋된 뒤에 별도 작업으로 판정
+  B->>W: 예산 판정 요청
+  W->>D: 여행 행 잠금, 지출 다시 합산
+  W->>D: 알림 저장 (중복은 막음)
+  W-->>U: 알림함과 웹 푸시(허용한 경우)

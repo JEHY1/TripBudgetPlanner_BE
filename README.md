@@ -282,6 +282,9 @@ GitHub Actions ──SSH(배포 명령만)──> EC2
 | [`docs/영수증_이미지_저장소_운영_가이드.md`](docs/영수증_이미지_저장소_운영_가이드.md) | 영수증 이미지 S3 저장소 운영 |
 | [`docs/개발_착수_테스트_계획.md`](docs/개발_착수_테스트_계획.md) | 개발 단계와 테스트 계획 |
 | [`docs/API_명세_초안.md`](docs/API_명세_초안.md) | 구현 전 API 초안(지금은 `openapi.yaml`이 기준) |
+| [`docs/submission/final-report/TripBudgetPlanner_최종보고서.md`](docs/submission/final-report/TripBudgetPlanner_최종보고서.md) | 제출용 최종 보고서(같은 폴더에 PDF) |
+| [`docs/submission/api-ai-doc/TripBudgetPlanner_외부API_생성형AI_활용정리.md`](docs/submission/api-ai-doc/TripBudgetPlanner_외부API_생성형AI_활용정리.md) | 제출용 외부 API 및 생성형 AI 활용 정리(같은 폴더에 PDF) |
+| [`docs/submission/schema/tripbudgetplanner_schema.sql`](docs/submission/schema/tripbudgetplanner_schema.sql) | 제출용 DB 스키마. 앱과 Flyway는 이 파일을 실행하지 않음 |
 
 ## 부록
 
